@@ -34,6 +34,11 @@ pub enum SdkError {
     SyncStopped,
     /// The server says the device must recover or re-enrol.
     RecoveryRequired,
+    /// Any other refusal: the HTTP status and the server's fixed error code
+    /// (`{"error": "<code>"}`), never a body.
+    Rejected { status: u16, code: String },
+    /// Another process holds this state directory (one instance only).
+    Locked,
 }
 
 impl fmt::Display for SdkError {
@@ -54,6 +59,8 @@ impl fmt::Display for SdkError {
             Self::OutboxFull => f.write_str("outbox full"),
             Self::SyncStopped => f.write_str("sync stopped"),
             Self::RecoveryRequired => f.write_str("device recovery required"),
+            Self::Rejected { status, code } => write!(f, "rejected: {status} {code}"),
+            Self::Locked => f.write_str("state directory is locked by another instance"),
         }
     }
 }

@@ -1,0 +1,22 @@
+[package]
+name = "veritra_notify"
+version = "0.1.0"
+description = "veritra-notify: one-way server-alerts bot over the Veritra SDK (unreviewed; never released before G25)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "veritra-notify"
+path = "src/main.rs"
+
+[features]
+# Off by default: without it the binary refuses to start (sdk.md §6, D139).
+unreviewed-demo = ["veritra_sdk/unreviewed-demo"]
+
+[dependencies]
+veritra_sdk = { path = "../core" }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.154"
+ureq = { version = "=2.12.1", default-features = false, features = ["tls"] }

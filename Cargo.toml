@@ -8,7 +8,7 @@
 # the SDK (D140).
 [workspace]
 resolver = "2"
-members = ["sdk/core"]
+members = ["sdk/core", "sdk/notify", "sdk/testclient"]
 exclude = ["crypto/rust"]
 
 [workspace.package]

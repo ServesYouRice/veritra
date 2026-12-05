@@ -20,4 +20,12 @@ base64 = "=0.22.1"
 # Already in the core's graph (crypto/rust/Cargo.toml).
 rand_core = { version = "=0.6.4", default-features = false, features = ["getrandom"] }
 
+# Already in the core's graph (crypto/rust/Cargo.lock), same versions.
+aes-gcm = "=0.11.1"
+sha2 = "=0.11.1"
+serde = { version = "=1.0.228", features = ["derive"] }
+# Blocking HTTPS client (D141): rustls with the bundled Mozilla roots; no
+# compression, no cookies, no proxies beyond what the host environment sets.
+ureq = { version = "=2.12.1", default-features = false, features = ["tls"] }
+
 [dev-dependencies]
