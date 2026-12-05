@@ -293,26 +293,54 @@ func TestServiceChallengesAreOneUseShortAndPerDevice(t *testing.T) {
 		t.Fatalf("expired challenge: err = %v", err)
 	}
 
-	// The device keeps at most ServiceChallengesPerDevice open challenges;
-	// the oldest go first, so asking in its name cannot lock it out.
+	// Asking for challenges in the bot's name never takes away one it
+	// holds: after six more, the first is still good.
 	var issued []ServiceChallenge
-	for i := 0; i < ServiceChallengesPerDevice+2; i++ {
+	for i := 0; i < 6; i++ {
 		item, err := store.IssueServiceChallenge(ctx, bot.Device.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		issued = append(issued, item)
-		time.Sleep(2 * time.Millisecond)
 	}
-	var open int
-	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM service_auth_challenges WHERE device_id = ? AND used_at IS NULL`, bot.Device.ID).Scan(&open); err != nil || open != ServiceChallengesPerDevice {
-		t.Fatalf("open challenges = %d (err %v), want %d", open, err, ServiceChallengesPerDevice)
+	if _, err := store.ConsumeServiceChallenge(ctx, issued[0].ID, bot.Device.ID); err != nil {
+		t.Fatalf("first of six challenges: %v", err)
 	}
-	if _, err := store.ConsumeServiceChallenge(ctx, issued[0].ID, bot.Device.ID); !errors.Is(err, ErrUnauthorized) {
-		t.Fatalf("evicted challenge redeemed: err = %v", err)
+	// Past ServiceChallengeIssuesPerMinute in a minute the device gets the
+	// decoy answer and nothing is stored; the challenges it holds stay good.
+	countStored := func() int {
+		t.Helper()
+		var stored int
+		if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM service_auth_challenges WHERE device_id = ?`, bot.Device.ID).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		return stored
+	}
+	for countStored() < ServiceChallengeIssuesPerMinute {
+		item, err := store.IssueServiceChallenge(ctx, bot.Device.ID)
+		if err != nil {
+			t.Fatalf("challenge %d of the minute: %v", countStored()+1, err)
+		}
+		issued = append(issued, item)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := store.IssueServiceChallenge(ctx, bot.Device.ID); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("challenge past the minute's limit: err = %v", err)
+		}
+	}
+	if got := countStored(); got != ServiceChallengeIssuesPerMinute {
+		t.Fatalf("stored challenges = %d after the limit, want %d", got, ServiceChallengeIssuesPerMinute)
+	}
+	if _, err := store.ConsumeServiceChallenge(ctx, issued[1].ID, bot.Device.ID); err != nil {
+		t.Fatalf("held challenge after the limit: %v", err)
 	}
 	if _, err := store.ConsumeServiceChallenge(ctx, issued[len(issued)-1].ID, bot.Device.ID); err != nil {
 		t.Fatalf("newest challenge: %v", err)
+	}
+	// A minute later the device is issued challenges again.
+	aged := formatTime(time.Now().UTC().Add(-serviceChallengeIssueWindow - time.Second))
+	if _, err := store.db.ExecContext(ctx, `UPDATE service_auth_challenges SET created_at = ?, expires_at = ? WHERE device_id = ?`, aged, aged, bot.Device.ID); err != nil {
+		t.Fatal(err)
 	}
 
 	// A revoked device's open challenges die with it.

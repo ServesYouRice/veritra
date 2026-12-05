@@ -39,49 +39,61 @@ func (s *Store) ListAdminAccounts(ctx context.Context, limit int, afterID string
 	return accounts, rows.Err()
 }
 
-func (s *Store) SetAccountStatus(ctx context.Context, actorAccountID, targetAccountID, status string, audit AuditEvent) error {
+// SetAccountStatus suspends or reactivates an account and records audit in
+// the same transaction. It returns the ids of the service accounts the
+// target owns (M6): their tokens stop resolving while their owner is
+// suspended (PrincipalByTokenHash), and on a suspension the caller closes
+// their sockets too.
+func (s *Store) SetAccountStatus(ctx context.Context, actorAccountID, targetAccountID, status string, audit AuditEvent) ([]string, error) {
 	if status != "active" && status != "suspended" {
-		return ErrInvalidInput
+		return nil, ErrInvalidInput
 	}
 	if actorAccountID == targetAccountID {
-		return ErrForbidden
+		return nil, ErrForbidden
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
 	var actorRole, targetRole string
 	if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = ? AND status = 'active' AND deleted_at IS NULL`, actorAccountID).Scan(&actorRole); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return ErrForbidden
+			return nil, ErrForbidden
 		}
-		return err
+		return nil, err
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = ? AND deleted_at IS NULL`, targetAccountID).Scan(&targetRole); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return ErrNotFound
+			return nil, ErrNotFound
 		}
-		return err
+		return nil, err
 	}
 	if !domain.CanManageInvites(actorRole) || domain.RoleRank(actorRole) <= domain.RoleRank(targetRole) {
-		return ErrForbidden
+		return nil, ErrForbidden
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE accounts SET status = ? WHERE id = ?`, status, targetAccountID); err != nil {
-		return err
+		return nil, err
 	}
 	if status == "suspended" {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE account_id = ?`, targetAccountID); err != nil {
-			return err
+			return nil, err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE push_subscriptions SET disabled_at = COALESCE(disabled_at, ?) WHERE account_id = ?`, nowString(), targetAccountID); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err := insertAuditEvent(ctx, tx, &actorAccountID, audit.Type, audit.Metadata); err != nil {
-		return err
+		return nil, err
 	}
-	return tx.Commit()
+	owned, err := serviceAccountIDsOwnedByTx(ctx, tx, targetAccountID)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return owned, nil
 }
 
 // AdminRevokeInvite revokes any invite and records audit in the same

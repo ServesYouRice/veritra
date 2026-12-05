@@ -148,8 +148,18 @@ func (w *svcWorld) enrolBot(username string) svcBot {
 // enrolBotWith also sends a change-1 genesis device list when genesis is set.
 func (w *svcWorld) enrolBotWith(username string, genesis bool) svcBot {
 	w.t.Helper()
-	created := w.createCode(w.ownerToken, username)
+	return w.enrolBotFor(w.ownerToken, username, genesis)
+}
+
+// enrolBotFor enrols a bot whose code ownerToken's holder creates, so that
+// holder owns it.
+func (w *svcWorld) enrolBotFor(ownerToken, username string, genesis bool) svcBot {
+	w.t.Helper()
+	created := w.createCode(ownerToken, username)
 	w.expect(created, http.StatusCreated, "")
+	if got := created.header.Get("Cache-Control"); got != "no-store" {
+		w.t.Fatalf("enrollment code answer Cache-Control %q, want no-store", got)
+	}
 	var code struct {
 		EnrollmentCode string    `json:"enrollment_code"`
 		ExpiresAt      time.Time `json:"expires_at"`
@@ -216,6 +226,9 @@ func (w *svcWorld) challenge(deviceID string) svcChallenge {
 	w.t.Helper()
 	r := w.do(http.MethodPost, "/api/v1/service/auth/challenge", "", map[string]interface{}{"device_id": deviceID})
 	w.expect(r, http.StatusCreated, "")
+	if got := r.header.Get("Cache-Control"); got != "no-store" {
+		w.t.Fatalf("challenge answer Cache-Control %q, want no-store", got)
+	}
 	var c svcChallenge
 	w.decode(r, &c)
 	if len(c.Challenge) != 32 || c.ChallengeID == "" || time.Until(c.ExpiresAt) > time.Minute {
@@ -245,6 +258,9 @@ func (w *svcWorld) token(bot svcBot, scopes ...string) string {
 	c := w.challenge(bot.deviceID)
 	r := w.redeem(c, bot.deviceID, bot.sign(w.t, c, bot.accountID, bot.deviceID), scopes...)
 	w.expect(r, http.StatusCreated, "")
+	if got := r.header.Get("Cache-Control"); got != "no-store" {
+		w.t.Fatalf("token answer Cache-Control %q, want no-store", got)
+	}
 	var decoded struct {
 		Token     string    `json:"token"`
 		ExpiresAt time.Time `json:"expires_at"`
@@ -515,7 +531,7 @@ func TestServiceAccountsStayOutOfDMsAndCommunities(t *testing.T) {
 
 func TestServiceAccountManagementIsForOwnersAndAdmins(t *testing.T) {
 	w := newSvcWorld(t, nil)
-	memberToken, _ := registerMemberWithID(t, w.handler, w.ownerToken, "plainmember")
+	memberToken, memberID := registerMemberWithID(t, w.handler, w.ownerToken, "plainmember")
 	w.expect(w.createCode(memberToken, "memberbot"), http.StatusForbidden, "")
 	w.expect(w.createCode(w.ownerToken, "x"), http.StatusBadRequest, "invalid_username")
 	w.expect(w.createCode(w.ownerToken, "owner"), http.StatusConflict, "username_taken")
@@ -560,10 +576,20 @@ func TestServiceAccountManagementIsForOwnersAndAdmins(t *testing.T) {
 		t.Fatalf("admin listing %s", r.body)
 	}
 
-	// Only the owner (or an instance admin) revokes or suspends.
-	w.expect(w.do(http.MethodDelete, "/api/v1/service-accounts/"+bot.accountID+"/devices/"+bot.deviceID, memberToken, nil), http.StatusForbidden, "forbidden")
-	w.expect(w.do(http.MethodPatch, "/api/v1/service-accounts/"+bot.accountID+"/status", memberToken, map[string]interface{}{"status": "suspended"}), http.StatusForbidden, "forbidden")
-	w.expect(w.do(http.MethodDelete, "/api/v1/service-accounts/acct_00000000000000000000000000000000/devices/"+bot.deviceID, w.ownerToken, nil), http.StatusNotFound, "")
+	// Only the owner (or an instance admin) revokes or suspends. Anyone else
+	// gets the same 404 for someone else's bot as for an id that is none,
+	// so the route does not say which ids are bots.
+	unknown := "acct_00000000000000000000000000000000"
+	for _, target := range []string{bot.accountID, unknown, memberID} {
+		revoke := w.do(http.MethodDelete, "/api/v1/service-accounts/"+target+"/devices/"+bot.deviceID, memberToken, nil)
+		w.expect(revoke, http.StatusNotFound, "not_found")
+		suspend := w.do(http.MethodPatch, "/api/v1/service-accounts/"+target+"/status", memberToken, map[string]interface{}{"status": "suspended"})
+		w.expect(suspend, http.StatusNotFound, "not_found")
+		if string(revoke.body) != string(suspend.body) {
+			t.Fatalf("refusals differ: %s and %s", revoke.body, suspend.body)
+		}
+	}
+	w.expect(w.do(http.MethodDelete, "/api/v1/service-accounts/"+unknown+"/devices/"+bot.deviceID, w.ownerToken, nil), http.StatusNotFound, "")
 
 	w.expect(w.do(http.MethodPatch, "/api/v1/service-accounts/"+bot.accountID+"/status", w.ownerToken, map[string]interface{}{"status": "suspended"}), http.StatusOK, "")
 	w.expect(w.do(http.MethodGet, "/api/v1/devices/me", botToken, nil), http.StatusUnauthorized, "")

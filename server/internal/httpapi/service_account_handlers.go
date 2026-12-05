@@ -37,6 +37,8 @@ func (a *API) registerServiceAccountRoutes(mux *http.ServeMux) {
 const minServiceEnrollmentSeconds = 60
 
 func (a *API) createServiceAccount(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
+	// The answer carries a one-use enrollment code: no cache may keep it.
+	w.Header().Set("Cache-Control", "no-store")
 	if principal.Kind != domain.AccountKindPerson || !domain.CanManageInvites(principal.Role) {
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
@@ -91,16 +93,23 @@ func (a *API) listServiceAccounts(w http.ResponseWriter, r *http.Request, princi
 
 // serviceAccountManaged loads the service account in the path and checks
 // that principal may manage it: its owner, or an instance owner or admin.
-// It writes the refusal itself.
+// It writes the refusal itself. Only a person gets that far (403
+// otherwise, whatever the id). A person who is neither its owner nor an
+// instance owner or admin gets the same 404 for someone else's service
+// account as for an id that is none, so the route does not say which ids
+// are service accounts.
 func (a *API) serviceAccountManaged(w http.ResponseWriter, r *http.Request, principal domain.Principal) (storage.ServiceAccountRecord, bool) {
+	if principal.Kind != domain.AccountKindPerson {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return storage.ServiceAccountRecord{}, false
+	}
 	record, err := a.Store.ServiceAccount(r.Context(), r.PathValue("id"))
-	if err != nil {
+	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		handleStorageError(w, err)
 		return storage.ServiceAccountRecord{}, false
 	}
-	if principal.Kind != domain.AccountKindPerson ||
-		(principal.AccountID != record.OwnerAccountID && !domain.CanManageInvites(principal.Role)) {
-		writeError(w, http.StatusForbidden, "forbidden")
+	if err != nil || (principal.AccountID != record.OwnerAccountID && !domain.CanManageInvites(principal.Role)) {
+		handleStorageError(w, storage.ErrNotFound)
 		return storage.ServiceAccountRecord{}, false
 	}
 	return record, true
@@ -258,10 +267,13 @@ func (a *API) registerService(w http.ResponseWriter, r *http.Request) {
 }
 
 // serviceChallenge issues a sign-in challenge for a service device. A device
-// id that is not an active device of an active service account gets the
-// same 201 with a random challenge that is never stored, so it can never be
-// redeemed and the answer does not say which devices exist.
+// id that is not an active device of an active service account, or one that
+// has had ServiceChallengeIssuesPerMinute challenges in the last minute, gets
+// the same 201 with a random challenge that is never stored, so it can never
+// be redeemed and the answer does not say which devices exist. The store
+// runs the same transaction for both (IssueServiceChallenge).
 func (a *API) serviceChallenge(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
 	var req struct {
 		DeviceID string `json:"device_id"`
 	}
@@ -306,6 +318,8 @@ func decoyServiceChallenge() (storage.ServiceChallenge, error) {
 // signed by the device's stored credential key over its own account and
 // device ids. Every credential failure is the same 401 invalid_credentials.
 func (a *API) serviceToken(w http.ResponseWriter, r *http.Request) {
+	// The answer carries a bearer token: no cache may keep it.
+	w.Header().Set("Cache-Control", "no-store")
 	var req struct {
 		ChallengeID string   `json:"challenge_id"`
 		DeviceID    string   `json:"device_id"`
