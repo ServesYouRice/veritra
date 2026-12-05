@@ -25,13 +25,24 @@ const (
 	ServiceChallengeLifetime = 60 * time.Second
 	// ServiceChallengeBytes is the size of a sign-in challenge.
 	ServiceChallengeBytes = 32
-	// ServiceChallengesPerDevice caps the unused challenges a device holds;
-	// a new one replaces the oldest, so nobody can lock a bot out by asking
-	// for challenges in its name.
-	ServiceChallengesPerDevice = 5
+	// ServiceChallengeIssuesPerMinute is how many challenges one device is
+	// issued in serviceChallengeIssueWindow. Past it the route answers with
+	// the same decoy a device that does not exist gets and stores nothing,
+	// so asking in a bot's name can delay its next sign-in but never takes
+	// away a challenge it already holds.
+	ServiceChallengeIssuesPerMinute = 30
+	// ServiceChallengesPerDevice caps the challenges a device holds, as a
+	// backstop only: a challenge lives no longer than the issue window, so
+	// the issue rate keeps a device far below the cap and the oldest-first
+	// eviction never runs (TestServiceChallengeCapIsUnreachable).
+	ServiceChallengesPerDevice = 64
 	// ServiceTokenLifetime is a service token's whole life: it is never
 	// extended by use and never carries recent authentication.
 	ServiceTokenLifetime = 15 * time.Minute
+	// serviceChallengeIssueWindow is the window ServiceChallengeIssuesPerMinute
+	// counts over. It must be at least ServiceChallengeLifetime, so every
+	// challenge still stored is counted.
+	serviceChallengeIssueWindow = time.Minute
 
 	// servicePasswordMarker is the password hash a service account holds:
 	// not a hash, so no password can ever match it (deleted accounts use
@@ -320,9 +331,15 @@ type ServiceChallenge struct {
 }
 
 // IssueServiceChallenge stores a fresh challenge for deviceID when it is a
-// live service device, and returns ErrNotFound otherwise (the caller answers
-// with a decoy). The device keeps at most ServiceChallengesPerDevice unused
-// challenges; the oldest goes first.
+// live service device that has been issued fewer than
+// ServiceChallengeIssuesPerMinute challenges in the last minute, and returns
+// ErrNotFound otherwise (the caller answers with a decoy, the same shape).
+//
+// Every call runs the same transaction, live device or not: the same reads,
+// the same deletes (which take the write lock) and a commit; only the insert
+// is left out for a decoy. What still differs is that committing a stored
+// challenge writes a page to the WAL and a decoy writes none
+// (docs/operations.md, "Service accounts").
 func (s *Store) IssueServiceChallenge(ctx context.Context, deviceID string) (ServiceChallenge, error) {
 	deviceID = strings.TrimSpace(deviceID)
 	challenge := make([]byte, ServiceChallengeBytes)
@@ -335,6 +352,7 @@ func (s *Store) IssueServiceChallenge(ctx context.Context, deviceID string) (Ser
 	}
 	now := time.Now().UTC()
 	expiresAt := now.Add(ServiceChallengeLifetime)
+	nowValue := formatTime(now)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return ServiceChallenge{}, err
@@ -345,24 +363,34 @@ func (s *Store) IssueServiceChallenge(ctx context.Context, deviceID string) (Ser
 		WHERE d.id = ?`+liveServiceDevice+`)`, deviceID).Scan(&live); err != nil {
 		return ServiceChallenge{}, err
 	}
-	if !live {
-		return ServiceChallenge{}, ErrNotFound
-	}
-	nowValue := formatTime(now)
-	if _, err := tx.ExecContext(ctx, `DELETE FROM service_auth_challenges WHERE device_id = ? AND (used_at IS NOT NULL OR expires_at <= ?)`, deviceID, nowValue); err != nil {
+	// Only an expired challenge goes here. A used one stays until it
+	// expires, so it still counts toward the issue rate below.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM service_auth_challenges WHERE device_id = ? AND expires_at <= ?`, deviceID, nowValue); err != nil {
 		return ServiceChallenge{}, err
 	}
+	var recent int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM service_auth_challenges WHERE device_id = ? AND created_at > ?`,
+		deviceID, formatTime(now.Add(-serviceChallengeIssueWindow))).Scan(&recent); err != nil {
+		return ServiceChallenge{}, err
+	}
+	// Backstop cap (ServiceChallengesPerDevice): leave room for one more.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM service_auth_challenges WHERE id IN (
 		SELECT id FROM service_auth_challenges WHERE device_id = ?
 		ORDER BY created_at DESC, id DESC LIMIT -1 OFFSET ?)`, deviceID, ServiceChallengesPerDevice-1); err != nil {
 		return ServiceChallenge{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO service_auth_challenges(id, device_id, challenge, created_at, expires_at) VALUES(?, ?, ?, ?, ?)`,
-		id, deviceID, challenge, nowValue, formatTime(expiresAt)); err != nil {
-		return ServiceChallenge{}, err
+	issue := live && recent < ServiceChallengeIssuesPerMinute
+	if issue {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO service_auth_challenges(id, device_id, challenge, created_at, expires_at) VALUES(?, ?, ?, ?, ?)`,
+			id, deviceID, challenge, nowValue, formatTime(expiresAt)); err != nil {
+			return ServiceChallenge{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return ServiceChallenge{}, err
+	}
+	if !issue {
+		return ServiceChallenge{}, ErrNotFound
 	}
 	return ServiceChallenge{ID: id, Challenge: challenge, ExpiresAt: expiresAt}, nil
 }

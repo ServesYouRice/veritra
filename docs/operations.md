@@ -390,27 +390,49 @@ the server, not proven by cryptography. A service device is never elected to
 stage a commit (revocation or pending-change coordinator) but must still
 confirm revocations. Its tokens die at once when its device is revoked, when
 it or its owner is suspended or deleted, and at 15 minutes regardless of use.
+When its owner is suspended, its open sockets close too; it works again once
+the owner is active. When its owner deletes their account, the deletion
+ends the bot in the same transaction: every live device of it is revoked
+exactly as `DELETE /api/v1/devices/{id}` revokes one (`device.revoked`
+event, MLS removals queued for its groups and announced live, sockets
+closed), the bot is suspended, the owner's unused enrollment codes are
+dropped, and audit rows `device.revoked`, `service_account.revoked` (ids
+only) are written under the deleted owner. Its revoked devices never sign
+in again, even if an admin reactivates the account.
 
 Requests are JSON with unknown fields refused; errors are `{"error":"code"}`;
 byte fields are standard base64; times are RFC 3339.
 
 | Route | Auth | Request | Answer |
 |---|---|---|---|
-| `POST /api/v1/service-accounts` | person, owner or admin role, recent auth | `{"username", "expires_in_seconds"?}` (60-604,800, default 86,400) | 201 `{"enrollment_code","expires_at"}`, shown once; 400 `invalid_username`/`invalid_expiry`, 403, 409 `username_taken` |
+| `POST /api/v1/service-accounts` | person, owner or admin role, recent auth | `{"username", "expires_in_seconds"?}` (60-604,800, default 86,400) | 201 `{"enrollment_code","expires_at"}`, shown once, `Cache-Control: no-store`; 400 `invalid_username`/`invalid_expiry`, 403, 409 `username_taken` |
 | `POST /api/v1/service/enrollment` | none (enrollment budget) | `{"enrollment_code"}` | 201 `{"id","account_id","device_id","challenge","expires_at"}`, as `/register/enrollment`; 400 `invalid_enrollment_code` |
 | `POST /api/v1/service/register` | none (credential budget) | `{"enrollment_code","enrollment_reservation_id","device_name","device_key_package","signing_key","challenge_signature","device_list"?}`; the proof and genesis list are those of `/register` | 201 `{"account":{"id","username","role":"member","status","created_at","kind":"service","owner_account_id"},"device":{"id","account_id","name","key_package","signing_key","created_at"}}`, no token or secret; 400 `invalid_enrollment`/`invalid_enrollment_code`/`invalid_device_list`/..., 409 `username_taken` |
-| `POST /api/v1/service/auth/challenge` | none (credential budget) | `{"device_id"}` | 201 `{"challenge_id","challenge"(32 bytes),"expires_at"}` (60 s, one use); an id that is not a live service device gets the same answer with a challenge that never redeems |
-| `POST /api/v1/service/auth/token` | none (credential budget) | `{"challenge_id","device_id","signature","scopes":[...]}` | 201 `{"token","expires_at","scopes"}`; 400 `invalid_scope`; every credential failure 401 `invalid_credentials` |
+| `POST /api/v1/service/auth/challenge` | none (credential budget) | `{"device_id"}` | 201 `{"challenge_id","challenge"(32 bytes),"expires_at"}` (60 s, one use); an id that is not a live service device, or a device past 30 challenges in the last minute, gets the same answer with a challenge that is never stored and never redeems; `Cache-Control: no-store` |
+| `POST /api/v1/service/auth/token` | none (credential budget) | `{"challenge_id","device_id","signature","scopes":[...]}` | 201 `{"token","expires_at","scopes"}`, `Cache-Control: no-store`; 400 `invalid_scope`; every credential failure 401 `invalid_credentials` |
 | `GET /api/v1/service-accounts` | person | none | 200 `{"service_accounts":[{"id","username","owner_account_id","status","created_at","devices":[{"id","created_at","revoked_at"?}]}]}`: the caller's own, every one for an owner or admin |
-| `PATCH /api/v1/service-accounts/{id}/status` | its owner, or an instance owner or admin; recent auth | `{"status":"suspended"\|"active"}` | 200 `{"account_id","status"}`; suspending ends its tokens |
-| `DELETE /api/v1/service-accounts/{id}/devices/{device_id}` | its owner, or an instance owner or admin; recent auth | none | 204; revoked exactly as `DELETE /api/v1/devices/{id}` (event, MLS removals queued, sockets closed) |
+| `PATCH /api/v1/service-accounts/{id}/status` | its owner, or an instance owner or admin; recent auth | `{"status":"suspended"\|"active"}` | 200 `{"account_id","status"}`; suspending ends its tokens; 404 `not_found` to any other person, the same as for an id that is no service account |
+| `DELETE /api/v1/service-accounts/{id}/devices/{device_id}` | its owner, or an instance owner or admin; recent auth | none | 204; revoked exactly as `DELETE /api/v1/devices/{id}` (event, MLS removals queued, sockets closed); 404 `not_found` to any other person, as above |
 
 The signed message is `"veritra-service-auth-v1"`, then the challenge, the
 account id and the device id, each after its length as a big-endian u16
 (docs/crypto.md, "M6 service sign-in signer"; vector
 `testing/vectors/service-auth-v1.json`), signed with the Ed25519 key the
-device enrolled as `signing_key`. A failed try spends the challenge. A
-device keeps at most five open challenges; a sixth replaces the oldest.
+device enrolled as `signing_key`. A failed try spends the challenge.
+
+A device is issued at most 30 challenges a minute; past that, the route
+answers with the decoy shape and stores nothing, so asking for challenges
+in a bot's name never takes away one it already holds (a cap of 64 stored
+challenges per device, oldest first, is only a backstop the rate keeps out
+of reach). Two residuals remain. Anyone who knows a bot's device id can
+spend its 30 a minute and so delay its next sign-in (not end a token it
+holds); the credential budget per address bounds how cheaply. And the
+answer for a live device and for a decoy runs the same transaction (same
+reads, same deletes, same write lock, a commit), but only a real challenge
+writes a row, so its commit appends a page to the SQLite WAL and a decoy's
+does not; with many timed requests that difference may tell a live service
+device id from another. A device id alone opens nothing: the token still
+needs the device's signature.
 
 Scopes, and the only routes a service token reaches (anything else is 403
 `scope_forbidden`, before any other check):
