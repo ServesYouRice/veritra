@@ -147,6 +147,12 @@ the SDK adds of its own:
 | Crate | Used for | License | Notes |
 |---|---|---|---|
 | `base64` 0.22.1 | Standard base64 of commit-bundle and envelope fields, as the server and the Dart client write them (`veritra_sdk`) | MIT OR Apache-2.0 | Exact version pinned in `sdk/core/Cargo.toml`; no dependencies of its own; no advisories. |
+| `serde` 1.0.228 (with `derive`) | The SDK's sealed session state and the bot's storm-guard state as JSON | MIT OR Apache-2.0 | Same version the core already locks; `derive` adds `serde_derive` 1.0.228, also already in the core's graph. |
+| `ureq` 2.12.1 | The SDK's and the bot's blocking HTTPS client (D141): Veritra API, and the bot's read-only Grafana, GitHub and Healthchecks polls | MIT OR Apache-2.0 | Exact version, `default-features = false`, feature `tls` only (no compression, cookies, JSON or proxy features). Brings `rustls` 0.23.48 (Apache-2.0 OR ISC OR MIT), `ring` 0.17.14 (Apache-2.0 AND ISC), `rustls-webpki` 0.103.17 and `untrusted` 0.9.0 (ISC), `rustls-pki-types` 1.16.0, `url` 2.5.9, `idna` 1.1.0, `percent-encoding`, `form_urlencoded`, `once_cell`, `log`, `smallvec`, `utf8_iter`, `utf_types` (MIT OR Apache-2.0), the ICU4X normalizer crates (`icu_*`, `zerovec`, `yoke`, `zerofrom`, `zerotrie`, `tinystr`, `litemap`, `writeable`, `potential_utf`; Unicode-3.0), `synstructure` (MIT), `stable_deref_trait`, and `webpki-roots` 0.26.11/1.0.12 (CDLA-Permissive-2.0: the Mozilla CA list as data; new to the project, permissive, compatible with AGPL distribution with its notice kept). No advisories at review. Owner's default in D106 accepts SDK-owned transport dependencies after this review. |
+
+Together with `aes-gcm` and `sha2` (already listed above, same versions)
+these are every crate the SDK and `veritra-notify` add; `cargo audit` runs on
+the root `Cargo.lock` too (`scripts/audit-rust.sh`).
 
 Go dependency review (2026-07-29): `go-licenses` reported MIT licenses for
 `webpush-go`, `go-humanize`, `golang-jwt/jwt`, and `modernc.org/libc`, and

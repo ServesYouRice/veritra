@@ -12,7 +12,10 @@ fn run(accept: Option<&str>) -> (i32, String) {
         command.env("VERITRA_NOTIFY_ACCEPT_UNREVIEWED", value);
     }
     let output = command.output().unwrap();
-    (output.status.code().unwrap_or(-1), String::from_utf8_lossy(&output.stderr).into_owned())
+    (
+        output.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
 }
 
 #[test]
