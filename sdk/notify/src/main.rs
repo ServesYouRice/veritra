@@ -491,13 +491,27 @@ fn cycle(config: &Config, session: &mut Session, http: &Http) -> Result<bool, Sd
         );
     }
     let Some(conv) = conversation(config, session) else {
+        // Not added yet (setup) is healthy. A conversation the bot was in
+        // and lost (paused under I33, or the configured one gone) is not: it
+        // cannot alert, so no dead-man ping and /healthz turns 503.
+        let paused = session.paused_conversations().len();
+        // Joined somewhere but not where it should post (several and none
+        // configured, or not the configured one) is a lost state too.
+        let lost = paused > 0 || !session.joined_conversations().is_empty();
         log(
-            "waiting_for_conversation",
-            &[("joined", &session.joined_conversations().len())],
+            if lost {
+                "cannot_alert"
+            } else {
+                "waiting_for_conversation"
+            },
+            &[
+                ("joined", &session.joined_conversations().len()),
+                ("paused", &paused),
+            ],
         );
-        return Ok(session.outbox_len() == 0);
+        return Ok(!lost && session.outbox_len() == 0);
     };
-    let mut guard_state = GuardState::from_bytes(session.host_data());
+    let mut guard_state = GuardState::from_bytes(&session.host_data());
     let mut notices: Vec<Notice> = Vec::new();
     let mut complete: Vec<&str> = Vec::new();
     let mut failed: Vec<&str> = Vec::new();

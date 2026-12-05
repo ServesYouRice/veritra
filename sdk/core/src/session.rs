@@ -112,7 +112,7 @@ struct State {
     /// Opaque host data sealed with everything else (the bot's dedupe and
     /// storm-guard state), so it commits atomically with each send.
     #[serde(default)]
-    host_data: Vec<u8>,
+    host_data: String,
 }
 
 /// What one [`Session::sync`] pass did. Counts and IDs only.
@@ -136,6 +136,8 @@ pub struct Session {
     device: MlsDevice,
     state: State,
     password: Option<String>,
+    /// Set when a seal failed; see [`Session::save`].
+    poisoned: bool,
 }
 
 impl std::fmt::Debug for Session {
@@ -281,6 +283,7 @@ impl Session {
             device,
             state,
             password: Some(password.to_owned()),
+            poisoned: false,
         };
         session.state.key_packages_owed = INITIAL_KEY_PACKAGES;
         session.save()?;
@@ -333,6 +336,7 @@ impl Session {
             device,
             state,
             password: None,
+            poisoned: false,
         };
         session.authenticate()?;
         session.state.key_packages_owed = INITIAL_KEY_PACKAGES;
@@ -363,6 +367,7 @@ impl Session {
             device: loaded.device,
             state,
             password: password.map(str::to_owned),
+            poisoned: false,
         };
         if session.state.stopped {
             return Err(SdkError::SyncStopped);
@@ -452,6 +457,24 @@ impl Session {
                 string(&response, "token")?
             }
             Credential::Service { scopes } => {
+                let scopes = scopes.clone();
+                let mut attempt = 0;
+                loop {
+                    match self.service_token(&scopes) {
+                        Err(SdkError::Unauthorized) if attempt < 2 => attempt += 1,
+                        other => break other?,
+                    }
+                }
+            }
+        };
+        self.client.set_token(Some(token));
+        Ok(())
+    }
+
+    /// One challenge and token exchange for a service device.
+    fn service_token(&self, scopes: &[String]) -> Result<String, SdkError> {
+        {
+            {
                 let challenge = self.client.post(
                     "/api/v1/service/auth/challenge",
                     &json!({ "device_id": self.state.device_id }),
@@ -468,11 +491,9 @@ impl Session {
                         "scopes": scopes,
                     }),
                 )?;
-                string(&response, "token")?
+                string(&response, "token")
             }
-        };
-        self.client.set_token(Some(token));
-        Ok(())
+        }
     }
 
     /// Runs `call`, signing in again once if the token has ended.
@@ -513,19 +534,31 @@ impl Session {
             .collect()
     }
 
+    /// Conversations stopped under I33 (a Welcome or commit failed). The
+    /// remedy is to remove and re-add this device.
+    pub fn paused_conversations(&self) -> Vec<String> {
+        self.state
+            .conversations
+            .iter()
+            .filter(|(_, c)| c.paused_at.is_some())
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
     /// Decrypted texts kept for the host (empty unless `keep_inbox`).
     pub fn inbox(&self) -> impl Iterator<Item = &Received> {
         self.state.inbox.iter()
     }
 
     /// The host's opaque sealed data.
-    pub fn host_data(&self) -> &[u8] {
-        &self.state.host_data
+    pub fn host_data(&self) -> Vec<u8> {
+        STANDARD.decode(&self.state.host_data).unwrap_or_default()
     }
 
     /// Replaces the host data and seals it at once.
     pub fn set_host_data(&mut self, data: Vec<u8>) -> Result<(), SdkError> {
-        self.state.host_data = data;
+        self.usable()?;
+        self.state.host_data = encode_host_data(&data)?;
         self.save()
     }
 
@@ -547,9 +580,30 @@ impl Session {
         Ok(number.sas)
     }
 
+    /// Seals the state. If that fails, the session is poisoned: the memory
+    /// may hold an MLS step or a ciphertext the disk does not, so nothing may
+    /// be sent from it (a restart from disk would reuse that ratchet step).
+    /// Every later call refuses with [`SdkError::Storage`]; the host restarts.
     fn save(&mut self) -> Result<(), SdkError> {
-        let bytes = serde_json::to_vec(&self.state).map_err(|_| SdkError::Storage)?;
-        self.store.save(&self.device, &bytes)
+        if self.poisoned {
+            return Err(SdkError::Storage);
+        }
+        let result = serde_json::to_vec(&self.state)
+            .map_err(|_| SdkError::Storage)
+            .and_then(|bytes| self.store.save(&self.device, &bytes));
+        if result.is_err() {
+            self.poisoned = true;
+            self.client.set_token(None);
+        }
+        result
+    }
+
+    fn usable(&self) -> Result<(), SdkError> {
+        if self.poisoned {
+            Err(SdkError::Storage)
+        } else {
+            Ok(())
+        }
     }
 
     // ---- sync ------------------------------------------------------------
@@ -557,6 +611,7 @@ impl Session {
     /// One pass: catch up, confirm revocations, flush the outbox and keep
     /// key packages published.
     pub fn sync(&mut self) -> Result<SyncReport, SdkError> {
+        self.usable()?;
         if self.state.stopped {
             return Err(SdkError::SyncStopped);
         }
@@ -650,7 +705,7 @@ impl Session {
                 .conversations
                 .get(conv)
                 .is_some_and(|c| c.paused_at.is_some())
-                && (kind.starts_with("mls.") || kind.starts_with("message."))
+                && skipped_while_paused(kind)
             {
                 return Ok(());
             }
@@ -740,7 +795,7 @@ impl Session {
                     .state
                     .conversations
                     .get(&conv)
-                    .is_some_and(|c| c.joined);
+                    .is_some_and(|c| c.joined && c.paused_at.is_none());
                 if !joined {
                     return Ok(());
                 }
@@ -803,7 +858,7 @@ impl Session {
             .state
             .conversations
             .get(&conv)
-            .is_some_and(|c| c.joined)
+            .is_some_and(|c| c.joined && c.paused_at.is_none())
         {
             return;
         }
@@ -887,6 +942,9 @@ impl Session {
             let path = format!("/api/v1/conversations/{conv}/mls/revocations/{revoked}/confirm");
             match self.authed(|c| c.post(&path, &json!({}))) {
                 Ok(_) => {
+                    if self.state.confirmed_revocations.len() >= 4096 {
+                        self.state.confirmed_revocations.clear();
+                    }
                     self.state.confirmed_revocations.insert(key);
                     report.revocations_confirmed += 1;
                     self.save()?;
@@ -968,6 +1026,7 @@ impl Session {
         texts: &[&str],
         host_data: Option<Vec<u8>>,
     ) -> Result<Vec<String>, SdkError> {
+        self.usable()?;
         if self.state.stopped {
             return Err(SdkError::SyncStopped);
         }
@@ -1039,7 +1098,7 @@ impl Session {
         }
         self.state.outbox.extend(queued);
         if let Some(data) = host_data {
-            self.state.host_data = data;
+            self.state.host_data = encode_host_data(&data)?;
         }
         // Sealed before anything leaves: a ratchet step is never used twice.
         self.save()?;
@@ -1160,7 +1219,10 @@ impl Session {
                 statements.push(l1::parse_statement(&raw).map_err(|_| SdkError::Crypto)?);
                 after = item.get("version").and_then(Value::as_i64).unwrap_or(after);
             }
-            if page.get("more").and_then(Value::as_bool) != Some(true) || items.is_empty() {
+            if page.get("more").and_then(Value::as_bool) != Some(true)
+                || items.is_empty()
+                || statements.len() > 4096
+            {
                 break;
             }
         }
@@ -1212,9 +1274,27 @@ impl State {
             applied_commits: VecDeque::new(),
             confirmed_revocations: BTreeSet::new(),
             stopped: false,
-            host_data: Vec::new(),
+            host_data: String::new(),
         }
     }
+}
+
+/// Whether an event of a paused conversation is passed over. A Welcome to
+/// this device clears a pause (the D74 remedy: remove and re-add), so MLS
+/// messages still reach `apply_mls`, which skips everything but a Welcome
+/// for a paused conversation.
+fn skipped_while_paused(kind: &str) -> bool {
+    kind != "mls.message.created" && (kind.starts_with("mls.") || kind.starts_with("message."))
+}
+
+/// Largest host data the session keeps (sealed with every write).
+pub const MAX_HOST_DATA: usize = 4 * 1024 * 1024;
+
+fn encode_host_data(data: &[u8]) -> Result<String, SdkError> {
+    if data.len() > MAX_HOST_DATA {
+        return Err(SdkError::InvalidArgument("host data is too large"));
+    }
+    Ok(STANDARD.encode(data))
 }
 
 fn merge(into: &mut Value, from: Value) {
@@ -1226,6 +1306,54 @@ fn merge(into: &mut Value, from: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_paused_conversation_still_sees_welcomes() {
+        assert!(!skipped_while_paused("mls.message.created"));
+        assert!(skipped_while_paused("message.envelope.created"));
+        assert!(skipped_while_paused("mls.revocation.pending"));
+        assert!(!skipped_while_paused("membership.updated"));
+    }
+
+    #[test]
+    fn a_failed_seal_poisons_the_session() {
+        let dir = std::env::temp_dir().join(format!("veritra-sdk-poison-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = Store::open(
+            &dir,
+            crate::store::StateKey::from_bytes(&[5u8; 32]).unwrap(),
+        )
+        .unwrap();
+        let mut session = Session {
+            // Nothing may reach this address: the test fails if it is used.
+            client: Client::new(crate::http::ServerUrl::parse("http://127.0.0.1:9").unwrap()),
+            store,
+            device: MlsDevice::new(b"acct_1", b"dev_1").unwrap(),
+            state: State::new(
+                "acct_1".into(),
+                "dev_1".into(),
+                Credential::Service { scopes: vec![] },
+                false,
+            ),
+            password: None,
+            poisoned: false,
+        };
+        session.save().unwrap();
+        // The directory disappears: the next seal fails.
+        std::fs::remove_dir_all(&dir).unwrap();
+        session.state.outbox.push_back(Outgoing {
+            conversation_id: "c".into(),
+            action_id: "a".into(),
+            ciphertext: "AAAA".into(),
+            epoch: 1,
+        });
+        assert_eq!(session.save(), Err(SdkError::Storage));
+        // Nothing more happens from this memory: no sync, no send.
+        assert_eq!(session.sync(), Err(SdkError::Storage));
+        assert_eq!(session.send_text("c", "x"), Err(SdkError::Storage));
+        assert_eq!(session.set_host_data(vec![1]), Err(SdkError::Storage));
+        assert!(!session.client.has_token());
+    }
 
     #[test]
     fn rfc3339_known_values() {

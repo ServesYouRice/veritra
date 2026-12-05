@@ -1361,6 +1361,15 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     secret), checked by `service_auth::tests` and the Go service-auth tests.
   - **Review.** Listed under "Required review surface" in
     `docs/security-review.md` with the rest of the SDK (D139).
+  - **Residual (G25): a revoked bot device stays on its L1 list.** Only a
+    bot's own devices can sign its list, and a bot has one device, so
+    revoking it writes no list version. If the device's key was stolen, a
+    malicious server could later re-add a leaf with that key and every L1
+    gate (the app's and the SDK's `check_leaves`) would still accept it.
+    Today's mitigations: re-enrolment always makes a new service account
+    (new list), and the owner removes the old bot from the group. The real
+    fix is a list removal the owner can sign for a service account (an
+    owner-signed tombstone); it needs a design and the independent review.
 - **B6 call-group marker (2026-11-21, crypto ABI 28; no wire format the
   server parses, no server, migration, local schema, vector or dependency
   change):** closes the gap the ABI 22 entry below names. Design:

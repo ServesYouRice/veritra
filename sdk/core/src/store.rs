@@ -273,9 +273,15 @@ impl Store {
             )
             .map_err(|_| SdkError::Crypto)?;
         out.extend_from_slice(&sealed);
+        // Never write what load would refuse to read back.
+        if out.len() as u64 > MAX_FILE_BYTES {
+            return Err(SdkError::Storage);
+        }
         write_atomic(&self.dir, SEALED, &out)?;
-        write_atomic(&self.dir, COUNTER, &counter.to_be_bytes())?;
+        // The sealed file now holds this counter: never reuse it, even if
+        // the counter file below fails to write.
         self.counter = counter;
+        write_atomic(&self.dir, COUNTER, &counter.to_be_bytes())?;
         Ok(())
     }
 

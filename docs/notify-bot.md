@@ -182,6 +182,18 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
   5. In "Server alerts", the owner removes the old bot and adds the new one,
      then compares the new safety number.
 
+## Known limits (for the independent review)
+
+- **A revoked device stays approved.** A revoked bot device stays on the
+  bot's own signed L1 device list, because nothing else can sign that list.
+  After a compromise, always re-enrol, which makes a new service account,
+  and remove the old bot from the group (`docs/crypto.md`, "M6 service
+  sign-in signer").
+- **The server's key check is not strict.** The server checks service
+  sign-in with Go's non-strict Ed25519.
+- **Role changes are not judged.** The bot does not judge C4 role changes
+  in the commits it applies (D141). It acts on no roles.
+
 ## What the bot never does
 
 - It never commits to the group. A service device is never elected

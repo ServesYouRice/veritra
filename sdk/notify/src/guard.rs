@@ -19,6 +19,21 @@ pub const MAX_CHARS: usize = 1000;
 pub const WINDOW_SECONDS: u64 = 600;
 /// One-shot IDs remembered (comments, issues, pull requests).
 const MAX_SEEN: usize = 5000;
+/// Lasting notices tracked as firing; more are only counted, so the sealed
+/// state stays small whatever the sources send.
+const MAX_FIRING: usize = 1000;
+
+/// A lasting notice that is firing, kept short for its resolved notice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Firing {
+    severity: Severity,
+    service: String,
+    summary: String,
+    link: String,
+    /// Whether its firing message went out (not held back by the guard):
+    /// only then is a resolved notice sent.
+    announced: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Severity {
@@ -65,7 +80,22 @@ pub fn clean(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len().min(MAX_CHARS * 4));
     let mut space = false;
     for c in raw.chars() {
-        let bidi = matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
+        // Invisible format characters (Unicode Cf) that can reorder or hide
+        // text: bidi marks and overrides, zero-width and invisible
+        // operators, interlinear annotations, tags, soft hyphen.
+        let bidi = matches!(
+            c,
+            '\u{00ad}'
+                | '\u{061c}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206f}'
+                | '\u{feff}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e007f}'
+        );
         if c.is_whitespace() {
             space = true;
             continue;
@@ -136,7 +166,7 @@ pub fn format(notice: &Notice, resolved: bool) -> String {
 pub struct GuardState {
     /// Lasting notices sent as firing and not yet resolved, by fingerprint,
     /// with what is needed to write the resolved notice.
-    firing: BTreeMap<String, (Severity, String, String, String)>,
+    firing: BTreeMap<String, Firing>,
     /// One-shot fingerprints already handled, oldest first.
     seen: VecDeque<String>,
     seen_set: BTreeSet<String>,
@@ -211,20 +241,26 @@ impl GuardState {
     ) -> Vec<Outgoing> {
         let mut candidates: Vec<(Severity, Outgoing)> = Vec::new();
         let mut reported = BTreeSet::new();
+        let mut over_cap: Vec<Severity> = Vec::new();
         for notice in current {
             reported.insert(notice.fingerprint.clone());
             if notice.lasting {
                 if self.firing.contains_key(&notice.fingerprint) {
                     continue;
                 }
+                if self.firing.len() >= MAX_FIRING {
+                    over_cap.push(notice.severity);
+                    continue;
+                }
                 self.firing.insert(
                     notice.fingerprint.clone(),
-                    (
-                        notice.severity,
-                        notice.service.clone(),
-                        notice.summary.clone(),
-                        notice.link.clone(),
-                    ),
+                    Firing {
+                        severity: notice.severity,
+                        service: truncate(&clean(&notice.service), 80),
+                        summary: truncate(&clean(&notice.summary), MAX_CHARS),
+                        link: clean_link(&notice.link),
+                        announced: true,
+                    },
                 );
             } else {
                 if self.seen(&notice.fingerprint) {
@@ -252,13 +288,18 @@ impl GuardState {
             .cloned()
             .collect();
         for fingerprint in resolved {
-            if let Some((severity, service, summary, link)) = self.firing.remove(&fingerprint) {
+            if let Some(firing) = self.firing.remove(&fingerprint) {
+                // A notice the guard held back was never announced, so its
+                // end is not either (the summary counted it).
+                if !firing.announced {
+                    continue;
+                }
                 let notice = Notice {
                     fingerprint: fingerprint.clone(),
-                    severity,
-                    service,
-                    summary,
-                    link,
+                    severity: firing.severity,
+                    service: firing.service,
+                    summary: firing.summary,
+                    link: firing.link,
                     lasting: true,
                 };
                 candidates.push((
@@ -281,28 +322,42 @@ impl GuardState {
         {
             self.sent_at.pop_front();
         }
+        for severity in over_cap {
+            *self.suppressed.entry(severity).or_default() += 1;
+        }
         let mut out = Vec::new();
         let mut room = max_per_window.saturating_sub(self.sent_at.len());
-        // A pending summary goes first once there is room for it.
+        // A pending summary goes first once there is room for it; then no
+        // second summary this cycle (what overflows now waits for the next).
+        let mut summarized = false;
         if !self.suppressed.is_empty() && room > 0 {
             out.push(self.summary());
             self.suppressed.clear();
             room -= 1;
+            summarized = true;
         }
         // If everything fits, send it all. Otherwise send what fits but one,
         // hold back the rest, and use the last slot for one summary.
         if candidates.len() <= room {
             out.extend(candidates.into_iter().map(|(_, outgoing)| outgoing));
         } else {
-            let sendable = room.saturating_sub(1);
+            let summary_slot = room > 0 && !summarized;
+            let sendable = if summary_slot { room - 1 } else { room };
             for (index, (severity, outgoing)) in candidates.into_iter().enumerate() {
                 if index < sendable {
                     out.push(outgoing);
                 } else {
                     *self.suppressed.entry(severity).or_default() += 1;
+                    if let Some(firing) = outgoing
+                        .fingerprint
+                        .as_ref()
+                        .and_then(|fp| self.firing.get_mut(fp))
+                    {
+                        firing.announced = false;
+                    }
                 }
             }
-            if room > 0 {
+            if summary_slot {
                 out.push(self.summary());
                 self.suppressed.clear();
             }
@@ -448,6 +503,69 @@ mod tests {
         let out = state.plan(&all, &["grafana"], 700, 10);
         assert_eq!(out.len(), 1);
         assert!(out[0].text.contains("5 more"), "{}", out[0].text);
+    }
+
+    #[test]
+    fn held_back_alerts_get_no_resolved_notice() {
+        let mut state = GuardState::default();
+        let storm: Vec<Notice> = (0..20).map(|i| alert(i, Severity::Warning)).collect();
+        let out = state.plan(&storm, &["grafana"], 0, 5);
+        assert_eq!(out.len(), 5);
+        // All resolve after the window: only the 4 announced get a notice.
+        let out = state.plan(&[], &["grafana"], 700, 100);
+        let resolved = out
+            .iter()
+            .filter(|o| o.text.starts_with("[RESOLVED]"))
+            .count();
+        assert_eq!(resolved, 4, "{out:?}");
+        assert_eq!(
+            out.iter()
+                .filter(|o| o.text.starts_with("[SUMMARY]"))
+                .count(),
+            0
+        );
+    }
+
+    #[test]
+    fn one_summary_per_cycle() {
+        let mut state = GuardState::default();
+        let storm: Vec<Notice> = (0..20).map(|i| alert(i, Severity::Warning)).collect();
+        state.plan(&storm, &["grafana"], 0, 3);
+        let more: Vec<Notice> = (100..120).map(|i| alert(i, Severity::Warning)).collect();
+        let mut all = storm.clone();
+        all.extend(more);
+        let out = state.plan(&all, &["grafana"], 700, 3);
+        assert_eq!(
+            out.iter()
+                .filter(|o| o.text.starts_with("[SUMMARY]"))
+                .count(),
+            1,
+            "{out:?}"
+        );
+        assert!(out.len() <= 3);
+    }
+
+    #[test]
+    fn state_stays_bounded_under_huge_alerts() {
+        let mut state = GuardState::default();
+        let huge: Vec<Notice> = (0..2000)
+            .map(|i| Notice {
+                summary: "x".repeat(100_000),
+                service: "s".repeat(10_000),
+                link: format!("https://example.org/{}", "y".repeat(10_000)),
+                ..alert(i, Severity::Warning)
+            })
+            .collect();
+        state.plan(&huge, &["grafana"], 0, 10);
+        let bytes = state.to_bytes();
+        assert!(bytes.len() < 4 * 1024 * 1024, "{}", bytes.len());
+        assert_eq!(state.firing_count(), MAX_FIRING);
+    }
+
+    #[test]
+    fn invisible_format_characters_are_removed() {
+        let raw = "a\u{061c}b\u{2061}c\u{fffa}d\u{e0041}e\u{00ad}f";
+        assert_eq!(clean(raw), "abcdef");
     }
 
     #[test]
