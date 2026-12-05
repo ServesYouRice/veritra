@@ -257,7 +257,7 @@ func (s *Store) LoginRecord(ctx context.Context, username, deviceID string) (Log
 	err := s.db.QueryRowContext(ctx, `
 		SELECT a.id, a.username, a.password_hash, a.role, d.id, COALESCE(d.auth_secret_hash, '')
 		FROM accounts a JOIN devices d ON d.account_id = a.id
-		WHERE a.username = ? AND d.id = ? AND a.status = 'active' AND a.deleted_at IS NULL AND d.revoked_at IS NULL`, username, deviceID).
+		WHERE a.username = ? AND d.id = ? AND a.kind = 'person' AND a.status = 'active' AND a.deleted_at IS NULL AND d.revoked_at IS NULL`, username, deviceID).
 		Scan(&record.AccountID, &record.Username, &record.PasswordHash, &record.Role, &record.DeviceID, &record.DeviceAuthHash)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -294,7 +294,7 @@ func (s *Store) CreateLoginSession(ctx context.Context, tokenHash, accountID, de
 	idleExpiresAt, absoluteExpiresAt := s.sessionLifetime(time.Now().UTC(), time.Time{})
 	result, err := s.db.ExecContext(ctx, `INSERT INTO sessions(token_hash, account_id, device_id, expires_at, created_at, recent_auth_at, last_used_at, absolute_expires_at)
 		SELECT ?, a.id, ?, ?, ?, ?, ?, ? FROM accounts a
-		WHERE a.id = ? AND a.password_hash = ? AND a.status = 'active' AND a.deleted_at IS NULL`,
+		WHERE a.id = ? AND a.password_hash = ? AND a.kind = 'person' AND a.status = 'active' AND a.deleted_at IS NULL`,
 		tokenHash, deviceID, idleExpiresAt, now, now, now, absoluteExpiresAt, accountID, verifiedPasswordHash)
 	if err != nil {
 		return err
@@ -319,10 +319,21 @@ const sessionValidity = `
 		  AND s.last_used_at > ?
 		  AND a.status = 'active'
 		  AND a.deleted_at IS NULL
-		  AND (s.device_id IS NULL OR (d.id IS NOT NULL AND d.revoked_at IS NULL))`
+		  AND (s.device_id IS NULL OR (d.id IS NOT NULL AND d.revoked_at IS NULL))` + serviceSessionValidity
+
+// serviceSessionValidity (M6) keeps person sessions exactly as before (no
+// scopes) and admits a service account's session only when it carries
+// scopes, names a device, and the account's owner is still an active
+// account. A service row without scopes, or a person row with them, never
+// resolves.
+const serviceSessionValidity = `
+		  AND ((a.kind = 'person' AND s.scopes IS NULL)
+		       OR (a.kind = 'service' AND s.scopes IS NOT NULL AND s.device_id IS NOT NULL
+		           AND EXISTS (SELECT 1 FROM accounts o WHERE o.id = a.owner_account_id
+		                       AND o.kind = 'person' AND o.status = 'active' AND o.deleted_at IS NULL)))`
 
 const sessionPrincipalSelect = `
-		SELECT a.id, COALESCE(s.device_id, ''), a.username, a.role, s.expires_at, s.recent_auth_at, s.last_used_at, d.last_seen_at, s.previous_expires_at
+		SELECT a.id, COALESCE(s.device_id, ''), a.username, a.role, s.expires_at, s.recent_auth_at, s.last_used_at, d.last_seen_at, s.previous_expires_at, a.kind, COALESCE(s.scopes, '')
 		FROM sessions s JOIN accounts a ON a.id = s.account_id
 		LEFT JOIN devices d ON d.id = s.device_id`
 
@@ -351,7 +362,8 @@ func scanSessionPrincipal(row *sql.Row, rotatedOut bool) (domain.Principal, Sess
 	principal := domain.Principal{}
 	var expiresAt, lastUsedAt string
 	var recentAuthAt, deviceLastSeenAt, previousExpiresAt sql.NullString
-	err := row.Scan(&principal.AccountID, &principal.DeviceID, &principal.Username, &principal.Role, &expiresAt, &recentAuthAt, &lastUsedAt, &deviceLastSeenAt, &previousExpiresAt)
+	var scopes string
+	err := row.Scan(&principal.AccountID, &principal.DeviceID, &principal.Username, &principal.Role, &expiresAt, &recentAuthAt, &lastUsedAt, &deviceLastSeenAt, &previousExpiresAt, &principal.Kind, &scopes)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.Principal{}, SessionActivity{}, ErrUnauthorized
@@ -359,6 +371,17 @@ func scanSessionPrincipal(row *sql.Row, rotatedOut bool) (domain.Principal, Sess
 		return domain.Principal{}, SessionActivity{}, err
 	}
 	principal.ExpiresAt = parseTime(expiresAt)
+	if principal.Kind == domain.AccountKindService {
+		// A service token is never recently authenticated and holds only
+		// its scopes; a stored list that does not parse opens nothing.
+		principal.Scopes = domain.ScopesFromColumn(scopes)
+		if len(principal.Scopes) == 0 {
+			return domain.Principal{}, SessionActivity{}, ErrUnauthorized
+		}
+		recentAuthAt = sql.NullString{}
+	} else if principal.Kind != domain.AccountKindPerson {
+		return domain.Principal{}, SessionActivity{}, ErrUnauthorized
+	}
 	activity := SessionActivity{LastUsedAt: parseTime(lastUsedAt), RotatedOut: rotatedOut}
 	if rotatedOut {
 		if graceEnd := parseTime(previousExpiresAt.String); graceEnd.Before(principal.ExpiresAt) {
@@ -394,7 +417,7 @@ func (s *Store) MarkDeviceSeen(ctx context.Context, deviceID string) error {
 
 func (s *Store) ReauthenticationRecord(ctx context.Context, accountID, deviceID string) (string, string, error) {
 	var passwordHash, deviceAuthHash string
-	err := s.db.QueryRowContext(ctx, `SELECT a.password_hash, COALESCE(d.auth_secret_hash, '') FROM accounts a JOIN devices d ON d.account_id = a.id WHERE a.id = ? AND d.id = ? AND a.status = 'active' AND a.deleted_at IS NULL AND d.revoked_at IS NULL`, accountID, deviceID).Scan(&passwordHash, &deviceAuthHash)
+	err := s.db.QueryRowContext(ctx, `SELECT a.password_hash, COALESCE(d.auth_secret_hash, '') FROM accounts a JOIN devices d ON d.account_id = a.id WHERE a.id = ? AND d.id = ? AND a.kind = 'person' AND a.status = 'active' AND a.deleted_at IS NULL AND d.revoked_at IS NULL`, accountID, deviceID).Scan(&passwordHash, &deviceAuthHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", "", ErrUnauthorized
 	}
@@ -730,8 +753,12 @@ func revokeDeviceQueuedTx(ctx context.Context, tx *sql.Tx, accountID, deviceID, 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE device_id = ?`, deviceID); err != nil {
 		return 0, nil, err
 	}
-	// A revoked device keeps no open passkey ceremony.
+	// A revoked device keeps no open passkey ceremony, nor (M6) any
+	// service sign-in challenge.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM passkey_ceremonies WHERE device_id = ?`, deviceID); err != nil {
+		return 0, nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM service_auth_challenges WHERE device_id = ?`, deviceID); err != nil {
 		return 0, nil, err
 	}
 	if err := retireDeviceLinksV3ForDevice(ctx, tx, accountID, deviceID); err != nil {
@@ -754,6 +781,16 @@ func revokeDeviceQueuedTx(ctx context.Context, tx *sql.Tx, accountID, deviceID, 
 	return eventID, queued, nil
 }
 
+// personAccount is true when account (SQL text: an account id) is a person.
+// Coordinator elections use it (M6): a service account's device is never
+// elected to stage a commit. The stored coordinator_device_id must name some
+// device, so a group whose only other devices are service devices records
+// one, and mlsRevocationCoordinator, which never accepts a service device,
+// reports no coordinator for it.
+func personAccount(account string) string {
+	return `EXISTS (SELECT 1 FROM accounts pa WHERE pa.id = ` + account + ` AND pa.kind = 'person')`
+}
+
 // queueMLSRevocations queues the removal of a revoked device from every MLS
 // group it is in, in the caller's transaction: one mls_revocations row per
 // group, the group devices that must confirm it, and an
@@ -774,7 +811,8 @@ func queueMLSRevocations(ctx context.Context, tx *sql.Tx, accountID, deviceID, n
 	// no device shows evidence, and mlsRevocationCoordinator re-checks it.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT m.conversation_id,
-		       COALESCE(MIN(CASE WHEN `+mlsLegacyLeafEvidence("m.conversation_id", "d.id")+` THEN d.id END), MIN(d.id))
+		       COALESCE(MIN(CASE WHEN `+mlsLegacyLeafEvidence("m.conversation_id", "d.id")+` AND `+personAccount("d.account_id")+` THEN d.id END),
+		                MIN(CASE WHEN `+personAccount("d.account_id")+` THEN d.id END), MIN(d.id))
 		FROM memberships m
 		JOIN memberships participants ON participants.conversation_id = m.conversation_id
 		JOIN devices d ON d.account_id = participants.account_id
@@ -783,7 +821,7 @@ func queueMLSRevocations(ctx context.Context, tx *sql.Tx, accountID, deviceID, n
 		  AND EXISTS (SELECT 1 FROM conversation_mls_messages lm WHERE lm.conversation_id = m.conversation_id)
 		GROUP BY m.conversation_id
 		UNION ALL
-		SELECT r.conversation_id, MIN(r.device_id)
+		SELECT r.conversation_id, COALESCE(MIN(CASE WHEN `+personAccount("d.account_id")+` THEN r.device_id END), MIN(r.device_id))
 		FROM conversation_mls_devices target
 		JOIN conversation_mls_devices r ON r.conversation_id = target.conversation_id
 			AND r.removed_after_event_id IS NULL AND r.device_id <> target.device_id

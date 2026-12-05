@@ -664,8 +664,16 @@ func TestTimeoutMigrationKeepsTimeoutsSetBeforeIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The community membership rows as ManageCommunityMember wrote them
+	// before 0095 (the community has no channels). Today's
+	// ManageCommunityMember reads accounts.kind (0097), which a 0094
+	// database does not have.
 	for _, who := range []AccountDevice{running, over, none} {
-		if _, err := store.ManageCommunityMember(ctx, community.ID, owner.Account.ID, who.Account.ID, domain.RoleMember); err != nil {
+		id, err := domain.NewID("mbr")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.ExecContext(ctx, `INSERT INTO memberships(id, account_id, community_id, role, created_at) VALUES(?, ?, ?, 'member', ?)`, id, who.Account.ID, community.ID, nowString()); err != nil {
 			t.Fatal(err)
 		}
 	}

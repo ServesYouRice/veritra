@@ -285,15 +285,18 @@ with or without a token: a junk token there buys nothing. A token on a
 path with no route is charged to the 240 after its 404, which costs no
 more than a 429 would. Credential and enrollment routes
 (setup, login, reauthentication, registration, recovery, every
-`/api/v1/account-recovery/` path, device-link claim and claim status, and the
-setup, registration, device-link and account-recovery enrollment
-reservations) always use the address budgets, with or without a token.
+`/api/v1/account-recovery/` path, device-link claim and claim status, service
+registration, challenge and token, and the setup, registration, device-link,
+account-recovery and service enrollment reservations) always use the address
+budgets, with or without a token.
 
 | `PRIVATE_MESSENGER_RATE_LIMIT_...` | Default | Range | Counts per minute |
 |---|---|---|---|
 | `ADDRESS_PER_MINUTE` | 240 | 60-100,000 | requests from one address without a session that resolves, including credential and enrollment routes |
 | `ACCOUNT_PER_MINUTE` | 240 | 60-100,000 | requests with a valid session, per account at one address (an account on several networks gets this at each, as before) |
 | `SIGNED_IN_ADDRESS_PER_MINUTE` | 1,200 | 60-1,000,000, at least `ACCOUNT_PER_MINUTE` | all requests carrying a session token from one address, valid or not, every account together |
+| `SERVICE_DEVICE_PER_MINUTE` | 120 | 6-100,000 | average rate of one service account device's token (a bot), whatever its address, on top of the budgets above ([Service accounts](#service-accounts-bots-m6)) |
+| `SERVICE_DEVICE_BURST` | 30 | 1-10,000 | the burst that device may send before `SERVICE_DEVICE_PER_MINUTE` applies |
 
 The credential (10) and enrollment (5) budgets are fixed. The trade-offs:
 
@@ -369,6 +372,65 @@ server-side last-use state, counted from the last password **or passkey**
 sign-in (each with the device secret). Token rotation is deferred until the client/server
 refresh exchange is idempotent; logout, device revocation, password change and
 offline owner reset still revoke sessions immediately.
+
+## Service accounts (bots, M6)
+
+A service account is an account of kind `service` that a person owns: it has
+one ordinary MLS device (same key packages, rosters and revocation as any
+device), no password and no device secret. It signs in by signing a server
+challenge with its MLS credential key and gets a token that lasts 15 minutes
+and opens only the routes of the scopes it asked for. The server stores no
+plaintext for it and adds no plaintext path (docs/sdk.md §5, D139). Only the
+instance owner or an admin creates one; it is never in a DM, a community or
+a channel, is only ever a plain `member` of a group, and only a group's owner
+or admin adds it (D106). Members see `"kind":"service"` on it in
+`GET /api/v1/conversations/{id}/members` (and admins in
+`GET /api/v1/admin/accounts`); people carry no `kind`. That label is set by
+the server, not proven by cryptography. A service device is never elected to
+stage a commit (revocation or pending-change coordinator) but must still
+confirm revocations. Its tokens die at once when its device is revoked, when
+it or its owner is suspended or deleted, and at 15 minutes regardless of use.
+
+Requests are JSON with unknown fields refused; errors are `{"error":"code"}`;
+byte fields are standard base64; times are RFC 3339.
+
+| Route | Auth | Request | Answer |
+|---|---|---|---|
+| `POST /api/v1/service-accounts` | person, owner or admin role, recent auth | `{"username", "expires_in_seconds"?}` (60-604,800, default 86,400) | 201 `{"enrollment_code","expires_at"}`, shown once; 400 `invalid_username`/`invalid_expiry`, 403, 409 `username_taken` |
+| `POST /api/v1/service/enrollment` | none (enrollment budget) | `{"enrollment_code"}` | 201 `{"id","account_id","device_id","challenge","expires_at"}`, as `/register/enrollment`; 400 `invalid_enrollment_code` |
+| `POST /api/v1/service/register` | none (credential budget) | `{"enrollment_code","enrollment_reservation_id","device_name","device_key_package","signing_key","challenge_signature","device_list"?}`; the proof and genesis list are those of `/register` | 201 `{"account":{"id","username","role":"member","status","created_at","kind":"service","owner_account_id"},"device":{"id","account_id","name","key_package","signing_key","created_at"}}`, no token or secret; 400 `invalid_enrollment`/`invalid_enrollment_code`/`invalid_device_list`/..., 409 `username_taken` |
+| `POST /api/v1/service/auth/challenge` | none (credential budget) | `{"device_id"}` | 201 `{"challenge_id","challenge"(32 bytes),"expires_at"}` (60 s, one use); an id that is not a live service device gets the same answer with a challenge that never redeems |
+| `POST /api/v1/service/auth/token` | none (credential budget) | `{"challenge_id","device_id","signature","scopes":[...]}` | 201 `{"token","expires_at","scopes"}`; 400 `invalid_scope`; every credential failure 401 `invalid_credentials` |
+| `GET /api/v1/service-accounts` | person | none | 200 `{"service_accounts":[{"id","username","owner_account_id","status","created_at","devices":[{"id","created_at","revoked_at"?}]}]}`: the caller's own, every one for an owner or admin |
+| `PATCH /api/v1/service-accounts/{id}/status` | its owner, or an instance owner or admin; recent auth | `{"status":"suspended"\|"active"}` | 200 `{"account_id","status"}`; suspending ends its tokens |
+| `DELETE /api/v1/service-accounts/{id}/devices/{device_id}` | its owner, or an instance owner or admin; recent auth | none | 204; revoked exactly as `DELETE /api/v1/devices/{id}` (event, MLS removals queued, sockets closed) |
+
+The signed message is `"veritra-service-auth-v1"`, then the challenge, the
+account id and the device id, each after its length as a big-endian u16
+(docs/crypto.md, "M6 service sign-in signer"; vector
+`testing/vectors/service-auth-v1.json`), signed with the Ed25519 key the
+device enrolled as `signing_key`. A failed try spends the challenge. A
+device keeps at most five open challenges; a sixth replaces the oldest.
+
+Scopes, and the only routes a service token reaches (anything else is 403
+`scope_forbidden`, before any other check):
+
+| Scope | Routes |
+|---|---|
+| `sync` | `GET /api/v1/sync/events`, `GET /api/v1/sync/ws`, `GET /api/v1/mls/messages`, `GET /api/v1/mls/messages/{id}`, `GET /api/v1/mls/pending-changes`, `GET /api/v1/mls/revocations`, `GET /api/v1/conversations`, `GET /api/v1/conversations/{id}/members`, `GET /api/v1/accounts/{id}/device-list`, `POST /api/v1/device-lists/query`, `GET /api/v1/devices/me` |
+| `messages:send` | `POST /api/v1/messages/envelopes`, `POST /api/v1/conversations/{id}/mls/revocations/{device_id}/confirm` |
+| `conversations:join` | `POST /api/v1/devices/me/key-packages` |
+| any | `POST /api/v1/auth/logout` |
+
+A service token never counts as recent authentication, so invites, device
+revocation, exports, account deletion and every admin route stay closed even
+if the list grows. Commits and key-package claims are not open to bots. Each
+service device also has its own token bucket (`SERVICE_DEVICE_PER_MINUTE`,
+`SERVICE_DEVICE_BURST` in the table above); past it a request is 429
+`rate_limited` with `Retry-After`. Audit events (ids and scope names only):
+`service_account.enrollment_created`, `.created`, `.token_issued`,
+`.status_updated`, `.revoked`. A bot that mints a token every 15 minutes
+writes about 100 `.token_issued` rows a day.
 
 ## Passkeys
 
@@ -447,9 +509,11 @@ every migration between the two releases only added tables, columns or
 indexes. Across a non-additive migration there are two ways back, and only
 two: roll forward with a fixed release, or stop the server, restore the
 backup taken before the upgrade, and start the binary that wrote it, together.
-Migrations 0092 (device list table rebuilt) and 0094 (invite codes hashed,
-column renamed) are such contract steps: going back from a release that
-has either of them to one that does not is roll forward or restore, never a
+Migrations 0092 (device list table rebuilt), 0094 (invite codes hashed,
+column renamed) and 0097 (service accounts: enrollment reservations
+rebuilt; an older binary would also read a live service token as an
+unscoped session) are such contract steps: going back from a release that
+has any of them to one that does not is roll forward or restore, never a
 revert. The `database_schema_newer_than_binary` warning names what the older
 binary does not know; its `/readyz` passes regardless, so health checks do
 not show a bad rollback. Data written after the upgrade is lost with the

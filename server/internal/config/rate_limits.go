@@ -22,12 +22,19 @@ type RateLimits struct {
 	// SignedInAddressPerMinute bounds all requests that carry a session
 	// token from one client address, every account behind it together.
 	SignedInAddressPerMinute int
+	// ServiceDevicePerMinute and ServiceDeviceBurst are the token bucket
+	// of each service account device (M6): every authenticated request of
+	// a bot's token, on top of the address and account budgets.
+	ServiceDevicePerMinute int
+	ServiceDeviceBurst     int
 }
 
 const (
 	DefaultAddressRequestsPerMinute         = 240
 	DefaultAccountRequestsPerMinute         = 240
 	DefaultSignedInAddressRequestsPerMinute = 1200
+	DefaultServiceDeviceRequestsPerMinute   = 120
+	DefaultServiceDeviceBurst               = 30
 )
 
 type rateLimitSetting struct {
@@ -40,6 +47,8 @@ var rateLimitSettings = []rateLimitSetting{
 	{"PRIVATE_MESSENGER_RATE_LIMIT_ADDRESS_PER_MINUTE", 60, 100_000, func(l *RateLimits, v int) { l.AddressPerMinute = v }},
 	{"PRIVATE_MESSENGER_RATE_LIMIT_ACCOUNT_PER_MINUTE", 60, 100_000, func(l *RateLimits, v int) { l.AccountPerMinute = v }},
 	{"PRIVATE_MESSENGER_RATE_LIMIT_SIGNED_IN_ADDRESS_PER_MINUTE", 60, 1_000_000, func(l *RateLimits, v int) { l.SignedInAddressPerMinute = v }},
+	{"PRIVATE_MESSENGER_RATE_LIMIT_SERVICE_DEVICE_PER_MINUTE", 6, 100_000, func(l *RateLimits, v int) { l.ServiceDevicePerMinute = v }},
+	{"PRIVATE_MESSENGER_RATE_LIMIT_SERVICE_DEVICE_BURST", 1, 10_000, func(l *RateLimits, v int) { l.ServiceDeviceBurst = v }},
 }
 
 func loadRateLimits() (RateLimits, error) {
@@ -71,6 +80,12 @@ func (l RateLimits) WithDefaults() RateLimits {
 	}
 	if l.SignedInAddressPerMinute == 0 {
 		l.SignedInAddressPerMinute = DefaultSignedInAddressRequestsPerMinute
+	}
+	if l.ServiceDevicePerMinute == 0 {
+		l.ServiceDevicePerMinute = DefaultServiceDeviceRequestsPerMinute
+	}
+	if l.ServiceDeviceBurst == 0 {
+		l.ServiceDeviceBurst = DefaultServiceDeviceBurst
 	}
 	return l
 }
