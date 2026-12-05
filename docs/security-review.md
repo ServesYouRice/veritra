@@ -74,6 +74,14 @@ the crypto surface since the freeze is in [`crypto.md`](crypto.md).
   `com.apple.security.network.server` (which is not loopback-scoped: the
   code, not the sandbox, keeps the listener on 127.0.0.1)
 - `THIRD_PARTY_NOTICES.md`, lockfiles, CI, and release scripts
+- the phase-3 SDK slice built early for the alert bot (D139, D140): the M6
+  service sign-in signer (`crypto/rust/src/service_auth.rs`,
+  `MlsDevice::sign_service_challenge`, vector `service-auth-v1.json`); the
+  `veritra_sdk` crate (`sdk/core`: codecs, session, sync stop, outboxes,
+  staged commits, sealed state); the server's service accounts, scoped
+  challenge-signed tokens, per-principal limits and audit; and the
+  `veritra-notify` bot. The SDK gate (`unreviewed-demo`) stays closed in
+  every release build
 - the OpenMLS 0.9.0 → 0.9.2 upgrade, the `hpke-rs-libcrux` placeholder that
   retired the libcrux advisory exceptions, and the RUSTSEC-2026-0387 exception
   (G27)

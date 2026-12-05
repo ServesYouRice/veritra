@@ -138,6 +138,16 @@ The locked graph now holds 195 third-party packages, all with declared
 licenses; `cargo audit` needs one exception (RUSTSEC-2026-0387, see
 `crypto/rust/audit-policy.json`).
 
+SDK dependency review (2026-12-05, D139/D140; phase-3 SDK in `sdk/`, root
+`Cargo.lock`): the SDK links the crypto core as a path dependency, and
+`scripts/check-sdk-lock.py` keeps every crate the core builds with at the
+version `crypto/rust/Cargo.lock` locks, so the review above covers them. Crates
+the SDK adds of its own:
+
+| Crate | Used for | License | Notes |
+|---|---|---|---|
+| `base64` 0.22.1 | Standard base64 of commit-bundle and envelope fields, as the server and the Dart client write them (`veritra_sdk`) | MIT OR Apache-2.0 | Exact version pinned in `sdk/core/Cargo.toml`; no dependencies of its own; no advisories. |
+
 Go dependency review (2026-07-29): `go-licenses` reported MIT licenses for
 `webpush-go`, `go-humanize`, `golang-jwt/jwt`, and `modernc.org/libc`, and
 BSD-3-Clause licenses for `google/uuid`, `bigfft`, `golang.org/x/crypto`,

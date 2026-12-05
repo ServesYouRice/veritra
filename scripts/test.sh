@@ -73,6 +73,13 @@ else
   docker run --rm -v "$ROOT:/workspace" -w /workspace/crypto/rust rust:1.91@sha256:867f1d1162913c401378a8504fb17fe2032c760dc316448766f150a130204aad cargo test
 fi
 
+# The phase-3 SDK workspace (D139): lock drift check and tests.
+if command -v cargo >/dev/null 2>&1; then
+  sh "$ROOT/scripts/check-sdk.sh" test
+else
+  docker run --rm -v "$ROOT:/workspace" -w /workspace rust:1.91@sha256:867f1d1162913c401378a8504fb17fe2032c760dc316448766f150a130204aad sh -c 'apt-get update -qq >/dev/null && apt-get install -y -qq python3 >/dev/null && sh scripts/check-sdk.sh test'
+fi
+
 # The native crypto tests must run, not skip: build the host library and
 # require it (TASK-098). Docker runs below have no host library.
 if command -v cargo >/dev/null 2>&1 && [ "$(uname -s)" = "Linux" ]; then

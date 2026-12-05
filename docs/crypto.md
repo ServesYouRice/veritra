@@ -1337,6 +1337,26 @@ device key, the code-signing certificate or the recovery key).
 The crypto surface (ABI v5, payload semantics, local schema v7) froze after
 Stage 1. Every later change is listed here for the G25 reviewer.
 
+- **M6 service sign-in signer (2026-12-05, D139; no C ABI change, ABI stays
+  28; no payload, migration or local schema change; one new vector):** the
+  phase-3 SDK needs a service-account device to answer a server sign-in
+  challenge, and the core had no raw-challenge signer (sdk.md §5). Added
+  `crypto/rust/src/service_auth.rs` and `MlsDevice::sign_service_challenge`.
+  - **Message.** `"veritra-service-auth-v1" | u16 len(challenge) | challenge
+    | u16 len(account_id) | account_id | u16 len(device_id) | device_id`
+    (big-endian lengths; challenge 16 to 256 bytes; ids 1 to 128 bytes; the
+    ids are this device's own, taken from the device, never from the caller).
+  - **Key.** The device's MLS credential Ed25519 key, which the server holds
+    from the enrollment proof. The prefix cannot start an RFC 9420
+    SignContent, the enrollment proof, or any C7 or L1 signing input, so the
+    server cannot turn a challenge into any other signature this key makes.
+  - **Surface.** A Rust method only, for `veritra_sdk` which links the core as
+    a library; not in the C ABI, so the app cannot call it. Server checks use
+    strict Ed25519 (`service_auth::verify`; Go `crypto/ed25519`).
+  - **Vector.** `testing/vectors/service-auth-v1.json` (RFC 8032 test-1
+    secret), checked by `service_auth::tests` and the Go service-auth tests.
+  - **Review.** Listed under "Required review surface" in
+    `docs/security-review.md` with the rest of the SDK (D139).
 - **B6 call-group marker (2026-11-21, crypto ABI 28; no wire format the
   server parses, no server, migration, local schema, vector or dependency
   change):** closes the gap the ABI 22 entry below names. Design:

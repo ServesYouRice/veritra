@@ -1,0 +1,23 @@
+[package]
+name = "veritra_sdk"
+version = "0.1.0"
+description = "Veritra client SDK core (unreviewed; see docs/sdk.md)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# The SDK gate (docs/sdk.md §6, D139). Without this feature `Sdk::open`
+# returns `SdkError::Unavailable`. A build with it is an unreviewed demo
+# build and must never ship as a release.
+unreviewed-demo = []
+
+[dependencies]
+private_messenger_crypto = { path = "../../crypto/rust" }
+serde_json = "=1.0.154"
+base64 = "=0.22.1"
+# Already in the core's graph (crypto/rust/Cargo.toml).
+rand_core = { version = "=0.6.4", default-features = false, features = ["getrandom"] }
+
+[dev-dependencies]

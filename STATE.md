@@ -82,7 +82,7 @@ Linux app           ██████████  built and run against the de
 Windows / macOS     ██████░░░░  build in CI; never run by hand
 Android / iOS       ██████░░░░  build in CI; need an emulator/simulator run
 Server hardening    █████████░  done; first real deployment pending
-Client SDK (phase 3)██░░░░░░░░  outline only (docs/sdk.md)
+Client SDK (phase 3)███░░░░░░░  M0/M1 built (D139); M3, M6, M7 in progress
 ```
 
 ## Done
@@ -330,6 +330,8 @@ Recorded decisions that still apply. Full wording of D01–D30 is in Git history
 | **D136** (2026-11-21, coordinator) | Counters after round 4: crypto ABI 27 (W12 update feed), server migration 0096 (0094 hashed invite codes, 0095 C5 timeouts, 0096 legacy leaf evidence). A test now refuses duplicate migration numbers and pins the checksums of 0090 and 0091. |
 | **D137** (2026-11-21, owner) | The Mac app requires macOS 13.5 or newer (passkeys_darwin 0.4.8 is only available from 13.5). The F-Droid build is postponed: passkeys_android and mobile_scanner pull Google Play services, so CI's F-Droid exclusion check runs only when the repository variable `VERITRA_FDROID_BUILD` is `true`; re-enable it before any F-Droid release. Traefik's read and write timeouts are both 20 minutes for the whole entrypoint (Infra PR #20, handbook INF-14 and CHK-INF-3): uploads need the read side, attachment and backup downloads the write side. |
 | **D138** (2026-11-21, coordinator) | Counters after round 5: crypto ABI 28 (B6 call-group marker), server migration still 0096 (round 5 added none). The C4 role record has format 3 beside format 2; vector `testing/vectors/c4-governance-record-v3.json`. Builds that read only format 2 pause (I33) in a group that writes format 3: a release note is needed |
+| **D139** (2026-12-05, owner; answered "start" in this session) | Exception to D10: the alert-bot slice of phase 3 starts now, before phases 1 and 2 reach working demos on every platform (only the Linux demo has been run by hand; Android and iOS emulator runs and the W1 Windows hand run are open). Scope is only what the bot needs: SDK milestones M1 (codecs and shared vectors), M3 (session and sync, text only), M6 (service accounts, challenge-signed scoped tokens, per-principal limits, audit) and M7 (`veritra-notify`, a one-way Rust CLI). Out of scope: attachments, calls, backup and recovery, device linking, communities, admin routes, UniFFI and moving the Flutter app onto the Rust crate. D05/D20 stay in force: `pm_crypto_available()` stays `PM_CRYPTO_UNAVAILABLE`, `scripts/release-readiness.sh` keeps refusing, the SDK and bot get their own fail-closed `unreviewed-demo` gate (sdk.md §6), and nothing is released until the independent review and release evidence exist |
+| **D140** (2026-12-05, coordinator; D139) | SDK workspace layout: the repository root is a Cargo workspace (`Cargo.toml`, `Cargo.lock`) whose members are the SDK crates under `sdk/`; `crypto/rust` is excluded and keeps its own `Cargo.lock`, so release provenance (which hashes that lockfile) is unchanged. The SDK links the core as a path dependency, and `scripts/check-sdk-lock.py` (run by `scripts/check-sdk.sh test`) fails if the root lock builds the core with any crate version that `crypto/rust/Cargo.lock` does not lock. This keeps sdk.md's "the core cannot drift" goal without moving the lockfile release evidence binds. Shared SDK vectors live in `sdk/vectors/` and are checked by `sdk/core/tests/vectors.rs` and `mobile/test/sdk_vectors_test.dart` |
 
 ## Roadmap
 

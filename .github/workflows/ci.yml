@@ -77,6 +77,8 @@ jobs:
         working-directory: crypto/rust
       - run: cargo fmt --check && cargo clippy --all-targets -- -D warnings
         working-directory: crypto/rust
+      # Phase-3 SDK workspace (D139, D140): lock drift, tests, lints.
+      - run: sh scripts/check-sdk.sh test && sh scripts/check-sdk.sh lint
 
   mobile:
     runs-on: ubuntu-latest

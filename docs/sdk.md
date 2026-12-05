@@ -1,6 +1,9 @@
 # Client SDK (Phase 3 outline)
 
-Status: **outline, 2026-09-25.** Nothing here is built. Decision D19 fixed the
+Status: **outline, 2026-09-25; first slice under way (D139, 2026-12-05).**
+M0 and M1 are built (`sdk/core`, root Cargo workspace per D140, shared vectors
+in `sdk/vectors/`), with the M6 service sign-in signer in the core. M3, M6 and
+the M7 alert bot (`veritra-notify`) follow; nothing is released (D05/D20). Decision D19 fixed the
 direction: embedded conversations stay end-to-end encrypted, so phase 3 ships a
 client SDK from this repository, never a server-plaintext widget. Everything
 below marked **Proposal** is a design choice for the team to confirm; every
