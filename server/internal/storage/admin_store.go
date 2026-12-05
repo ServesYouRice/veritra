@@ -13,7 +13,7 @@ func (s *Store) ListAdminAccounts(ctx context.Context, limit int, afterID string
 		limit = 100
 	}
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT a.id, a.username, a.role, a.status, a.created_at,
+		SELECT a.id, a.username, a.role, a.status, a.created_at, a.kind,
 		       (SELECT COUNT(*) FROM devices d WHERE d.account_id = a.id AND d.revoked_at IS NULL),
 		       (SELECT COUNT(*) FROM attachment_envelopes ae WHERE ae.owner_account_id = a.id),
 		       (SELECT COUNT(*) FROM backup_blobs bb WHERE bb.account_id = a.id),
@@ -28,10 +28,11 @@ func (s *Store) ListAdminAccounts(ctx context.Context, limit int, afterID string
 	accounts := make([]domain.AdminAccount, 0)
 	for rows.Next() {
 		var account domain.AdminAccount
-		var created string
-		if err := rows.Scan(&account.ID, &account.Username, &account.Role, &account.Status, &created, &account.DeviceCount, &account.AttachmentCount, &account.BackupCount, &account.StorageBytes); err != nil {
+		var created, kind string
+		if err := rows.Scan(&account.ID, &account.Username, &account.Role, &account.Status, &created, &kind, &account.DeviceCount, &account.AttachmentCount, &account.BackupCount, &account.StorageBytes); err != nil {
 			return nil, err
 		}
+		account.Kind = memberKindLabel(kind)
 		account.CreatedAt = parseTime(created)
 		accounts = append(accounts, account)
 	}

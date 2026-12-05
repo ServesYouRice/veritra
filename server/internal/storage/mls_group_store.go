@@ -750,8 +750,12 @@ func (s *Store) ListMLSPendingChangesRead(ctx context.Context, accountID, device
 			// tell which, so every list says it may be incomplete.
 			item.Truncated = true
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT MIN(r.device_id) FROM conversation_mls_devices r
+		// The coordinator is the lowest live group device of a person: a
+		// service account's device never stages commits (M6), and a group
+		// with no person device left has none (empty).
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(r.device_id), '') FROM conversation_mls_devices r
 			JOIN devices d ON d.id = r.device_id AND d.revoked_at IS NULL
+			JOIN accounts ca ON ca.id = d.account_id AND ca.kind = 'person'
 			JOIN memberships m ON m.conversation_id = r.conversation_id AND m.account_id = r.account_id
 			WHERE r.conversation_id = ? AND r.removed_after_event_id IS NULL`,
 			item.ConversationID).Scan(&item.CoordinatorDeviceID); err != nil {

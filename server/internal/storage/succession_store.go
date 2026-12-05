@@ -204,12 +204,13 @@ func (s *Store) requestSuccessionTx(ctx context.Context, tx *sql.Tx, scope succe
 }
 
 // successionMembersTx lists the scope's members whose accounts are not
-// deleted, in membership order.
+// deleted, in membership order. Service accounts (M6) are left out: a bot
+// never inherits a group.
 func successionMembersTx(ctx context.Context, tx *sql.Tx, scope successionScope) ([]successionMember, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT m.account_id, m.role, m.created_at, m.last_active_at
 		FROM memberships m JOIN accounts a ON a.id = m.account_id
-		WHERE m.`+scope.column()+` = ? AND a.deleted_at IS NULL
+		WHERE m.`+scope.column()+` = ? AND a.deleted_at IS NULL AND a.kind = 'person'
 		ORDER BY m.created_at, m.account_id`, scope.id)
 	if err != nil {
 		return nil, err

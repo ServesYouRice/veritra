@@ -732,7 +732,7 @@ func (s *Store) ListCommunityMembers(ctx context.Context, communityID, accountID
 	// The requester is a member (checked above), so the username join exposes
 	// nothing beyond shared membership, as in ListConversationMembers.
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT m.account_id, m.role, m.created_at, COALESCE(a.username, '')
+		SELECT m.account_id, m.role, m.created_at, COALESCE(a.username, ''), COALESCE(a.kind, '')
 		FROM memberships m
 		LEFT JOIN accounts a ON a.id = m.account_id
 		WHERE m.community_id = ?
@@ -744,10 +744,11 @@ func (s *Store) ListCommunityMembers(ctx context.Context, communityID, accountID
 	members := make([]domain.Membership, 0)
 	for rows.Next() {
 		var member domain.Membership
-		var created string
-		if err := rows.Scan(&member.AccountID, &member.Role, &created, &member.Username); err != nil {
+		var created, kind string
+		if err := rows.Scan(&member.AccountID, &member.Role, &created, &member.Username, &kind); err != nil {
 			return nil, err
 		}
+		member.Kind = memberKindLabel(kind)
 		member.CreatedAt = parseTime(created)
 		members = append(members, member)
 	}
@@ -1049,6 +1050,18 @@ func (s *Store) CreateOrGetConversation(ctx context.Context, input CreateConvers
 		return domain.Conversation{}, false, err
 	}
 	defer tx.Rollback()
+	// M6 (D106): a service account is never in a DM or a community channel.
+	// In a group the creator is its owner, so adding one there is an
+	// owner's choice and stays allowed.
+	if input.Kind != "group" {
+		for _, accountID := range append([]string{input.CreatedBy}, input.MemberAccountIDs...) {
+			if service, err := isServiceAccountTx(ctx, tx, accountID); err != nil {
+				return domain.Conversation{}, false, err
+			} else if service {
+				return domain.Conversation{}, false, ErrServiceAccountNotAllowed
+			}
+		}
+	}
 	// A community-channel conversation must point at a channel the creator may
 	// actually use: the creator has to belong to the community and the channel
 	// must belong to that same community. Validated inside the transaction so it
@@ -1290,6 +1303,19 @@ func (s *Store) manageConversationMemberRoleTx(ctx context.Context, tx *sql.Tx, 
 	if !domain.CanManageMembers(actorRole) || domain.RoleRank(role) > domain.RoleRank(actorRole) {
 		return 0, "", ErrForbidden
 	}
+	// M6 (D106): a service account is only ever a plain member of a plain
+	// group, and only a conversation owner or admin brings one in or
+	// changes it (a moderator manages people, not bots).
+	if service, err := isServiceAccountTx(ctx, tx, targetAccountID); err != nil {
+		return 0, "", err
+	} else if service {
+		if conversationKind != "group" || conversationCommunityID.Valid || role != domain.RoleMember {
+			return 0, "", ErrServiceAccountNotAllowed
+		}
+		if actorRole != domain.RoleOwner && actorRole != domain.RoleAdmin {
+			return 0, "", ErrForbidden
+		}
+	}
 	// D80: a group has one owner and ownership only moves by the owner's
 	// transfer to a current admin (see transferConversationOwnershipTx).
 	if role == domain.RoleOwner {
@@ -1447,7 +1473,7 @@ func (s *Store) ListConversationMembers(ctx context.Context, conversationID, req
 	// The username join is scoped to a conversation the requester already
 	// belongs to, so it exposes no account metadata beyond shared membership.
 	rows, err := tx.QueryContext(ctx, `
-		SELECT m.account_id, m.role, m.created_at, COALESCE(a.username, '')
+		SELECT m.account_id, m.role, m.created_at, COALESCE(a.username, ''), COALESCE(a.kind, '')
 		FROM memberships m
 		LEFT JOIN accounts a ON a.id = m.account_id
 		WHERE m.conversation_id = ?
@@ -1459,10 +1485,11 @@ func (s *Store) ListConversationMembers(ctx context.Context, conversationID, req
 	members := make([]domain.Membership, 0)
 	for rows.Next() {
 		var member domain.Membership
-		var createdAt string
-		if err := rows.Scan(&member.AccountID, &member.Role, &createdAt, &member.Username); err != nil {
+		var createdAt, kind string
+		if err := rows.Scan(&member.AccountID, &member.Role, &createdAt, &member.Username, &kind); err != nil {
 			return nil, err
 		}
+		member.Kind = memberKindLabel(kind)
 		member.CreatedAt = parseTime(createdAt)
 		members = append(members, member)
 	}

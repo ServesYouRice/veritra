@@ -283,8 +283,17 @@ Today every authenticated route goes through `withAuth` in
 `domain.Principal` (account, device, role, recent-auth time). Tokens come from
 `POST /api/v1/auth/login` with username, password and device secret, or from
 registration. Rate limits are per client IP hash (`newRateLimiter(clientIdentities,
-240, 10, 5)` in `server/internal/app/app.go`). There is no service account,
-bot token or machine credential. **All of the following is a proposal.**
+240, 10, 5)` in `server/internal/app/app.go`). Before M6 there was no
+service account, bot token or machine credential. **All of the following is
+a proposal**, except what the next paragraph marks built.
+
+**Built (M6, migration 0097, docs/operations.md "Service accounts"):**
+service accounts with owner, challenge-signed 15-minute scoped tokens
+(`sync`, `messages:send`, `conversations:join`), the deny-by-default scope
+gate in `domain.AuthorizeRoute`, `withRecentAuth` exclusion, a per-device
+token bucket, the D106 consent rules, and the `service_account.*` audit
+events. Not built: `attachments` and `provision` scopes, per-conversation
+scope lists, `.scope_changed`.
 
 ### Service accounts
 
