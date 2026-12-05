@@ -319,8 +319,32 @@ fn enrol(config: &Config) -> Result<(), SdkError> {
     Ok(())
 }
 
+/// Opens the session and signs in. A rate-limited or failed sign-in (a crash
+/// loop, a server restart) is retried with the server's `Retry-After`, a few
+/// times, before giving up; the state lock is held only while trying.
 fn open(config: &Config) -> Result<Session, SdkError> {
-    Session::resume(Client::new(config.server.clone()), config.store()?, None)
+    let mut attempt = 0;
+    loop {
+        match Session::resume(Client::new(config.server.clone()), config.store()?, None) {
+            Err(error @ (SdkError::RateLimited { .. } | SdkError::Network { retryable: true }))
+                if attempt < 6 =>
+            {
+                let wait = match error {
+                    SdkError::RateLimited {
+                        retry_after_seconds,
+                    } => retry_after_seconds.min(120),
+                    _ => 5 << attempt.min(4),
+                };
+                log(
+                    "sign_in_retry",
+                    &[("error", &error_kind(&error)), ("wait_seconds", &wait)],
+                );
+                std::thread::sleep(Duration::from_secs(wait));
+                attempt += 1;
+            }
+            other => return other,
+        }
+    }
 }
 
 fn status(config: &Config) -> Result<(), SdkError> {

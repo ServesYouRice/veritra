@@ -130,7 +130,8 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
    enrolment code:
    - `POST /api/v1/service-accounts` with `{"username": "alerts"}`;
    - the owner signs in within the last 5 minutes first;
-   - the code is returned once.
+   - the code is returned once, lasts 24 hours by default (`expires_in_seconds`
+     sets 60 seconds to 7 days), and is stored only as a hash.
 
    The service account is owned by the owner's account. It has no password
    and can never sign in with one.
@@ -155,8 +156,9 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
 ## Revoke and re-enrol
 
 - **Revoke:** the owner calls
-  `DELETE /api/v1/service-accounts/{account}/devices/{device}` (recent sign-in
-  required).
+  `DELETE /api/v1/service-accounts/{account}/devices/{device}`. A recent
+  sign-in is required, and the call answers 204. `GET /api/v1/service-accounts`
+  lists the owner's bots and their devices.
   - The device's sessions die, and its sign-in challenge is refused.
   - Group members remove its leaf through the normal revocation commit.
   - The next cycle gets 401 and exits with code 3. No further notice is
@@ -171,12 +173,14 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
 - **Re-enrolment**, after lost state, a lost key or a compromise:
   1. Revoke the old device (above).
   2. Wipe the volume.
-  3. Create a new enrolment code for the same service account. The server
-     refuses a new device for a service account that still has a live
-     device.
+  3. Create a new enrolment code. A code always creates a new service
+     account, with a new username, so the old and new bot never share an
+     identity. Optionally suspend the old account:
+     `PATCH /api/v1/service-accounts/{id}/status` with
+     `{"status":"suspended"}`.
   4. Run `enrol` again.
-  5. The owner removes and re-adds the bot in "Server alerts", and compares
-     the new safety number.
+  5. In "Server alerts", the owner removes the old bot and adds the new one,
+     then compares the new safety number.
 
 ## What the bot never does
 

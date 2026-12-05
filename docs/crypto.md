@@ -1351,8 +1351,12 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     SignContent, the enrollment proof, or any C7 or L1 signing input, so the
     server cannot turn a challenge into any other signature this key makes.
   - **Surface.** A Rust method only, for `veritra_sdk` which links the core as
-    a library; not in the C ABI, so the app cannot call it. Server checks use
-    strict Ed25519 (`service_auth::verify`; Go `crypto/ed25519`).
+    a library; not in the C ABI, so the app cannot call it. Rust checks use
+    strict Ed25519 (`service_auth::verify`, dalek `verify_strict`); the
+    server uses Go's `crypto/ed25519`, which is not strict (it accepts
+    small-order public keys). Only someone holding a one-time enrolment code
+    chooses a service device's key, so this is listed for G25, not fixed
+    with a new dependency now.
   - **Vector.** `testing/vectors/service-auth-v1.json` (RFC 8032 test-1
     secret), checked by `service_auth::tests` and the Go service-auth tests.
   - **Review.** Listed under "Required review surface" in

@@ -82,7 +82,7 @@ Linux app           ██████████  built and run against the de
 Windows / macOS     ██████░░░░  build in CI; never run by hand
 Android / iOS       ██████░░░░  build in CI; need an emulator/simulator run
 Server hardening    █████████░  done; first real deployment pending
-Client SDK (phase 3)███░░░░░░░  M0/M1 built (D139); M3, M6, M7 in progress
+Client SDK (phase 3)█████░░░░░  M0/M1/M3/M6 + M7 bot built for the alert bot (D139); unreviewed
 ```
 
 ## Done
@@ -334,6 +334,7 @@ Recorded decisions that still apply. Full wording of D01–D30 is in Git history
 | **D140** (2026-12-05, coordinator; D139) | SDK workspace layout: the repository root is a Cargo workspace (`Cargo.toml`, `Cargo.lock`) whose members are the SDK crates under `sdk/`; `crypto/rust` is excluded and keeps its own `Cargo.lock`, so release provenance (which hashes that lockfile) is unchanged. The SDK links the core as a path dependency, and `scripts/check-sdk-lock.py` (run by `scripts/check-sdk.sh test`) fails if the root lock builds the core with any crate version that `crypto/rust/Cargo.lock` does not lock. This keeps sdk.md's "the core cannot drift" goal without moving the lockfile release evidence binds. Shared SDK vectors live in `sdk/vectors/` and are checked by `sdk/core/tests/vectors.rs` and `mobile/test/sdk_vectors_test.dart` |
 | **D141** (2026-12-05, coordinator; D139) | SDK slice shape (`sdk/core`): one blocking session per device over `ureq` + rustls (no async runtime yet; sdk.md §3's actor and UniFFI stay for M5); state is one sealed file per directory (MLS state and SDK state sealed together, written atomically, a separate rollback counter, an exclusive lock), not M2's SQLite store. The session applies Welcomes and incoming D28 commits but stages none: app groups carry C4 role records and the SDK has no C4 planner, so a service device is never elected coordinator and incoming C4 role changes are not judged (a session never acts on roles). Every send first checks that each leaf of the group is on its account's signed L1 list head (pinned on first use). Text only; other payloads are classified and ignored |
 | **D142** (2026-12-05, coordinator; answers sdk.md open question 3 within D106's defaults and the owner's bot brief) | Bots: a service account (`kind = service`) is created only by an instance owner or admin with recent authentication and is owned by that human account; it has an ordinary MLS device and no password, and signs in by a challenge signed with its credential key for 15-minute scoped tokens (`sync`, `messages:send`, `conversations:join`) that never satisfy recent authentication. Only a conversation admin adds one, never to a DM and not to communities yet. Members see the server-authored "Service" label in the member list and "(service)" on its messages, presented as a label, never as verification; the owner verifies it by the conversation safety number. A bot never acts on what it reads. First bot: `veritra-notify` (`docs/notify-bot.md`), unreviewed and unreleased |
+| **D143** (2026-12-05, coordinator) | Counters after the alert-bot slice: server migration 0097 (service accounts, scoped sessions, service challenges, enrolment codes; it rebuilds `enrollment_reservations`, so rolling back past it is roll-forward or restore only); crypto ABI stays 28 (the M6 signer is Rust-only); mobile local schema unchanged |
 
 ## Roadmap
 
@@ -439,6 +440,27 @@ dependency, with the licence review and `THIRD_PARTY_NOTICES.md` update that
 | B7 | Passkeys and accounts | Passkey sign-in and an in-app account switcher | Designed (#132, D93). 2026-11-09: S1–S6 implemented; PR #169 phone work ported and independently reviewed, with attachment-removal and push-handoff race fixes. S7 Windows Hello hand run, signed Android/iOS association and ceremony runs, and platform CI evidence remain open. See [`B7 evidence`](testing/evidence/B7-passkeys.md). |
 | B8 ✅ | Safe defaults | Messages from strangers wait as requests, and nothing from them downloads by itself | Sonnet — 2026-10-24, DMs and groups from strangers; acceptance is per device; Opus-reviewed |
 | B9 ✅ | Admin screen | Owners list and suspend accounts and read the audit log, on the existing admin API | Opus review — 2026-10-24; Opus-reviewed |
+
+### Phase 3 slice: SDK and the alert bot (D139)
+
+Started early by the owner (D139). Nothing here is released: the SDK gate
+(`unreviewed-demo`) and `VERITRA_NOTIFY_ACCEPT_UNREVIEWED` stay required,
+`pm_crypto_available()` stays unavailable (D05/D20). Evidence:
+[`sdk-alert-bot.md`](testing/evidence/sdk-alert-bot.md).
+
+| ID | Package | Done when | Route |
+|---|---|---|---|
+| M1 🟢 | Codecs in Rust | `VAP1` (text family), D28 commit bundle and membership changes in `sdk/core`; shared vectors in `sdk/vectors/` pass in Rust and Dart | Sonnet — 2026-12-05 |
+| M3 🟢 | Session and sync (text) | Enrol, resume, catch-up with the I33 stop, ordered outbox (I34), incoming D28 commits, text both ways; the Rust test client and the Flutter demo client exchange messages (`sdk_demo_e2e_test.dart` in `scripts/test-demo-e2e.sh`) | Opus review — 2026-12-05; stages no commits (D141) |
+| M6 🟢 | Service accounts | Service accounts, challenge-signed 15-minute scoped tokens, deny-by-default scopes, never recent auth, never coordinator, per-device limits, audit; Go tests for scope and recent-auth refusal and log privacy (migration 0097) | Opus built — 2026-12-05; independent review pending |
+| M7 🟢 | `veritra-notify` | One-way bot: Grafana, GitHub, Healthchecks sources; storm guard; sealed state; dead-man ping; `/healthz`; image (never pushed); `docs/notify-bot.md`; e2e (`notify_bot_e2e_test.dart`) passes on the demo stack | Opus review — 2026-12-05 |
+
+Open: the independent review of the whole slice (G25 list in
+`docs/security-review.md`); the full `.claude/hooks/check.sh` gate (blocked
+in the cloud session by an `rm` wrapper and today's golden drift, see the
+evidence); an app screen to create and revoke service accounts (the API
+exists; today it is a call with the owner's session); Go's non-strict
+Ed25519 for service keys (`docs/crypto.md` change log); Infra's deployment.
 
 ### UI audit (2026-11-14)
 

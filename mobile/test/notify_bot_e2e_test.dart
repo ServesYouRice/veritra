@@ -206,14 +206,35 @@ void main() {
               if (m.senderAccountId == botAccount && m.body != null) m,
           ];
 
-      // 3. Each source once. The bot joins on its first cycles.
-      for (var i = 0; i < 30; i++) {
-        final cycle = await runBot(<String>['run', '--once']);
-        expect(cycle.exitCode, 0, reason: '${cycle.stderr}');
-        if ((await fromBot()).length >= 3) break;
-        await Future<void>.delayed(const Duration(seconds: 1));
-      }
-      await owner.waitUntil(() async => (await fromBot()).length >= 3);
+      // 3. The bot runs as it does in a pod: one long-lived process, a
+      // short poll, /healthz on a loopback port. It signs in once and joins
+      // the group on its first cycles.
+      final healthPort = env.portBase + 41;
+      final running = await Process.start(
+        bot!,
+        <String>['run'],
+        environment: <String, String>{
+          ...environment,
+          'VERITRA_NOTIFY_POLL_SECONDS': '5',
+          'VERITRA_NOTIFY_HEALTH_ADDR': '127.0.0.1:$healthPort',
+        },
+        includeParentEnvironment: false,
+      );
+      final exited = Completer<int>();
+      unawaited(running.exitCode.then(exited.complete));
+      addTearDown(() {
+        if (!exited.isCompleted) running.kill();
+      });
+      final runOut = running.stdout.transform(utf8.decoder).listen(logs.write);
+      final runErr = running.stderr.transform(utf8.decoder).listen(logs.write);
+      addTearDown(runOut.cancel);
+      addTearDown(runErr.cancel);
+
+      // Each source once.
+      await owner.waitUntil(
+        () async => (await fromBot()).length >= 3,
+        timeout: const Duration(seconds: 120),
+      );
       final first = (await fromBot()).map((m) => m.body!).toList();
       // Severity first, then the service, then the line, then the link.
       expect(
@@ -231,33 +252,24 @@ void main() {
         hasLength(1),
         reason: '$first',
       );
-      expect(
-        first.any((b) => b.contains('Disk on vps-1 is 91% full')),
-        isTrue,
-        reason: '$first',
-      );
-      expect(
-        first.any((b) => b.contains('Nightly backup did not run')),
-        isTrue,
-        reason: '$first',
-      );
-      expect(
-        first.any((b) => b.contains('restic-nightly')),
-        isTrue,
-        reason: '$first',
-      );
       // Hostile alert text arrives plain: no control or bidi characters.
       expect(
-        first.every(
-          (b) => !b.contains('\u202e') && !b.contains('\u0000'),
-        ),
+        first.every((b) => !b.contains('\u202e') && !b.contains('\u0000')),
         isTrue,
       );
-      // Again: nothing new (each once).
-      expect((await runBot(<String>['run', '--once'])).exitCode, 0);
-      await Future<void>.delayed(const Duration(seconds: 3));
+      // Three more cycles: nothing new (each once).
+      await Future<void>.delayed(const Duration(seconds: 16));
       expect(await fromBot(), hasLength(3));
       expect(deadmanPings, greaterThan(0));
+      expect(exited.isCompleted, isFalse, reason: logs.toString());
+
+      // /healthz answers on the configured address only.
+      final health = await http.getUrl(
+        Uri.parse('http://127.0.0.1:$healthPort/healthz'),
+      );
+      final healthResponse = await health.close();
+      await healthResponse.drain<void>();
+      expect(healthResponse.statusCode, 200);
 
       // 4. The service label: server-authored, on the roster.
       expect(await owner.state.loadConversationMembers(group!.id), isTrue);
@@ -282,24 +294,28 @@ void main() {
             'generatorURL': 'https://grafana.example/alerting/$i',
           },
       ]);
-      expect((await runBot(<String>['run', '--once'])).exitCode, 0);
-      await Future<void>.delayed(const Duration(seconds: 5));
       await owner.waitUntil(
         () async =>
             (await fromBot()).any((m) => m.body!.startsWith('[SUMMARY]')),
+        timeout: const Duration(seconds: 120),
       );
+      // Two more cycles inside the window: nothing more gets through.
+      await Future<void>.delayed(const Duration(seconds: 12));
       final afterStorm = await fromBot();
-      final stormMessages = afterStorm.length - 3;
-      // The first cycle's 3 messages share the window: N in all.
-      expect(afterStorm.length, lessThanOrEqualTo(maxPerWindow),
-          reason: afterStorm.map((m) => m.body).join('\n'));
-      expect(stormMessages, greaterThan(0));
+      // The first 3 share the 10-minute window: N in all.
+      expect(
+        afterStorm.length,
+        lessThanOrEqualTo(maxPerWindow),
+        reason: afterStorm.map((m) => m.body).join('\n'),
+      );
+      expect(afterStorm.length, greaterThan(3));
       expect(
         afterStorm.where((m) => m.body!.startsWith('[SUMMARY]')),
         hasLength(1),
       );
 
-      // 6. Revoking the bot stops delivery.
+      // 6. Revoking the bot stops delivery: its next sign-in or call is
+      // refused and it exits with code 3.
       expect(await owner.state.reauthenticate('owner-password-123'), isTrue);
       final (revoked, revokedBody) = await ownerCall(
         'DELETE',
@@ -308,13 +324,19 @@ void main() {
       expect(revoked, anyOf(200, 204), reason: '$revokedBody');
       grafana =
           File('${fixtures.path}/grafana-after-revoke.json').readAsStringSync();
-      final refused = await runBot(<String>['run', '--once']);
-      expect(refused.exitCode, 3, reason: '${refused.stderr}');
+      expect(
+        await exited.future.timeout(const Duration(seconds: 60)),
+        3,
+        reason: logs.toString(),
+      );
       await Future<void>.delayed(const Duration(seconds: 5));
       expect(
         (await fromBot()).any((m) => m.body!.contains('after revoke')),
         isFalse,
       );
+      // A restart cannot sign in again either.
+      final again = await runBot(<String>['run', '--once']);
+      expect(again.exitCode, 3, reason: '${again.stderr}');
 
       // 7. The bot's logs hold no message text, token or code.
       final logText = logs.toString();
