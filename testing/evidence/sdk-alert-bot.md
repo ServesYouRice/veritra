@@ -78,31 +78,24 @@ The suite first had a third failure, the API contract test. It required a
 client mapping for the 12 new M6 error codes; those mappings were added and
 the test now passes.
 
-## What did not pass here, and why
+## Two check failures from outside this change, now fixed
 
-`.claude/hooks/check.sh` cannot pass in this cloud session, for two reasons.
-Neither comes from this change, and I have not worked around either.
+`.claude/hooks/check.sh` first failed here for two reasons that did not come
+from this change. The owner approved fixing both (2026-12-05):
 
 1. **`rm` wrapper.** `scripts/ios-crypto-build-record_test.py`
-   (`test_release_refuses_without_python3`) symlinks whatever `rm` is first
-   on `PATH` into a bin directory with nothing else on it. In this session
-   that `rm` is the harness's wrapper script, which needs a real `rm` it can
-   no longer find. The test then sees `rm: command not found`. It fails the
-   same way on the unchanged script.
-2. **Golden drift.** `test/goldens/screens_golden_test.dart` fails
-   `chats_wide_light.png` and `chats_wide_dark.png` by 0.20% (2,052 px). It
-   fails the same way on the M1 commit, whose app code and golden tests are
-   identical to `main`, so this predates the change. A date shown in the
-   chat list is the likely cause.
-
-Because of (1), `scripts/test.sh` stops early. Its later steps were run one
-by one instead:
-
-- Go tests: pass.
-- Crypto core tests: pass.
-- SDK checks: pass.
-- The Flutter suite: everything passes except the two goldens above.
-- `scripts/lint.sh`: passes.
+   (`test_release_refuses_without_python3`) linked whatever `rm` was first on
+   `PATH` into a bin directory with nothing else on it. In hosted sessions
+   that `rm` is a shell-script wrapper, which needs the next `rm` on `PATH`
+   and so failed with `rm: command not found`. The test now links the first
+   real program for each tool and skips script wrappers. What it asserts is
+   unchanged.
+2. **Golden drift.** `chats_wide_light.png` and `chats_wide_dark.png`
+   differed by 0.20%. The cause was `main`'s `515d3f0a`: it moved the empty
+   state's icon from over the mark to beside the heading (`docs/design.md`
+   §7) without regenerating these two goldens. They were regenerated with
+   `TZ=UTC flutter test --update-goldens`, checked by eye against §7, and
+   the whole golden suite passes.
 
 The Docker image build was not run, because this container has no Docker
 daemon. The CI job `notify-image` builds it without pushing.
