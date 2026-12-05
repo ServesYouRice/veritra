@@ -45,6 +45,39 @@ What the bot e2e run shows, against the real server:
 9. **Logs.** The bot's stdout and stderr hold no source token, enrolment
    code or message text.
 
+## Independent review and the final tree
+
+An independent review of the whole slice found no blockers and six
+should-fix items. All six are fixed, or documented where the fix needs a
+design:
+
+| # | Finding | Fix |
+|---|---|---|
+| 1 | Rejoin after a pause did not work; the bot looked healthy | Fixed |
+| 2 | A failed seal left the session usable | The session is now poisoned |
+| 3 | Deleting an owner left its bots in groups | Fixed |
+| 4 | Guard state could grow without limit | Bounded |
+| 5 | Challenge eviction could lock the bot out | Fixed |
+| 6 | A revoked bot stays on its L1 list | Documented as a G25 residual |
+
+Its nits are fixed too, apart from the WAL timing residual, which is
+documented.
+
+On the final tree (merge `e58320f4` plus the error-code mapping):
+
+| Check | Result |
+|---|---|
+| Both e2e tests (M3 and M7) | pass, about 2 minutes |
+| `go test ./...`, `go vet`, `gofmt` | pass |
+| `scripts/lint.sh` | pass |
+| SDK checks | pass |
+| Licence check | pass |
+| Full Flutter suite | 3,990 pass, 16 skipped, 2 fail: the two goldens below |
+
+The suite first had a third failure, the API contract test. It required a
+client mapping for the 12 new M6 error codes; those mappings were added and
+the test now passes.
+
 ## What did not pass here, and why
 
 `.claude/hooks/check.sh` cannot pass in this cloud session, for two reasons.
