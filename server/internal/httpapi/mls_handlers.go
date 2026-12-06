@@ -28,7 +28,7 @@ func (a *API) createMLSMessage(w http.ResponseWriter, r *http.Request, principal
 		Payload            []byte `json:"payload"`
 		IdempotencyKey     string `json:"idempotency_key"`
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 6<<20))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMLSMessageBody))
 	if err != nil || !decodeRawJSON(w, raw, &request) {
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_body")
@@ -182,7 +182,7 @@ func (a *API) createMLSCommitBundle(w http.ResponseWriter, r *http.Request, prin
 		RevocationDeviceID string                 `json:"revocation_device_id,omitempty"`
 		RoleChange         bool                   `json:"role_change,omitempty"`
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 12<<20))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMLSCommitBundleBody))
 	if err != nil || !decodeRawJSON(w, raw, &request) {
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_body")

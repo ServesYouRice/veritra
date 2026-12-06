@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"testing"
 	"time"
+
+	"private-messenger/server/internal/devicesig"
 )
 
 func TestRoomCapAndPrune(t *testing.T) {
@@ -73,7 +75,7 @@ func TestRoomSeatEndsWithConversationMembership(t *testing.T) {
 	if _, err := store.CommitRoom(ctx, join.Room.ID, "dev_a", 0, []byte("commit"), nil, nil, now); !errors.Is(err, ErrRoomNotLive) {
 		t.Fatalf("commit after removal err=%v", err)
 	}
-	if err := store.SetRoomOffer(ctx, join.Room.ID, "dev_a", join.Nonce, []byte("kp"), make([]byte, 64), now.Unix()+30, now); !errors.Is(err, ErrRoomNotLive) {
+	if err := store.SetRoomOffer(ctx, join.Room.ID, "dev_a", join.Nonce, []byte("kp"), make([]byte, devicesig.SignatureSize), now.Unix()+30, now); !errors.Is(err, ErrRoomNotLive) {
 		t.Fatalf("offer after removal err=%v", err)
 	}
 	// Leaving still works, and ends the empty room.

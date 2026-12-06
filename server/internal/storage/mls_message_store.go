@@ -29,7 +29,7 @@ func (s *Store) CreateMLSMessage(ctx context.Context, input CreateMLSMessageInpu
 	input.Kind = strings.TrimSpace(input.Kind)
 	input.IdempotencyKey = strings.TrimSpace(input.IdempotencyKey)
 	if input.ConversationID == "" || input.SenderAccountID == "" || input.SenderDeviceID == "" ||
-		(input.Kind != "welcome" && input.Kind != "commit") || len(input.Payload) == 0 || len(input.Payload) > 4*1024*1024 ||
+		(input.Kind != "welcome" && input.Kind != "commit") || len(input.Payload) == 0 || len(input.Payload) > MaxMLSHandshake ||
 		input.IdempotencyKey == "" || len(input.IdempotencyKey) > 128 ||
 		(input.Kind == "welcome" && input.RecipientDeviceID == "") || input.RecipientDeviceID == input.SenderDeviceID ||
 		(input.RevocationDeviceID != "" && (input.Kind != "commit" || input.RecipientDeviceID != "")) {

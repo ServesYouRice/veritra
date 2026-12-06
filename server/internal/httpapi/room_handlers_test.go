@@ -9,13 +9,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"private-messenger/server/internal/auth"
+	"private-messenger/server/internal/config"
+	"private-messenger/server/internal/devicesig"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"private-messenger/server/internal/auth"
-	"private-messenger/server/internal/config"
+	"private-messenger/server/internal/storage"
 )
 
 const (
@@ -144,7 +146,7 @@ func TestRoomJoinLeaveAndTokenPrivacy(t *testing.T) {
 func postOffer(t *testing.T, handler http.Handler, token, callID string, reply roomJoinReply, expiresIn time.Duration) int {
 	t.Helper()
 	code, _ := doJSON(t, handler, http.MethodPost, "/api/v1/rooms/"+callID+"/offer", token, map[string]any{
-		"nonce": reply.Nonce, "key_package": bytes.Repeat([]byte{7}, 80), "signature": bytes.Repeat([]byte{8}, 64),
+		"nonce": reply.Nonce, "key_package": bytes.Repeat([]byte{7}, 80), "signature": bytes.Repeat([]byte{8}, devicesig.SignatureSize),
 		"expires_at": time.Now().Add(expiresIn).Unix(),
 	})
 	return code
@@ -203,6 +205,26 @@ func TestRoomAcceptsOneCommitPerEpoch(t *testing.T) {
 	// An empty commit is refused.
 	if status, _ := doJSON(t, handler, http.MethodPost, "/api/v1/rooms/"+room.CallID+"/commit", ownerToken, map[string]any{"expected_epoch": 3, "commit": []byte{}}); status != http.StatusBadRequest {
 		t.Fatalf("empty commit status=%d", status)
+	}
+	// D145: a commit and a Welcome may each be RoomMaxCommitBytes (a room's
+	// post-quantum Welcome reaches 1 MiB), which the route reads in full; one
+	// byte more is refused.
+	for _, tc := range []struct {
+		name            string
+		commit, welcome int
+		want            int
+	}{
+		{"commit over the cap", storage.RoomMaxCommitBytes + 1, 0, http.StatusBadRequest},
+		{"Welcome over the cap", 1, storage.RoomMaxCommitBytes + 1, http.StatusBadRequest},
+		{"commit at the cap", storage.RoomMaxCommitBytes, 0, http.StatusOK},
+	} {
+		body := map[string]any{"expected_epoch": 3, "commit": bytes.Repeat([]byte{3}, tc.commit)}
+		if tc.welcome > 0 {
+			body["welcome"] = bytes.Repeat([]byte{4}, tc.welcome)
+		}
+		if status, response := doJSON(t, handler, http.MethodPost, "/api/v1/rooms/"+room.CallID+"/commit", ownerToken, body); status != tc.want {
+			t.Fatalf("%s: status=%d body=%s", tc.name, status, response)
+		}
 	}
 }
 
@@ -304,13 +326,21 @@ func TestRoomOfferNeedsTheIssuedNonceAndIsListedForMembers(t *testing.T) {
 	path := "/api/v1/rooms/" + owner.CallID + "/offer"
 	offer := func(nonce string) int {
 		code, _ := doJSON(t, handler, http.MethodPost, path, memberToken, map[string]any{
-			"nonce": nonce, "key_package": bytes.Repeat([]byte{7}, 80), "signature": bytes.Repeat([]byte{8}, 64),
+			"nonce": nonce, "key_package": bytes.Repeat([]byte{7}, 80), "signature": bytes.Repeat([]byte{8}, devicesig.SignatureSize),
 			"expires_at": time.Now().Add(30 * time.Second).Unix(),
 		})
 		return code
 	}
 	if code := offer("n_wrong"); code != http.StatusBadRequest {
 		t.Fatalf("wrong nonce status=%d", code)
+	}
+	// A join signature is an ML-DSA-87 one (D145): an Ed25519-size one is
+	// refused, and the nonce stays unspent.
+	if code, _ := doJSON(t, handler, http.MethodPost, path, memberToken, map[string]any{
+		"nonce": member.Nonce, "key_package": bytes.Repeat([]byte{7}, 80), "signature": bytes.Repeat([]byte{8}, 64),
+		"expires_at": time.Now().Add(30 * time.Second).Unix(),
+	}); code != http.StatusBadRequest {
+		t.Fatalf("classical signature status=%d", code)
 	}
 	if code := offer(member.Nonce); code != http.StatusNoContent {
 		t.Fatalf("offer status=%d", code)

@@ -24,9 +24,22 @@ import (
 // The stored limits (storage, devices, conversations, members) are enforced
 // in the storage transactions; this layer only meters rates.
 
-// maxFanoutWriteBody is the largest request body a metered route reads (an
-// MLS handshake, 4 MiB of payload as base64 in JSON).
+// maxFanoutWriteBody is what a metered request of unknown length reserves
+// before it is read; Settle then charges the bytes it really read. D145
+// raised the MLS routes' bodies (maxMLSMessageBody, maxMLSCommitBundleBody)
+// but not this reservation, which stays below the smallest write budget an
+// operator may set (16 MiB an hour), so such a request can still be admitted.
 const maxFanoutWriteBody = 6 << 20
+
+// maxMLSMessageBody is the body of one MLS handshake message: a
+// storage.MaxMLSHandshake payload as base64 in JSON, with room for the other
+// fields (base64 is 4/3 of the payload).
+const maxMLSMessageBody = 22 << 20
+
+// maxMLSCommitBundleBody is the body of a commit bundle: a commit and a
+// Welcome of storage.MaxMLSHandshake each as base64, with room for the
+// device lists (at most 256 changes).
+const maxMLSCommitBundleBody = 44 << 20
 
 type writeUsageKey struct{}
 

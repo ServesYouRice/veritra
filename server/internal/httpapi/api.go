@@ -356,8 +356,13 @@ func (a *API) effectiveConversationRole(ctx context.Context, conversationID stri
 }
 
 func readLimitedJSON(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	return readJSONUpTo(w, r, 1<<20)
+}
+
+// readJSONUpTo is readLimitedJSON for a route whose body may be larger.
+func readJSONUpTo(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {
 	defer r.Body.Close()
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body")
 		return nil, false

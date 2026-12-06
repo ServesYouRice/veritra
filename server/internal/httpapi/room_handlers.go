@@ -115,6 +115,10 @@ func (a *API) roomCommits(w http.ResponseWriter, r *http.Request, principal doma
 	writeJSON(w, http.StatusOK, map[string]any{"commits": commits})
 }
 
+// maxRoomCommitBody is a room commit's body: a commit and a Welcome of
+// storage.RoomMaxCommitBytes each as base64 (4/3), with room for the ids.
+const maxRoomCommitBody = 6 << 20
+
 // roomCommit takes one call-group commit (and its Welcome) if it is based on
 // the current epoch; everything else is a 409 and the caller discards its
 // staged commit.
@@ -126,7 +130,8 @@ func (a *API) roomCommit(w http.ResponseWriter, r *http.Request, principal domai
 		// Devices this commit adds (bookkeeping: they stop waiting).
 		AddedDeviceIDs []string `json:"added_device_ids,omitempty"`
 	}
-	if !decodeJSON(w, r, &req) {
+	raw, ok := readJSONUpTo(w, r, maxRoomCommitBody)
+	if !ok || !decodeRawJSON(w, raw, &req) {
 		return
 	}
 	id := r.PathValue("id")

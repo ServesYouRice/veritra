@@ -146,3 +146,69 @@ func TestMigration0097KeepsRowsCascadesAndCounters(t *testing.T) {
 		t.Fatalf("usage after the cascade = %d/%d", account, instance)
 	}
 }
+
+// D145, migration 0098: an MLS commit or Welcome may be MaxMLSHandshake
+// (16 MiB). The rebuilt messages table keeps its rows, the revocations that
+// point at them, and the legacy-evidence trigger.
+func TestMigration0098KeepsMessagesRevocationsAndTrigger(t *testing.T) {
+	ctx := context.Background()
+	store := migrateTo0096(t, ctx)
+	through0097, _ := migrationsUpTo(t, "0097")
+	if err := store.Migrate(ctx, through0097); err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		`INSERT INTO devices(id, account_id, name, key_package, created_at) VALUES('dev_b', 'acct_a', 'b', X'01', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO conversations(id, kind, created_by, created_at) VALUES('conv', 'group', 'acct_a', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO conversation_mls_messages(id, conversation_id, sender_account_id, sender_device_id, kind, payload, idempotency_key, created_at) VALUES('m1', 'conv', 'acct_a', 'dev_a', 'commit', X'01', 'k1', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO mls_revocations(conversation_id, revoked_device_id, revoked_account_id, coordinator_device_id, state, commit_message_id, requested_at) VALUES('conv', 'dev_b', 'acct_a', 'dev_a', 'commit_submitted', 'm1', '2026-01-01T00:00:00Z')`,
+		`INSERT INTO mls_revocation_required_devices(conversation_id, revoked_device_id, device_id) VALUES('conv', 'dev_b', 'dev_a')`,
+	} {
+		if _, err := store.db.ExecContext(ctx, statement); err != nil {
+			t.Fatalf("seed %q: %v", statement[:40], err)
+		}
+	}
+	// The old 4 MiB CHECK refuses a post-quantum Welcome.
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO conversation_mls_messages(id, conversation_id, sender_account_id, sender_device_id, recipient_device_id, kind, payload, idempotency_key, created_at) VALUES('m_big', 'conv', 'acct_a', 'dev_a', 'dev_b', 'welcome', zeroblob(4194305), 'k_big', '2026-01-01T00:00:00Z')`); err == nil {
+		t.Fatal("0097 took a payload over 4 MiB")
+	}
+	marks := testRowCount(t, ctx, store, `SELECT COUNT(*) FROM mls_legacy_marks`)
+	if err := store.Migrate(ctx, migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	if n := testRowCount(t, ctx, store, `SELECT (SELECT COUNT(*) FROM conversation_mls_messages) + (SELECT COUNT(*) FROM mls_revocations WHERE commit_message_id = 'm1') + (SELECT COUNT(*) FROM mls_revocation_required_devices)`); n != 3 {
+		t.Fatalf("rows after the rebuild = %d, want 3", n)
+	}
+	if n := testRowCount(t, ctx, store, `SELECT COUNT(*) FROM pragma_foreign_key_check`); n != 0 {
+		t.Fatalf("%d foreign key violations", n)
+	}
+	if n := testRowCount(t, ctx, store, `SELECT COUNT(*) FROM mls_legacy_marks`); n != marks {
+		t.Fatalf("the copy changed the legacy marks: %d, want %d", n, marks)
+	}
+	// The revocation still holds its commit message.
+	if _, err := store.db.ExecContext(ctx, `DELETE FROM conversation_mls_messages WHERE id = 'm1'`); err == nil {
+		t.Fatal("a commit message referenced by a revocation was deleted")
+	}
+	// A Welcome of exactly MaxMLSHandshake is taken, one byte more refused.
+	insert := `INSERT INTO conversation_mls_messages(id, conversation_id, sender_account_id, sender_device_id, recipient_device_id, kind, payload, idempotency_key, created_at) VALUES(?, 'conv2', 'acct_a', 'dev_a', 'dev_b', 'welcome', zeroblob(?), ?, '2026-01-01T00:00:00Z')`
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO conversations(id, kind, created_by, created_at) VALUES('conv2', 'group', 'acct_a', '2026-01-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, insert, "m_over", MaxMLSHandshake+1, "k_over"); err == nil || !strings.Contains(err.Error(), "CHECK") {
+		t.Fatalf("payload over the cap: err = %v, want a CHECK failure", err)
+	}
+	if _, err := store.db.ExecContext(ctx, insert, "m_max", MaxMLSHandshake, "k_max"); err != nil {
+		t.Fatalf("payload at the cap: %v", err)
+	}
+	// The recreated trigger marks the group-less conversation.
+	if n := testRowCount(t, ctx, store, `SELECT COUNT(*) FROM mls_legacy_marks WHERE conversation_id = 'conv2'`); n != 1 {
+		t.Fatalf("legacy marks for conv2 = %d, want 1", n)
+	}
+	// Removing the revoked device still cascades through the rebuilt children.
+	if _, err := store.db.ExecContext(ctx, `DELETE FROM mls_revocations WHERE revoked_device_id = 'dev_b'`); err != nil {
+		t.Fatal(err)
+	}
+	if n := testRowCount(t, ctx, store, `SELECT COUNT(*) FROM mls_revocation_required_devices`); n != 0 {
+		t.Fatalf("%d required devices outlived their revocation", n)
+	}
+}

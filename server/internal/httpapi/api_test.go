@@ -16,17 +16,17 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
-	"strings"
-	"testing"
-
-	_ "modernc.org/sqlite"
-
 	"private-messenger/server/internal/app"
 	"private-messenger/server/internal/config"
 	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/mlswire/mlswiretest"
 	"private-messenger/server/internal/storage/storagetest"
+	"strconv"
+	"strings"
+	"testing"
+
+	_ "modernc.org/sqlite"
+	"private-messenger/server/internal/storage"
 )
 
 func TestAccountExportRequiresRecentAuthentication(t *testing.T) {
@@ -1520,11 +1520,30 @@ func TestMLSCommitBundleRoutes(t *testing.T) {
 	if status != http.StatusOK || !bytes.Contains(response, []byte(memberDevice)) {
 		t.Fatalf("claim status=%d body=%s", status, response)
 	}
+	// D145: a commit or a Welcome may be storage.MaxMLSHandshake (a
+	// 1,000-leaf post-quantum Welcome is about 10.6 MB), above the old 4 MiB.
+	// The two sizes here keep the request and its retry inside the hourly
+	// write budget; the oversized ones are sent by the member, whose budget
+	// is its own.
 	bundle := map[string]interface{}{
 		"epoch": 0, "idempotency_key": "add-member",
-		"commit":  base64.StdEncoding.EncodeToString([]byte("commit")),
+		"commit":  base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, storage.MaxMLSHandshake)),
+		"welcome": base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 4<<20+1)),
+		"added":   []map[string]string{{"account_id": memberID, "device_id": memberDevice}},
+	}
+	oversize := map[string]interface{}{
+		"epoch": 0, "idempotency_key": "too-large",
+		"commit":  base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, storage.MaxMLSHandshake+1)),
 		"welcome": base64.StdEncoding.EncodeToString([]byte("welcome")),
 		"added":   []map[string]string{{"account_id": memberID, "device_id": memberDevice}},
+	}
+	if status, response := doJSON(t, handler, http.MethodPost, "/api/v1/conversations/"+conversationID+"/mls/commits", memberToken, oversize); status != http.StatusBadRequest {
+		t.Fatalf("oversized commit status=%d body=%.200s", status, response)
+	}
+	oversize["commit"] = base64.StdEncoding.EncodeToString([]byte("commit"))
+	oversize["welcome"] = base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, storage.MaxMLSHandshake+1))
+	if status, response := doJSON(t, handler, http.MethodPost, "/api/v1/conversations/"+conversationID+"/mls/commits", memberToken, oversize); status != http.StatusBadRequest {
+		t.Fatalf("oversized Welcome status=%d body=%.200s", status, response)
 	}
 	status, response = doJSON(t, handler, http.MethodPost, "/api/v1/conversations/"+conversationID+"/mls/commits", ownerToken, bundle)
 	if status != http.StatusCreated || !bytes.Contains(response, []byte(`"epoch":1`)) {

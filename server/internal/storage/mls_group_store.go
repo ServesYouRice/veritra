@@ -61,7 +61,13 @@ func MLSSelfUpdateRetryAfter(err error) (time.Duration, bool) {
 
 const (
 	maxMLSBundleChanges = 256
-	maxMLSHandshake     = 4 * 1024 * 1024
+	// MaxMLSHandshake caps one commit or Welcome (D145, suite 0x0906). The
+	// crypto core's MAX_HANDSHAKE_BYTES is the same. Measured in release
+	// (crypto/rust/tests/d145_pq_sizes.rs): the Welcome of a 1,000-leaf
+	// group (100 members of 10 devices, the default limits) is 10,593,027
+	// bytes, and a commit of 255 adds 4,183,615 (a key package is 16 KiB),
+	// so a full bundle of 256 changes to a 1,000-leaf tree stays near 6 MB.
+	MaxMLSHandshake = 16 * 1024 * 1024
 )
 
 // MLSDeviceRef names one device in a membership change.
@@ -156,7 +162,7 @@ func (s *Store) CreateMLSCommitBundle(ctx context.Context, input MLSCommitBundle
 	roleOnly := hasCommit && len(input.Added) == 0 && len(input.Removed) == 0 && input.RoleChange
 	if input.ConversationID == "" || input.SenderAccountID == "" || input.SenderDeviceID == "" ||
 		input.Epoch < 0 || input.IdempotencyKey == "" || len(input.IdempotencyKey) > 96 ||
-		len(input.Commit) > maxMLSHandshake || len(input.Welcome) > maxMLSHandshake ||
+		len(input.Commit) > MaxMLSHandshake || len(input.Welcome) > MaxMLSHandshake ||
 		!validMLSDeviceRefs(input.Added) || !validMLSDeviceRefs(input.Removed) ||
 		(len(input.Added) > 0) != (len(input.Welcome) > 0) ||
 		(!hasCommit && (len(input.Added) > 0 || len(input.Removed) > 0 || input.Epoch != 0 || input.RoleChange)) {

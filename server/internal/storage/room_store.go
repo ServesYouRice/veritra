@@ -5,9 +5,10 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"private-messenger/server/internal/domain"
 	"time"
 
-	"private-messenger/server/internal/domain"
+	"private-messenger/server/internal/devicesig"
 )
 
 // B6 (docs/designs/B6-group-calls.md): rooms for group calls and voice rooms.
@@ -24,8 +25,11 @@ const (
 	RoomMaxDevices = 50
 	// RoomEndedRetention is how long an ended room's row stays.
 	RoomEndedRetention = time.Hour
-	// RoomMaxCommitBytes caps one commit or Welcome.
-	RoomMaxCommitBytes = 96 << 10
+	// RoomMaxCommitBytes caps one commit or Welcome. D145 measured a room's
+	// largest (RoomMaxDevices leaves, suite 0x0906): a commit adding 49
+	// devices is 807,743 bytes and its Welcome 1,048,576 (a padding bucket),
+	// so 2 MiB admits the next bucket.
+	RoomMaxCommitBytes = 2 << 20
 	// RoomOfferWindow is how long a join nonce lives (design: at most 60 s).
 	RoomOfferWindow = 60 * time.Second
 )
@@ -424,7 +428,7 @@ func scanRoom(row *sql.Row) (Room, error) {
 // one the join route issued, unexpired and unused. The server cannot check
 // the signature (it holds no keys of the call group); every member does.
 func (s *Store) SetRoomOffer(ctx context.Context, roomID, deviceID, nonce string, keyPackage, signature []byte, expiresAt int64, now time.Time) error {
-	if nonce == "" || len(keyPackage) == 0 || len(keyPackage) > 48<<10 || len(signature) != 64 || expiresAt <= now.Unix() || expiresAt > now.Add(RoomOfferWindow).Unix() {
+	if nonce == "" || len(keyPackage) == 0 || len(keyPackage) > 48<<10 || len(signature) != devicesig.SignatureSize || expiresAt <= now.Unix() || expiresAt > now.Add(RoomOfferWindow).Unix() {
 		return ErrInvalidInput
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
