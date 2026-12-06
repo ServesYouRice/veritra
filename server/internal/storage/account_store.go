@@ -101,30 +101,46 @@ func (s *Store) DeleteAccount(ctx context.Context, accountID string) error {
 	return err
 }
 
-// DeleteAccountData scrubs account-controlled metadata while retaining only
-// pseudonymous IDs required by shared ciphertext history and audit integrity.
-// Returned storage keys must be deleted from the blob store after commit.
+// DeleteAccountData is DeleteAccountWithOwnedServices for a caller that
+// needs only the storage keys. The owned service accounts are ended all the
+// same; only their live announcements and socket closes are left out.
 func (s *Store) DeleteAccountData(ctx context.Context, accountID string) ([]string, error) {
+	deletion, err := s.DeleteAccountWithOwnedServices(ctx, accountID)
+	if err != nil {
+		return nil, err
+	}
+	return deletion.StorageKeys, nil
+}
+
+// DeleteAccountWithOwnedServices scrubs account-controlled metadata while
+// retaining only pseudonymous IDs required by shared ciphertext history and
+// audit integrity. In the same transaction it ends every service account
+// the account owns (M6): each of their live devices is revoked as a device
+// revocation revokes it, and each account is suspended. Returned storage
+// keys must be deleted from the blob store after commit; the returned
+// service revocations must then be announced and the service accounts'
+// sockets closed.
+func (s *Store) DeleteAccountWithOwnedServices(ctx context.Context, accountID string) (AccountDeletion, error) {
 	now := nowString()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	defer tx.Rollback()
 	var role string
 	if err := tx.QueryRowContext(ctx, `SELECT role FROM accounts WHERE id = ? AND deleted_at IS NULL`, accountID).Scan(&role); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrNotFound
+			return AccountDeletion{}, ErrNotFound
 		}
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	if role == domain.RoleOwner {
 		var activeOwners int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM accounts WHERE role = 'owner' AND deleted_at IS NULL`).Scan(&activeOwners); err != nil {
-			return nil, err
+			return AccountDeletion{}, err
 		}
 		if activeOwners <= 1 {
-			return nil, ErrLastOwner
+			return AccountDeletion{}, ErrLastOwner
 		}
 	}
 	blobRows, err := tx.QueryContext(ctx, `
@@ -132,14 +148,14 @@ func (s *Store) DeleteAccountData(ctx context.Context, accountID string) ([]stri
 		UNION ALL
 		SELECT storage_key FROM backup_blobs WHERE account_id = ?`, accountID, accountID)
 	if err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	var storageKeys []string
 	for blobRows.Next() {
 		var key string
 		if err := blobRows.Scan(&key); err != nil {
 			blobRows.Close()
-			return nil, err
+			return AccountDeletion{}, err
 		}
 		storageKeys = append(storageKeys, key)
 	}
@@ -147,42 +163,53 @@ func (s *Store) DeleteAccountData(ctx context.Context, accountID string) ([]stri
 	// the account scrub with blobs missing from the cleanup queue.
 	if err := blobRows.Err(); err != nil {
 		blobRows.Close()
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	if err := blobRows.Close(); err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	if err := retireHistoryForLinks(ctx, tx, `account_id=?`, accountID); err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	for _, storageKey := range storageKeys {
 		if err := enqueueBlobDeletion(ctx, tx, storageKey); err != nil {
-			return nil, err
+			return AccountDeletion{}, err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE invites SET revoked_at = COALESCE(revoked_at, ?) WHERE created_by = ?`, now, accountID); err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	// Their membership invitations stop working, their pending requests with
 	// them, and their own requests go.
 	if err := revokeInviteTx(ctx, tx, `created_by = ?`, now, accountID); err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM membership_join_requests WHERE account_id = ?`, accountID); err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE account_id = ?`, accountID); err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	if err := deleteAccountPasskeysTx(ctx, tx, accountID); err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	deviceIDs, err := accountDeviceIDs(ctx, tx, accountID)
 	if err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE devices SET name = 'Deleted device', key_package = X'', signing_key = NULL, auth_secret_hash = NULL, revoked_at = COALESCE(revoked_at, ?) WHERE account_id = ?`, now, accountID); err != nil {
-		return nil, err
+		return AccountDeletion{}, err
+	}
+	// The service accounts it owns end with it (M6). Their live devices are
+	// marked revoked here, with the owner's, so that none of them is asked
+	// to confirm a removal queued below; the rest of their revocations runs
+	// after the owner's.
+	owned, err := ownedServiceAccountsTx(ctx, tx, accountID)
+	if err != nil {
+		return AccountDeletion{}, err
+	}
+	if err := markOwnedServiceDevicesRevokedTx(ctx, tx, accountID, now); err != nil {
+		return AccountDeletion{}, err
 	}
 	// The devices leave every MLS group the way a revoked device does: the
 	// remaining members commit their removal. Every device is revoked first,
@@ -191,23 +218,27 @@ func (s *Store) DeleteAccountData(ctx context.Context, accountID string) ([]stri
 	// recorded roster are found through them.
 	for _, deviceID := range deviceIDs {
 		if _, err := queueMLSRevocations(ctx, tx, accountID, deviceID, now); err != nil {
-			return nil, err
+			return AccountDeletion{}, err
 		}
 		// A device that will never confirm another device's revocation
 		// stops it waiting.
 		if err := releaseMLSRevocationConfirmations(ctx, tx, deviceID, parseTime(now)); err != nil {
-			return nil, err
+			return AccountDeletion{}, err
 		}
+	}
+	serviceRevocations, err := revokeOwnedServiceAccountsTx(ctx, tx, accountID, owned, now)
+	if err != nil {
+		return AccountDeletion{}, err
 	}
 	// Call metadata carries session descriptions the account produced. The
 	// pseudonymous ids stay for the other participant's call history; open
 	// calls end the way a normal hang-up ends them.
 	callExpiry := formatTime(time.Now().UTC().Add(7 * 24 * time.Hour))
 	if _, err := tx.ExecContext(ctx, `UPDATE call_sessions SET state = 'ended', ended_at = ?, expires_at = ?, version = version + 1 WHERE created_by = ? AND state NOT IN ('rejected', 'missed', 'ended')`, now, callExpiry, accountID); err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE call_sessions SET metadata_json = '{}' WHERE created_by = ?`, accountID); err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	for _, query := range []string{
 		`DELETE FROM conversation_notification_preferences WHERE account_id = ?`,
@@ -237,7 +268,7 @@ func (s *Store) DeleteAccountData(ctx context.Context, accountID string) ([]stri
 		`DELETE FROM reports WHERE inbox_kind = 'instance_owner' AND inbox_id = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, query, accountID); err != nil {
-			return nil, err
+			return AccountDeletion{}, err
 		}
 	}
 	// C4: a deleted account never asks again and can never be made owner, so
@@ -248,23 +279,27 @@ func (s *Store) DeleteAccountData(ctx context.Context, accountID string) ([]stri
 	// rule, which treats a scope with no owner as already quiet: a deleted
 	// owner can never be active again (succession_store.go).
 	if _, err := tx.ExecContext(ctx, `DELETE FROM owner_succession_requests WHERE account_id = ? OR candidate_account_id = ?`, accountID, accountID); err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE accounts SET username = 'deleted_' || replace(id, '_', ''), email = NULL, password_hash = '!', status = 'deleted', deleted_at = COALESCE(deleted_at, ?) WHERE id = ?`, now, accountID)
 	if err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	rows, err := result.RowsAffected()
 	if err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
 	if rows == 0 {
-		return nil, ErrNotFound
+		return AccountDeletion{}, ErrNotFound
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, err
+		return AccountDeletion{}, err
 	}
-	return storageKeys, nil
+	deletion := AccountDeletion{StorageKeys: storageKeys, ServiceRevocations: serviceRevocations}
+	for _, account := range owned {
+		deletion.ServiceAccountIDs = append(deletion.ServiceAccountIDs, account.id)
+	}
+	return deletion, nil
 }
 
 // accountDeviceIDs lists every device of the account, revoked ones included.

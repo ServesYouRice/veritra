@@ -77,6 +77,8 @@ jobs:
         working-directory: crypto/rust
       - run: cargo fmt --check && cargo clippy --all-targets -- -D warnings
         working-directory: crypto/rust
+      # Phase-3 SDK workspace (D139, D140): lock drift, tests, lints.
+      - run: sh scripts/check-sdk.sh test && sh scripts/check-sdk.sh lint
 
   mobile:
     runs-on: ubuntu-latest
@@ -103,6 +105,8 @@ jobs:
           cargo build --manifest-path crypto/rust/Cargo.toml --locked --release
       - run: flutter pub get --enforce-lockfile
         working-directory: mobile
+      - name: No merge conflict markers in tracked files
+        run: sh scripts/check-conflict-markers.sh
       - name: Keep demo wiring out of the release entry point
         run: sh scripts/check-demo-boundary.sh
       - name: Verify mobile dependency policy and retractions
@@ -388,6 +392,22 @@ jobs:
       - name: Stop deployment
         if: always()
         run: docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.build.yml down --volumes
+
+  notify-image:
+    # veritra-notify (M7, D139): the image builds from the committed tree.
+    # Build only: an unreviewed bot is never pushed (D05/D20).
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v3
+      - name: Build the bot image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v6
+        with:
+          context: .
+          file: sdk/notify/Dockerfile
+          push: false
+          build-args: COMMIT=${{ github.sha }}
 
   licenses:
     runs-on: ubuntu-latest

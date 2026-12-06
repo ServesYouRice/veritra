@@ -203,6 +203,7 @@ class ConversationMember {
     required this.role,
     this.username,
     this.joinedAt,
+    this.kind = 'person',
   });
 
   final String accountId;
@@ -210,12 +211,20 @@ class ConversationMember {
   final String? username;
   final DateTime? joinedAt;
 
+  /// `service` for a service account (a bot, M6/D139), else `person`. The
+  /// server authors it, so it is shown as a plain label, never as
+  /// verification: the safety number is what verifies a bot.
+  final String kind;
+
+  bool get isService => kind == 'service';
+
   factory ConversationMember.fromJson(Map<String, Object?> json) {
     return ConversationMember(
       accountId: json['account_id'] as String,
       role: (json['role'] as String?) ?? 'member',
       username: _nonEmpty(json['username']),
       joinedAt: _parseOptionalTime(json['created_at']),
+      kind: json['kind'] == 'service' ? 'service' : 'person',
     );
   }
 }

@@ -81,7 +81,7 @@ func (s *Store) PasskeyDeviceByID(ctx context.Context, deviceID string) (Passkey
 	err := s.db.QueryRowContext(ctx, `
 		SELECT a.id, a.username, a.role, d.id, COALESCE(d.auth_secret_hash, '')
 		FROM devices d JOIN accounts a ON a.id = d.account_id
-		WHERE d.id = ? AND a.status = 'active' AND a.deleted_at IS NULL AND d.revoked_at IS NULL`, deviceID).
+		WHERE d.id = ? AND a.kind = 'person' AND a.status = 'active' AND a.deleted_at IS NULL AND d.revoked_at IS NULL`, deviceID).
 		Scan(&d.AccountID, &d.Username, &d.Role, &d.DeviceID, &d.DeviceAuthHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return PasskeyDevice{}, ErrUnauthorized
@@ -92,7 +92,7 @@ func (s *Store) PasskeyDeviceByID(ctx context.Context, deviceID string) (Passkey
 // PasskeyAccount returns the account's username, for registration options.
 func (s *Store) PasskeyAccountUsername(ctx context.Context, accountID string) (string, error) {
 	var username string
-	err := s.db.QueryRowContext(ctx, `SELECT username FROM accounts WHERE id = ? AND status = 'active' AND deleted_at IS NULL`, accountID).Scan(&username)
+	err := s.db.QueryRowContext(ctx, `SELECT username FROM accounts WHERE id = ? AND kind = 'person' AND status = 'active' AND deleted_at IS NULL`, accountID).Scan(&username)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrUnauthorized
 	}
@@ -355,7 +355,7 @@ func (s *Store) FinishPasskeyLogin(ctx context.Context, in PasskeyLoginInput) er
 	}
 	result, err = tx.ExecContext(ctx, `INSERT INTO sessions(token_hash, account_id, device_id, expires_at, created_at, recent_auth_at, last_used_at, absolute_expires_at)
 		SELECT ?, a.id, d.id, ?, ?, NULL, ?, ? FROM accounts a JOIN devices d ON d.account_id = a.id
-		WHERE a.id = ? AND a.status = 'active' AND a.deleted_at IS NULL AND d.id = ? AND d.revoked_at IS NULL AND d.auth_secret_hash = ?`,
+		WHERE a.id = ? AND a.kind = 'person' AND a.status = 'active' AND a.deleted_at IS NULL AND d.id = ? AND d.revoked_at IS NULL AND d.auth_secret_hash = ?`,
 		in.TokenHash, idleExpiresAt, now, now, absoluteExpiresAt, in.AccountID, in.DeviceID, in.VerifiedDeviceAuthHash)
 	if err != nil {
 		return err

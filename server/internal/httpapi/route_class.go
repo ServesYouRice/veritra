@@ -37,12 +37,18 @@ var (
 		"/api/v1/recovery":              true,
 		"/api/v1/device-links/claim":    true,
 		"/api/v1/device-links/v3/claim": true,
+		// M6: a service registration checks an enrollment code and proof;
+		// a challenge and its redemption are the bot's sign-in.
+		"/api/v1/service/register":       true,
+		"/api/v1/service/auth/challenge": true,
+		"/api/v1/service/auth/token":     true,
 	}
 	enrollmentRoutes = map[string]bool{
 		"/api/v1/setup/owner/enrollment":           true,
 		"/api/v1/register/enrollment":              true,
 		"/api/v1/device-links/claim-enrollment":    true,
 		"/api/v1/device-links/v3/claim-enrollment": true,
+		"/api/v1/service/enrollment":               true,
 	}
 	publicRoutes = map[string]bool{
 		"/livez":               true,

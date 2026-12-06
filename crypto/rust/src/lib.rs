@@ -25,6 +25,7 @@ mod history;
 pub mod mls;
 pub mod recovery;
 pub mod report;
+pub mod service_auth;
 pub mod update_feed;
 
 pub use ffi::{PmCryptoHandle, PmOwnedBuffer};

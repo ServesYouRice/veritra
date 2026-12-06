@@ -97,6 +97,10 @@ type API struct {
 	Attest       attest.Provider
 	TLSKeyHash   [32]byte
 	ClaimedBuild ClaimedBuild
+	// ServiceLimits is the per-device token bucket for service principals
+	// (M6); nil uses DefaultServicePerMinute and DefaultServiceBurst.
+	ServiceLimits *ServiceRateLimiter
+	serviceOnce   sync.Once
 }
 
 // passwordService returns the account password verifier. PasswordCost is the
@@ -140,6 +144,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/auth/logout-all", a.withRecentAuth(a.logoutAll))
 	mux.HandleFunc("POST /api/v1/account/password", a.withRecentAuth(a.changePassword))
 	mux.HandleFunc("POST /api/v1/register", a.register)
+	a.registerServiceAccountRoutes(mux)
 	mux.HandleFunc("POST /api/v1/register/enrollment", a.reserveRegistrationEnrollment)
 	mux.HandleFunc("POST /api/v1/invites", a.withRecentAuth(a.createInvite))
 	mux.HandleFunc("GET /api/v1/invites", a.withAuth(a.listInvites))
@@ -248,7 +253,7 @@ func (a *API) withAuth(next authedHandler) http.HandlerFunc {
 			a.refuseSessionLookup(w, r, err)
 			return
 		}
-		if !admitAccount(w, r, principal.AccountID) {
+		if !a.admitPrincipal(w, r, principal) {
 			return
 		}
 		now := time.Now().UTC()
@@ -286,8 +291,10 @@ func (a *API) withRecentAuth(next authedHandler) http.HandlerFunc {
 	})
 }
 
+// recentlyAuthenticated is false for anything but a person's session: a
+// service token never satisfies it, whatever its timestamps (M6).
 func recentlyAuthenticated(principal domain.Principal) bool {
-	return principal.DeviceID != "" && principal.RecentAuthAt != nil && principal.RecentAuthAt.After(time.Now().UTC().Add(-5*time.Minute))
+	return principal.Kind == domain.AccountKindPerson && principal.DeviceID != "" && principal.RecentAuthAt != nil && principal.RecentAuthAt.After(time.Now().UTC().Add(-5*time.Minute))
 }
 
 // refuseSessionLookup answers a session lookup that failed. Only
@@ -331,10 +338,32 @@ func (a *API) authenticate(w http.ResponseWriter, r *http.Request) (domain.Princ
 		a.refuseSessionLookup(w, r, err)
 		return domain.Principal{}, false
 	}
-	if !admitAccount(w, r, principal.AccountID) {
+	if !a.admitPrincipal(w, r, principal) {
 		return domain.Principal{}, false
 	}
 	return principal, true
+}
+
+// admitPrincipal runs, in order, every check a resolved session passes
+// before any handler sees it: the route must be open to the principal
+// (domain.AuthorizeRoute: a service token only reaches its scopes'
+// routes, 403 scope_forbidden otherwise), a service device must have
+// room in its own token bucket (429), and the account's request budget is
+// charged (admitAccount, 429). withAuth and authenticate are the only two
+// places a bearer token becomes a principal, and both call it.
+func (a *API) admitPrincipal(w http.ResponseWriter, r *http.Request, principal domain.Principal) bool {
+	if err := domain.AuthorizeRoute(principal, r.Method, r.URL.Path); err != nil {
+		writeError(w, http.StatusForbidden, "scope_forbidden")
+		return false
+	}
+	if principal.IsService() {
+		if ok, retryAfter := a.serviceLimiter().Allow(principal.DeviceID, time.Now()); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(retryAfter))
+			writeError(w, http.StatusTooManyRequests, "rate_limited")
+			return false
+		}
+	}
+	return admitAccount(w, r, principal.AccountID)
 }
 
 // bearerTokenHash returns the hash of a well-formed bearer token. The raw
@@ -586,6 +615,8 @@ func handleStorageError(w http.ResponseWriter, err error) {
 	case errors.Is(err, storage.ErrDeviceListConflict):
 		head, _ := storage.DeviceListConflictHead(err)
 		writeJSON(w, http.StatusConflict, map[string]interface{}{"error": "device_list_conflict", "head_version": head})
+	case storage.IsServiceAccountNotAllowed(err):
+		writeError(w, http.StatusForbidden, "service_account_not_allowed")
 	case errors.Is(err, storage.ErrNotMember), errors.Is(err, storage.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden")
 	case errors.Is(err, storage.ErrHistoryRouteOnly):

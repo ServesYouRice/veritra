@@ -1004,6 +1004,8 @@ class _MemberTile extends StatelessWidget {
     final colors = avatarColorsFor(context, member.accountId);
     // U15: the role shows under the name, in words.
     final details = <String>[
+      // M6/D139: the server's label for a bot; not a verification.
+      if (member.isService) l10n.memberServiceLabel,
       roleLabel(l10n, member.role),
       if (isSelf) l10n.detailsYou,
       if (member.joinedAt != null)

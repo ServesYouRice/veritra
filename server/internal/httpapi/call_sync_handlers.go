@@ -287,15 +287,27 @@ func (a *API) exportAccount(w http.ResponseWriter, r *http.Request, principal do
 }
 
 func (a *API) deleteAccount(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
-	storageKeys, err := a.Store.DeleteAccountData(r.Context(), principal.AccountID)
+	deletion, err := a.Store.DeleteAccountWithOwnedServices(r.Context(), principal.AccountID)
 	if err != nil {
 		handleStorageError(w, err)
 		return
 	}
-	for _, storageKey := range storageKeys {
+	for _, storageKey := range deletion.StorageKeys {
 		a.completeQueuedBlobDeletion(r.Context(), storageKey)
 	}
 	a.Hub.DisconnectAccount(principal.AccountID)
+	// The bots the account owned were revoked and suspended in the same
+	// transaction (M6); announce those revocations as a device revocation
+	// does and close the bots' sockets.
+	for _, revoked := range deletion.ServiceRevocations {
+		a.publishCommittedEvent(r.Context(), []string{revoked.AccountID}, realtime.Event{Version: "v1", Type: "device.revoked", ID: revoked.EventID,
+			Payload: map[string]string{"device_id": revoked.DeviceID}, CreatedAt: time.Now().UTC()})
+		a.publishRevocationsPending(r.Context(), revoked.AccountID, revoked.DeviceID, revoked.MLSRevocations)
+		a.Hub.DisconnectDevice(revoked.AccountID, revoked.DeviceID)
+	}
+	for _, serviceAccountID := range deletion.ServiceAccountIDs {
+		a.Hub.DisconnectAccount(serviceAccountID)
+	}
 	a.recordAuditEvent(r.Context(), &principal.AccountID, "account.deleted", nil)
 	w.WriteHeader(http.StatusNoContent)
 }

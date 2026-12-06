@@ -1,0 +1,23 @@
+# Root Cargo workspace for the phase-3 client SDK (docs/sdk.md Option B, D139).
+#
+# `crypto/rust` is excluded, not a member: it keeps its own Cargo.lock, which
+# release provenance hashes (scripts/build-*-crypto.*, check-release-evidence.py).
+# The SDK links it as a path dependency, and `scripts/check-sdk-lock.py` fails
+# when any crate the core builds with is locked at a different version here
+# than in crypto/rust/Cargo.lock, so the core cannot drift between the app and
+# the SDK (D140).
+[workspace]
+resolver = "2"
+members = ["sdk/core", "sdk/notify", "sdk/testclient"]
+exclude = ["crypto/rust"]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.94"
+license = "AGPL-3.0-or-later"
+publish = false
+
+# Same release profile as crypto/rust.
+[profile.release]
+panic = "unwind"
+overflow-checks = true

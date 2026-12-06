@@ -50,12 +50,18 @@ func (a *API) setAdminAccountStatus(w http.ResponseWriter, r *http.Request, prin
 	targetID := strings.TrimSpace(r.PathValue("id"))
 	// The change and its audit row commit in one transaction.
 	audit := storage.AuditEvent{Type: "account.status.updated", Metadata: map[string]string{"target_account_id": targetID, "status": req.Status}}
-	if err := a.Store.SetAccountStatus(r.Context(), principal.AccountID, targetID, req.Status, audit); err != nil {
+	ownedServices, err := a.Store.SetAccountStatus(r.Context(), principal.AccountID, targetID, req.Status, audit)
+	if err != nil {
 		handleStorageError(w, err)
 		return
 	}
 	if req.Status == "suspended" {
 		a.Hub.DisconnectAccount(targetID)
+		// The bots the account owns stop with it (M6): their tokens no
+		// longer resolve, and their open sockets close here.
+		for _, serviceAccountID := range ownedServices {
+			a.Hub.DisconnectAccount(serviceAccountID)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"account_id": targetID, "status": req.Status})
 }

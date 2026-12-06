@@ -3591,6 +3591,18 @@ abstract class AppLocalizations {
   /// **'Member'**
   String get roleMember;
 
+  /// Server-authored label for a service account (a bot, such as the server alerts notifier). A label only, never shown as verification.
+  ///
+  /// In en, this message translates to:
+  /// **'Service'**
+  String get memberServiceLabel;
+
+  /// Sender name of a message from a service account (a bot).
+  ///
+  /// In en, this message translates to:
+  /// **'{name} (service)'**
+  String senderServiceLabel(String name);
+
   /// No description provided for @detailsYou.
   ///
   /// In en, this message translates to:

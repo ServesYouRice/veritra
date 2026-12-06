@@ -38,6 +38,18 @@ if grep -Eq '^openmls[[:space:]]*=' "$ROOT/crypto/rust/Cargo.toml"; then
   check_notice "ml-dsa"
 fi
 
+# Phase-3 SDK crates (D139): every direct dependency of an sdk/ crate that is
+# not the crypto core needs its own notice.
+for manifest in "$ROOT"/sdk/*/Cargo.toml; do
+  [ -f "$manifest" ] || continue
+  for crate in $(sed -n '/^\[dependencies\]/,/^\[/p' "$manifest" | sed -n 's/^\([A-Za-z0-9_-]*\)[[:space:]]*=.*/\1/p'); do
+    case "$crate" in
+      private_messenger_crypto|veritra_sdk|serde_json|rand_core) ;;
+      *) check_notice "\`$crate\`" ;;
+    esac
+  done
+done
+
 if grep -Eq '^[[:space:]]+flutter_secure_storage:' "$ROOT/mobile/pubspec.yaml"; then
   check_notice "flutter_secure_storage"
 fi

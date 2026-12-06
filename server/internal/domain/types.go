@@ -33,6 +33,11 @@ type Principal struct {
 	Role         string     `json:"role"`
 	ExpiresAt    time.Time  `json:"-"`
 	RecentAuthAt *time.Time `json:"-"`
+	// Kind is AccountKindPerson or AccountKindService (M6). Scopes is set
+	// only for a service token; a person's session has none and is not
+	// limited by them. AuthorizeRoute applies both.
+	Kind   string   `json:"-"`
+	Scopes []string `json:"-"`
 }
 
 type Account struct {
@@ -43,6 +48,10 @@ type Account struct {
 	Status    string     `json:"status"`
 	CreatedAt time.Time  `json:"created_at"`
 	DeletedAt *time.Time `json:"deleted_at,omitempty"`
+	// Kind is "service" for a service account (M6) and omitted for a
+	// person; OwnerAccountID is set only for a service account.
+	Kind           string `json:"kind,omitempty"`
+	OwnerAccountID string `json:"owner_account_id,omitempty"`
 }
 
 // NotificationMute is a member's push mute for one conversation. Until is
@@ -64,10 +73,29 @@ type AdminAccount struct {
 	Role            string    `json:"role"`
 	Status          string    `json:"status"`
 	CreatedAt       time.Time `json:"created_at"`
+	Kind            string    `json:"kind,omitempty"`
 	DeviceCount     int64     `json:"device_count"`
 	AttachmentCount int64     `json:"attachment_count"`
 	BackupCount     int64     `json:"backup_count"`
 	StorageBytes    int64     `json:"storage_bytes"`
+}
+
+// ServiceAccount is a service account (a bot, M6) as its owner or an
+// instance administrator sees it.
+type ServiceAccount struct {
+	ID             string                 `json:"id"`
+	Username       string                 `json:"username"`
+	OwnerAccountID string                 `json:"owner_account_id"`
+	Status         string                 `json:"status"`
+	CreatedAt      time.Time              `json:"created_at"`
+	Devices        []ServiceAccountDevice `json:"devices"`
+}
+
+// ServiceAccountDevice is one device of a service account.
+type ServiceAccountDevice struct {
+	ID        string     `json:"id"`
+	CreatedAt time.Time  `json:"created_at"`
+	RevokedAt *time.Time `json:"revoked_at,omitempty"`
 }
 
 type AdminAuditEvent struct {
@@ -226,6 +254,10 @@ type Membership struct {
 	CreatedAt time.Time `json:"created_at"`
 	// Username is the peer's display handle, returned only to co-members.
 	Username string `json:"username,omitempty"`
+	// Kind is "service" for a service account (a bot, M6) and omitted for a
+	// person. It is server-authored: clients show it as a label, never as
+	// cryptographic verification.
+	Kind string `json:"kind,omitempty"`
 }
 
 type MessageEnvelope struct {

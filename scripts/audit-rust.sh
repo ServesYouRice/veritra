@@ -54,3 +54,19 @@ sh "$ROOT/scripts/check-rust-audit-expiry.sh" --lockfile "$LOCKFILE" --cargo-tre
 # checker-produced option list, then pass each option as a quoted argument.
 set -- $ignore_flags
 cargo audit --file "$LOCKFILE" "$@"
+
+# The phase-3 SDK workspace (D140) has its own lockfile at the root: the same
+# build-graph guards, exception scopes and audit apply to it.
+SDK_LOCKFILE="$ROOT/Cargo.lock"
+if [ -f "$SDK_LOCKFILE" ]; then
+  sdk_tree=$(cd "$ROOT" && cargo tree --workspace --locked --target all -e normal --prefix none)
+  for package in libcrux-aes libcrux-aesgcm libcrux-chacha20poly1305 hpke-rs-libcrux libcrux-kem; do
+    if printf '%s\n' "$sdk_tree" | grep -q "^${package} v"; then
+      echo "Rust audit exception is unsafe: ${package} entered the SDK build graph" >&2
+      exit 1
+    fi
+  done
+  cd "$ROOT"
+  sh "$ROOT/scripts/check-rust-audit-expiry.sh" --lockfile "$SDK_LOCKFILE" --cargo-tree-dir "$ROOT"
+  cargo audit --file "$SDK_LOCKFILE" "$@"
+fi

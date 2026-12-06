@@ -2163,6 +2163,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get roleMember => 'Member';
 
   @override
+  String get memberServiceLabel => 'Service';
+
+  @override
+  String senderServiceLabel(String name) {
+    return '$name (service)';
+  }
+
+  @override
   String get detailsYou => 'You';
 
   @override

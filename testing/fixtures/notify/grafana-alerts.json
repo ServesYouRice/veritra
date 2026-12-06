@@ -1,0 +1,30 @@
+[
+  {
+    "annotations": {
+      "summary": "Disk on vps-1 is 91% full\u202e (GET /api/v1/x?q=\u0000<script>)",
+      "description": "node_filesystem_avail_bytes below 10%"
+    },
+    "endsAt": "2026-12-05T18:00:00.000Z",
+    "fingerprint": "4e1a9c0d2b7f3e15",
+    "receivers": [
+      {
+        "name": "grafana-default-email"
+      }
+    ],
+    "startsAt": "2026-12-05T16:40:00.000Z",
+    "status": {
+      "inhibitedBy": [],
+      "silencedBy": [],
+      "state": "active"
+    },
+    "updatedAt": "2026-12-05T16:41:00.000Z",
+    "generatorURL": "https://example.grafana.net/alerting/grafana/disk-full/view",
+    "labels": {
+      "alertname": "DiskAlmostFull",
+      "grafana_folder": "vps",
+      "service": "api",
+      "severity": "critical",
+      "instance": "vps-1"
+    }
+  }
+]

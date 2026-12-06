@@ -2180,6 +2180,14 @@ class AppLocalizationsSr extends AppLocalizations {
   String get roleMember => 'Члан';
 
   @override
+  String get memberServiceLabel => 'Сервис';
+
+  @override
+  String senderServiceLabel(String name) {
+    return '$name (сервис)';
+  }
+
+  @override
   String get detailsYou => 'Ви';
 
   @override
@@ -7873,6 +7881,14 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get roleMember => 'Član';
+
+  @override
+  String get memberServiceLabel => 'Servis';
+
+  @override
+  String senderServiceLabel(String name) {
+    return '$name (servis)';
+  }
 
   @override
   String get detailsYou => 'Vi';
