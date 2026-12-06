@@ -195,7 +195,7 @@ func TestMigration0096SeedsLegacyEvidenceFromRetainedMessages(t *testing.T) {
 		}
 	}
 	// Only through 0096: the seed holds a pre-D145 recovery request with a
-	// 32-byte key, which 0097 refuses (d145_migration_test.go).
+	// 32-byte key, which 0098 refuses (d145_migration_test.go).
 	through0096, _ := migrationsUpTo(t, "0096")
 	if err := store.Migrate(ctx, through0096); err != nil {
 		t.Fatal(err)

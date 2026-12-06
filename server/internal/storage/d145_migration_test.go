@@ -8,7 +8,7 @@ import (
 	"private-messenger/server/migrations"
 )
 
-// D145, migration 0097: the device signing-key columns take only ML-DSA-87
+// D145, migration 0098: the device signing-key columns take only ML-DSA-87
 // keys (2592 bytes) and signatures (4627 bytes). A database that still holds
 // classical (Ed25519) device keys is refused and left as it was; one without
 // them keeps every row, the cascades from the rebuilt parents, and the blob
@@ -32,7 +32,7 @@ func migrateTo0096(t *testing.T, ctx context.Context) *Store {
 	return store
 }
 
-func TestMigration0097RefusesClassicalDeviceKeys(t *testing.T) {
+func TestMigration0098RefusesClassicalDeviceKeys(t *testing.T) {
 	ctx := context.Background()
 	for name, seed := range map[string]string{
 		"device":         `UPDATE devices SET signing_key = zeroblob(32) WHERE id = 'dev_a'`,
@@ -48,11 +48,11 @@ func TestMigration0097RefusesClassicalDeviceKeys(t *testing.T) {
 				t.Fatalf("seed: %v", err)
 			}
 			err := store.Migrate(ctx, migrations.FS)
-			if err == nil || !strings.Contains(err.Error(), "0097_d145_pq_key_sizes.sql") ||
+			if err == nil || !strings.Contains(err.Error(), "0098_d145_pq_key_sizes.sql") ||
 				!strings.Contains(err.Error(), "d145_classical_device_keys_present_reset_the_instance") {
 				t.Fatalf("migrate with a classical key: %v", err)
 			}
-			if n := testRowCount(t, ctx, store, `SELECT COUNT(*) FROM schema_migrations WHERE version = '0097_d145_pq_key_sizes.sql'`); n != 0 {
+			if n := testRowCount(t, ctx, store, `SELECT COUNT(*) FROM schema_migrations WHERE version = '0098_d145_pq_key_sizes.sql'`); n != 0 {
 				t.Fatal("the refused migration was recorded")
 			}
 			// Nothing changed: the old 32-byte CHECK is still in place.
@@ -63,7 +63,7 @@ func TestMigration0097RefusesClassicalDeviceKeys(t *testing.T) {
 	}
 }
 
-func TestMigration0097KeepsRowsCascadesAndCounters(t *testing.T) {
+func TestMigration0098KeepsRowsCascadesAndCounters(t *testing.T) {
 	ctx := context.Background()
 	store := migrateTo0096(t, ctx)
 	// A pending link (no key yet) with an active history transfer and an
@@ -147,14 +147,14 @@ func TestMigration0097KeepsRowsCascadesAndCounters(t *testing.T) {
 	}
 }
 
-// D145, migration 0098: an MLS commit or Welcome may be MaxMLSHandshake
+// D145, migration 0099: an MLS commit or Welcome may be MaxMLSHandshake
 // (16 MiB). The rebuilt messages table keeps its rows, the revocations that
 // point at them, and the legacy-evidence trigger.
-func TestMigration0098KeepsMessagesRevocationsAndTrigger(t *testing.T) {
+func TestMigration0099KeepsMessagesRevocationsAndTrigger(t *testing.T) {
 	ctx := context.Background()
 	store := migrateTo0096(t, ctx)
-	through0097, _ := migrationsUpTo(t, "0097")
-	if err := store.Migrate(ctx, through0097); err != nil {
+	through0098, _ := migrationsUpTo(t, "0098")
+	if err := store.Migrate(ctx, through0098); err != nil {
 		t.Fatal(err)
 	}
 	for _, statement := range []string{
@@ -170,7 +170,7 @@ func TestMigration0098KeepsMessagesRevocationsAndTrigger(t *testing.T) {
 	}
 	// The old 4 MiB CHECK refuses a post-quantum Welcome.
 	if _, err := store.db.ExecContext(ctx, `INSERT INTO conversation_mls_messages(id, conversation_id, sender_account_id, sender_device_id, recipient_device_id, kind, payload, idempotency_key, created_at) VALUES('m_big', 'conv', 'acct_a', 'dev_a', 'dev_b', 'welcome', zeroblob(4194305), 'k_big', '2026-01-01T00:00:00Z')`); err == nil {
-		t.Fatal("0097 took a payload over 4 MiB")
+		t.Fatal("0098 took a payload over 4 MiB")
 	}
 	marks := testRowCount(t, ctx, store, `SELECT COUNT(*) FROM mls_legacy_marks`)
 	if err := store.Migrate(ctx, migrations.FS); err != nil {
