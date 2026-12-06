@@ -12,6 +12,12 @@ use crate::guard::{Notice, Severity};
 
 const MAX_BODY: u64 = 4 * 1024 * 1024;
 
+/// Pages of daily-health comments read at most (100 each). A health issue
+/// with more comments than this fails the source, so the dead-man ping stops
+/// and the operator rotates the issue, rather than the bot silently never
+/// reaching the newest comments.
+const HEALTH_COMMENT_PAGES: u32 = 30;
+
 /// An external base URL: https, or http to loopback (local tests and the
 /// demo e2e run only).
 pub fn checked_base(raw: &str) -> Result<String, &'static str> {
@@ -194,10 +200,27 @@ impl GitHub<'_> {
         let Some(number) = self.health_issue else {
             return Some(Vec::new());
         };
-        let list = self.get(http, &format!("/issues/{number}/comments?per_page=100"))?;
+        // The endpoint lists oldest first, 100 to a page, so a health issue
+        // older than 100 comments needs later pages to reach the newest. A
+        // failed page fails the whole source, so the cycle is not healthy.
+        let mut list = Vec::new();
+        for page in 1..=HEALTH_COMMENT_PAGES {
+            let batch = self.get(
+                http,
+                &format!("/issues/{number}/comments?per_page=100&page={page}"),
+            )?;
+            let batch = batch.as_array()?.clone();
+            let short = batch.len() < 100;
+            list.extend(batch);
+            if short {
+                break;
+            }
+            if page == HEALTH_COMMENT_PAGES {
+                return None;
+            }
+        }
         Some(
-            list.as_array()?
-                .iter()
+            list.iter()
                 .filter_map(|comment| {
                     let id = comment.get("id")?.as_u64()?;
                     let first_line = s(comment, &["body"])
@@ -281,5 +304,90 @@ mod tests {
         assert!(checked_base("http://127.0.0.1:9000").is_ok());
         assert!(checked_base("http://example.com").is_err());
         assert!(checked_base("https://user@x").is_err());
+    }
+
+    /// Serves `/repos/o/r/issues/1/comments?...&page=N` from `total`
+    /// comments, 100 to a page, and answers every request it gets.
+    fn comment_server(total: u64) -> (String, std::thread::JoinHandle<u32>) {
+        use std::io::{BufRead as _, BufReader, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let mut served = 0;
+            listener.set_nonblocking(false).unwrap();
+            while let Ok((stream, _)) = listener.accept() {
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                if line.starts_with("GET /stop") {
+                    break;
+                }
+                loop {
+                    let mut header = String::new();
+                    reader.read_line(&mut header).unwrap();
+                    if header.trim().is_empty() {
+                        break;
+                    }
+                }
+                let page: u64 = line
+                    .split("page=")
+                    .nth(2)
+                    .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+                    .and_then(|n| n.parse().ok())
+                    .unwrap();
+                let first = (page - 1) * 100 + 1;
+                let last = (page * 100).min(total);
+                let body: Vec<String> = (first..=last)
+                    .map(|id| format!(r#"{{"id":{id},"body":"line {id}","html_url":""}}"#))
+                    .collect();
+                let body = format!("[{}]", body.join(","));
+                let mut stream = stream;
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                served += 1;
+            }
+            served
+        });
+        (base, handle)
+    }
+
+    fn read_comments(total: u64) -> (Option<Vec<Notice>>, u32) {
+        let (base, server) = comment_server(total);
+        let http = Http::new();
+        let github = GitHub {
+            api: &base,
+            repo: "o/r",
+            token: "t",
+            alert_label: "alert",
+            health_issue: Some(1),
+            oncall_author: "bot",
+        };
+        let notices = github.health_comments(&http);
+        let _ = http.ping(&format!("{base}/stop"));
+        (notices, server.join().unwrap())
+    }
+
+    #[test]
+    fn health_comments_reads_every_page() {
+        let (notices, served) = read_comments(230);
+        let notices = notices.unwrap();
+        assert_eq!(served, 3);
+        assert_eq!(notices.len(), 230);
+        assert_eq!(notices.last().unwrap().fingerprint, "github-comment:230");
+        // An exact multiple of 100 ends on an empty page.
+        let (notices, served) = read_comments(200);
+        assert_eq!((notices.unwrap().len(), served), (200, 3));
+    }
+
+    #[test]
+    fn health_comments_past_the_cap_fail_the_source() {
+        let total = u64::from(HEALTH_COMMENT_PAGES) * 100 + 1;
+        let (notices, served) = read_comments(total);
+        assert!(notices.is_none());
+        assert_eq!(served, HEALTH_COMMENT_PAGES);
     }
 }

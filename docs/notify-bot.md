@@ -42,9 +42,11 @@ implements.
   - The guard's memory is sealed together with each queued message, so
     a restart never repeats or drops a notice.
 - **Liveness:**
-  - After each cycle that delivered everything, it pings a Healthchecks.io
-    dead-man URL. If the bot stops, or delivery keeps failing, Healthchecks
-    emails the owner.
+  - After each cycle that read every configured source and delivered
+    everything, it pings a Healthchecks.io dead-man URL. If the bot stops,
+    or a source or delivery keeps failing, Healthchecks emails the owner.
+    Set the check's grace period to more than one poll interval, so one
+    failed read does not raise it.
   - `GET /healthz` returns 200 while cycles succeed, and 503 once none has
     succeeded for three poll intervals plus 60 seconds.
 
@@ -93,7 +95,7 @@ implements.
 | `VERITRA_NOTIFY_GITHUB_REPO` | with GitHub | `owner/name` of the Infra repository |
 | `VERITRA_NOTIFY_GITHUB_TOKEN_FILE` | with GitHub | Fine-grained token for that one repository: Issues read-only, Pull requests read-only, Metadata read-only |
 | `VERITRA_NOTIFY_GITHUB_ALERT_LABEL` | no | Default `alert`. Labels `severity:<level>` and `service:<name>` on the issue fill those fields. |
-| `VERITRA_NOTIFY_GITHUB_HEALTH_ISSUE` | no | Number of the pinned "Daily health" issue. The first read only records existing comments; later comments are sent. |
+| `VERITRA_NOTIFY_GITHUB_HEALTH_ISSUE` | no | Number of the pinned "Daily health" issue. The first read only records existing comments; later comments are sent. Up to 3,000 comments are read; past that the source fails (and the dead-man ping stops) until the issue is rotated. |
 | `VERITRA_NOTIFY_GITHUB_ONCALL_AUTHOR` | no | Login of the on-call workflow's pull requests, default `github-actions[bot]` |
 | `VERITRA_NOTIFY_HEALTHCHECKS_KEY_FILE` | with Healthchecks | Read-only API key |
 | `VERITRA_NOTIFY_ENROLLMENT_CODE_FILE` | `enrol` only | The one-time enrolment code |

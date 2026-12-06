@@ -598,5 +598,9 @@ fn cycle(config: &Config, session: &mut Session, http: &Http) -> Result<bool, Sd
             ("failed_sources", &failed.len()),
         ],
     );
-    Ok(session.outbox_len() == 0)
+    // Healthy only when everything went out and every configured source was
+    // read: a source that keeps failing (an expired token, say) must stop
+    // the dead-man ping and age /healthz, or its alerts would be lost
+    // silently.
+    Ok(session.outbox_len() == 0 && failed.is_empty())
 }

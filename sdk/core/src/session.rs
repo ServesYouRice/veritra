@@ -105,6 +105,12 @@ struct State {
     key_packages_published_at: u64,
     /// L1 list identity (`list_id`, hex) pinned per account on first use.
     list_pins: BTreeMap<String, String>,
+    /// Newest L1 head seen per account: `(version, list_hash hex)`. A later
+    /// chain must reach at least this version and contain this exact
+    /// statement, so the server cannot replay an older prefix (for example
+    /// one from before a device was revoked), across restarts too.
+    #[serde(default)]
+    list_heads: BTreeMap<String, (u64, String)>,
     /// MLS commit message IDs applied, newest last (revocation confirms).
     applied_commits: VecDeque<String>,
     confirmed_revocations: BTreeSet<String>,
@@ -1247,6 +1253,16 @@ impl Session {
                 self.state.list_pins.insert(account.to_owned(), list_id);
             }
         }
+        let head = (chain.head.body.version, hex(&chain.head.list_hash()));
+        if let Some((version, hash)) = self.state.list_heads.get(account) {
+            if !extends_pinned_head(&statements, head.0, *version, hash) {
+                return Err(SdkError::Rejected {
+                    status: 0,
+                    code: "device_list_rolled_back".into(),
+                });
+            }
+        }
+        self.state.list_heads.insert(account.to_owned(), head);
         Ok(chain)
     }
 }
@@ -1271,12 +1287,31 @@ impl State {
             key_packages_owed: 0,
             key_packages_published_at: 0,
             list_pins: BTreeMap::new(),
+            list_heads: BTreeMap::new(),
             applied_commits: VecDeque::new(),
             confirmed_revocations: BTreeSet::new(),
             stopped: false,
             host_data: String::new(),
         }
     }
+}
+
+/// Whether a checked chain with head `head_version` extends the pinned head
+/// `(version, hash)`: it is at least as new and holds that exact statement.
+fn extends_pinned_head(
+    statements: &[l1::Statement],
+    head_version: u64,
+    version: u64,
+    hash: &str,
+) -> bool {
+    head_version >= version
+        && statements
+            .iter()
+            .any(|s| s.body.version == version && hex(&s.list_hash()) == hash)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Whether an event of a paused conversation is passed over. A Welcome to
@@ -1306,6 +1341,59 @@ fn merge(into: &mut Value, from: Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A real Ed25519 public key for test device `d` (the L1 parser refuses
+    /// arbitrary bytes).
+    fn device_key(d: u8) -> [u8; 32] {
+        let id = format!("dev_{d}");
+        let device = MlsDevice::new(b"acct_1", id.as_bytes()).unwrap();
+        let credential = device.create_enrollment_credential(&[7u8; 32]).unwrap();
+        credential.signing_public_key.as_slice().try_into().unwrap()
+    }
+
+    fn statement(version: u64, prev_hash: [u8; 32], device: u8) -> l1::Statement {
+        let body = l1::Body {
+            account_id: b"acct_1".to_vec(),
+            version,
+            prev_hash,
+            created_at_ms: 1,
+            change: if version == 1 {
+                l1::Change::Genesis
+            } else {
+                l1::Change::Add
+            },
+            entries: (1..=device)
+                .map(|d| l1::Pair {
+                    device_id: format!("dev_{d}").into_bytes(),
+                    signing_key: device_key(d),
+                })
+                .collect(),
+            recovery_key: None,
+            frank_keys: Vec::new(),
+        };
+        let bytes = l1::encode_body(&body).unwrap();
+        let raw =
+            l1::assemble_statement(&bytes, &l1::Signer::Device(b"dev_1".to_vec()), &[0u8; 64])
+                .unwrap();
+        l1::parse_statement(&raw).unwrap()
+    }
+
+    #[test]
+    fn an_older_device_list_prefix_is_refused() {
+        let v1 = statement(1, [0u8; 32], 1);
+        let v2 = statement(2, v1.list_hash(), 2);
+        let h1 = hex(&v1.list_hash());
+        let h2 = hex(&v2.list_hash());
+        let full = [v1.clone(), v2.clone()];
+        // A chain that extends the pinned head, or is the pinned head.
+        assert!(extends_pinned_head(&full, 2, 1, &h1));
+        assert!(extends_pinned_head(&full, 2, 2, &h2));
+        // Replaying the older prefix after version 2 was seen.
+        assert!(!extends_pinned_head(std::slice::from_ref(&v1), 1, 2, &h2));
+        // A different statement at the pinned version (a fork).
+        let fork = statement(2, v1.list_hash(), 3);
+        assert!(!extends_pinned_head(&[v1, fork], 2, 2, &h2));
+    }
 
     #[test]
     fn a_paused_conversation_still_sees_welcomes() {
