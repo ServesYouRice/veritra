@@ -10,7 +10,7 @@ the crypto surface since the freeze is in [`crypto.md`](crypto.md).
 
 ## Frozen design surface
 
-- MLS 1.0 through OpenMLS 0.9.2 using
+- MLS 1.0 through OpenMLS 0.10.0-rc.1 (0.9.2 until 2026-12-06, D144) using
   `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`.
 - Application marker `mls10-openmls-v1`; the server rejects other markers.
 - Native ABI v6 (sender binding D25, staged membership commits D28) in
@@ -77,6 +77,9 @@ the crypto surface since the freeze is in [`crypto.md`](crypto.md).
 - the OpenMLS 0.9.0 → 0.9.2 upgrade, the `hpke-rs-libcrux` placeholder that
   retired the libcrux advisory exceptions, and the RUSTSEC-2026-0387 exception
   (G27)
+- the OpenMLS 0.9.2 → 0.10.0-rc.1 and voprf 0.5.0 → 0.6.0-pre.2 move (D144):
+  release candidates, the explicit 0.9 leaf capabilities, and the 0.9 state
+  fixture (`crypto/rust/tests/openmls_0_9_state.rs`)
 
 ## Mandatory failure cases
 
