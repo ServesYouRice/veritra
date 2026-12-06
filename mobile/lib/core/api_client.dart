@@ -965,6 +965,10 @@ class ApiClient {
         '/api/v1/accounts/${Uri.encodeComponent(accountId)}/device-list'
             '?after=$after',
         token: token,
+        // A page holds up to 64 statements (the server's DeviceListPageMax)
+        // of up to `deviceListMaxStatementBytes` (56 KiB since D145), about
+        // 4.8 MB as base64: over the 2 MiB JSON cap, within this one.
+        maxResponseBytes: _maxCiphertextResponseBytes,
       );
       return _decode(() => DeviceListPage.fromJson(json));
     } on ApiException catch (error) {
@@ -2458,6 +2462,12 @@ class ApiClient {
           '/mls/commits',
       token: token,
       body: bundle.toRequestJson(idempotencyKey),
+      // The reply echoes the stored commit (`mls_message`), which is up to
+      // `maxMlsHandshakeBytes` since D145: a 100-leaf bulk add is already
+      // 1.6 MB, over the 2 MiB JSON cap as base64. A retry of the same
+      // idempotent submission gets the same reply, so a lower cap would
+      // turn a stored commit into a failure that never clears.
+      maxResponseBytes: _maxMlsResponseBytes,
     );
     return _decode(() => (json['epoch'] as num).toInt());
   }

@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/api_client.dart';
+import 'package:private_messenger/crypto/mls_commit_bundle.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 /// The 16 MiB cap on replies that carry ciphertext other than MLS
 /// handshakes.
@@ -157,6 +159,73 @@ void main() {
           payload: const <int>[1, 2, 3],
           idempotencyKey: 'idem_1',
         ),
+        throwsA(isA<ApiResponseTooLargeException>()),
+      );
+    });
+  });
+
+  group('sendMlsCommitBundle', () {
+    test('decodes a reply that echoes the largest commit, 16 MiB', () async {
+      // D145: the reply carries the stored commit; 16 MiB is 22,369,624
+      // bytes as base64, far above the 2 MiB JSON cap.
+      final (client, _) = await _client(
+        (_) => <String, Object?>{'epoch': 7, ..._mlsMessage(_maxHandshake)},
+      );
+      final epoch = await client.sendMlsCommitBundle(
+        'token',
+        'conv_1',
+        idempotencyKey: 'idem_1',
+        bundle: const MlsCommitBundle(epoch: 6, commit: <int>[1, 2, 3]),
+      );
+      expect(epoch, 7);
+    });
+
+    test('a reply above the MLS cap still fails', () async {
+      final (client, _) = await _client(
+        (_) => <String, Object?>{'epoch': 7, ..._mlsMessage(_mlsCap * 3 ~/ 4)},
+      );
+      await expectLater(
+        client.sendMlsCommitBundle(
+          'token',
+          'conv_1',
+          idempotencyKey: 'idem_1',
+          bundle: const MlsCommitBundle(epoch: 6, commit: <int>[1, 2, 3]),
+        ),
+        throwsA(isA<ApiResponseTooLargeException>()),
+      );
+    });
+  });
+
+  group('fetchDeviceList', () {
+    Map<String, Object?> page(int statementBytes) => <String, Object?>{
+          'head_version': 64,
+          'more': false,
+          'statements': <Object?>[
+            for (var version = 1; version <= 64; version++)
+              <String, Object?>{
+                'version': version,
+                'statement':
+                    base64Encode(List<int>.filled(statementBytes, version)),
+              },
+          ],
+        };
+
+    test('a full page of the largest statements fits', () async {
+      // 64 statements of 56 KiB: about 4.8 MB as base64 (D145).
+      final (client, _) =
+          await _client((_) => page(deviceListMaxStatementBytes));
+      final result = await client.fetchDeviceList('token', 'acct_1', after: 0);
+      expect(result!.statements, hasLength(64));
+      expect(
+        result.statements.last.statement,
+        hasLength(deviceListMaxStatementBytes),
+      );
+    });
+
+    test('a reply above the ciphertext cap still fails', () async {
+      final (client, _) = await _client((_) => page(_cap ~/ 64));
+      await expectLater(
+        client.fetchDeviceList('token', 'acct_1', after: 0),
         throwsA(isA<ApiResponseTooLargeException>()),
       );
     });
