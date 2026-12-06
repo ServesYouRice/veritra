@@ -10,7 +10,7 @@ import (
 // The C7 body size rule against the step-2 vector's history_sync lengths and
 // the channel-body bounds (docs/designs/C7-channel-history.md, "Server").
 func TestC7BodySizeRule(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testing", "vectors", "c7-primitives-v1.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testing", "vectors", "c7-primitives-v2.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

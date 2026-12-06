@@ -10,8 +10,8 @@ import (
 	"private-messenger/server/internal/storage"
 )
 
-// syncVector is testing/vectors/c7-sync-v1.json: one whole history_sync as
-// sent, made by testing/vectors/c7-sync-v1.py. Rust and Dart check it too.
+// syncVector is testing/vectors/c7-sync-v2.json: one whole history_sync as
+// sent, made by testing/vectors/c7-sync-v2.py. Rust and Dart check it too.
 type syncVector struct {
 	Inputs struct {
 		Community    string `json:"community_id"`
@@ -43,7 +43,7 @@ type syncVector struct {
 
 func TestHistorySyncVector(t *testing.T) {
 	var v syncVector
-	load(t, "c7-sync-v1.json", &v)
+	load(t, "c7-sync-v2.json", &v)
 	in, out := v.Inputs, v.Outputs
 	sealed := unhex(t, out.Sealed)
 	n := len(in.Channels)

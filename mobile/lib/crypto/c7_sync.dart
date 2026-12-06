@@ -1,7 +1,7 @@
 // C7 `history_sync` body layout and record signing (docs/designs/
 // C7-channel-history.md decision 5, "history_sync body layout", and
 // decision 3). Pure functions over the ABI 13 primitives: no state, no
-// storage. Vector: testing/vectors/c7-sync-v1.json (Rust, Go and Dart).
+// storage. Vector: testing/vectors/c7-sync-v2.json (Rust, Go and Dart).
 //
 //   sealed_body = body0 | slot_1 | ... | slot_N
 //   body0  = the normal body framing; its VAP1 is the hidden W7 type

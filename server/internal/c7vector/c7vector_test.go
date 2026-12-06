@@ -127,7 +127,7 @@ func seal(t *testing.T, key, nonce, aad, plain []byte) []byte {
 
 func TestPrimitivesVectorReDerived(t *testing.T) {
 	var v primitives
-	load(t, "c7-primitives-v1.json", &v)
+	load(t, "c7-primitives-v2.json", &v)
 	in, out := v.Inputs, v.Outputs
 	community, channel := str(in, "community_id"), str(in, "channel_id")
 	sender, action := str(in, "sender_device_id"), str(in, "action_id")
@@ -441,7 +441,7 @@ func TestOrderingVector(t *testing.T) {
 			Keyless genesisStep `json:"then_keyless"`
 		} `json:"implicit_genesis"`
 	}
-	load(t, "c7-ordering-v1.json", &v)
+	load(t, "c7-ordering-v2.json", &v)
 	rows := map[string]bool{}
 	for _, c := range v.Ordering.Cases {
 		ch := newChain()
@@ -534,7 +534,7 @@ func TestWindowsVector(t *testing.T) {
 			Accept bool `json:"accept"`
 		} `json:"windows"`
 	}
-	load(t, "c7-ordering-v1.json", &v)
+	load(t, "c7-ordering-v2.json", &v)
 	if len(v.Windows) < 10 {
 		t.Fatal("windows vector is too small")
 	}
@@ -565,7 +565,7 @@ func TestRecordMessageSlackVector(t *testing.T) {
 			} `json:"cases"`
 		} `json:"vap1_slack"`
 	}
-	load(t, "c7-ordering-v1.json", &v)
+	load(t, "c7-ordering-v2.json", &v)
 	s := v.Slack
 	for _, c := range s.Cases {
 		// The key order is the order of AppPayloadCodec's inner JSON.
@@ -591,7 +591,7 @@ func TestSeqCapVector(t *testing.T) {
 			} `json:"cases"`
 		} `json:"seq_cap"`
 	}
-	load(t, "c7-ordering-v1.json", &v)
+	load(t, "c7-ordering-v2.json", &v)
 	if v.Cap.MaxJump != maxSeqJump || v.Cap.Ceiling != seqCeiling || len(v.Cap.Cases) < 8 {
 		t.Fatal("seq cap constants or cases")
 	}

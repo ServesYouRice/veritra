@@ -6,7 +6,7 @@
 //! not call the app's builder, so a drift on either side fails a test.
 
 use super::*;
-use ed25519_dalek::{Signer, SigningKey};
+use openmls_traits::signatures::Signer as _;
 use serde_json::{json, Value};
 
 const VECTOR: &str = include_str!("../../../testing/vectors/invite-binding-v2.json");
@@ -26,6 +26,21 @@ fn unhex(value: &Value) -> Vec<u8> {
         .collect()
 }
 
+/// Base64url without padding (RFC 4648 section 5), as the link carries it.
+fn base64url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let mut block = [0u8; 3];
+        block[..chunk.len()].copy_from_slice(chunk);
+        let value = u32::from_be_bytes([0, block[0], block[1], block[2]]);
+        for i in 0..=chunk.len() {
+            out.push(ALPHABET[(value >> (18 - 6 * i) & 63) as usize] as char);
+        }
+    }
+    out
+}
+
 fn lp(out: &mut Vec<u8>, field: &[u8]) {
     out.extend_from_slice(&(field.len() as u16).to_be_bytes());
     out.extend_from_slice(field);
@@ -34,8 +49,10 @@ fn lp(out: &mut Vec<u8>, field: &[u8]) {
 /// Every output of the vector, from its inputs alone.
 fn compute(inputs: &Value) -> Value {
     let secret = unhex(&inputs["secret_hex"]);
-    let signing = SigningKey::from_bytes(&unhex(&inputs["signing_seed_hex"]).try_into().unwrap());
-    let public = signing.verifying_key().to_bytes();
+    // The device's ML-DSA-87 credential key (D145), from a fixed seed.
+    let signing =
+        crate::device_sig::signer_from_seed(&unhex(&inputs["signing_seed_hex"]).try_into().unwrap());
+    let public = signing.public().to_vec();
     let locator = hex(&Sha256::digest([LOCATOR_LABEL, &secret].concat()));
     let commitment = Sha256::digest([KEY_COMMIT_LABEL, &public[..]].concat());
     let mut message = Vec::new();
@@ -52,11 +69,12 @@ fn compute(inputs: &Value) -> Value {
     }
     let signature = signing
         .sign(&signing_input(SIGN_DOMAIN_INVITE, &message).unwrap())
-        .to_bytes();
+        .unwrap();
     json!({
         "signing_public_key_hex": hex(&public),
         "locator": locator,
         "key_commitment_hex": hex(&commitment[..16]),
+        "link_fragment": format!("v2.{}.{}", base64url(&secret), base64url(&commitment[..16])),
         "signed_message_hex": hex(&message),
         "signature_hex": hex(&signature),
     })
@@ -106,11 +124,17 @@ fn no_signing_domain_is_a_prefix_of_another() {
 fn print_vector() {
     let vector: Value = serde_json::from_str(VECTOR).expect("vector parses");
     let inputs = vector["inputs"].clone();
+    // Outputs this file does not compute (the link fragment, which only the
+    // secret decides and Dart checks) are kept as they are.
+    let mut outputs = vector["outputs"].clone();
+    for (name, value) in compute(&inputs).as_object().unwrap() {
+        outputs[name] = value.clone();
+    }
     let document = json!({
         "version": vector["version"],
         "description": vector["description"],
         "inputs": inputs,
-        "outputs": compute(&inputs),
+        "outputs": outputs,
     });
     println!("{}", serde_json::to_string_pretty(&document).unwrap());
 }

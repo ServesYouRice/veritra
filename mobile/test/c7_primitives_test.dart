@@ -9,11 +9,11 @@ import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'native_test_env.dart';
 
 /// C7 (ABI 13): the stateless crypto primitives against
-/// testing/vectors/c7-primitives-v1.json, which the Rust core checks too.
+/// testing/vectors/c7-primitives-v2.json, which the Rust core checks too.
 /// Nothing in the app uses them yet. A missing vector fails; it never skips.
 void main() {
   final vector = jsonDecode(
-    File('../testing/vectors/c7-primitives-v1.json').readAsStringSync(),
+    File('../testing/vectors/c7-primitives-v2.json').readAsStringSync(),
   ) as Map<String, dynamic>;
   final inputs = vector['inputs'] as Map<String, dynamic>;
   final outputs = vector['outputs'] as Map<String, dynamic>;

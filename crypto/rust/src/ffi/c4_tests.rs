@@ -466,7 +466,7 @@ fn a_refused_commit_is_discarded_and_the_one_shot_call_refuses_it() {
         unsafe {
             stage_with_roles(
                 alice,
-                &changes(&[(&bob_kp, b"acct_bob", b"dev_bob", &[0xEE; 32])], &[]),
+                &changes(&[(&bob_kp, b"acct_bob", b"dev_bob", &[0xEE; crate::device_sig::PUBLIC_KEY_BYTES])], &[]),
                 b"r1",
             )
         }

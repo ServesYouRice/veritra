@@ -47,7 +47,7 @@ fn signing_key(handle: *mut PmCryptoHandle) -> Vec<u8> {
     unsafe { take(out) }
 }
 
-/// A version 2 change list that only adds `(key package, account, device,
+/// A keyed (version 3) change list that only adds `(key package, account, device,
 /// signing key)`.
 #[allow(clippy::type_complexity)]
 fn adds(adds: &[(&[u8], &[u8], &[u8], &[u8])]) -> Vec<u8> {

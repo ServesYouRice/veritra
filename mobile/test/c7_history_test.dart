@@ -9,14 +9,14 @@ import 'package:private_messenger/crypto/sha256.dart';
 
 /// C7 build steps 3 and 4: the record codecs, the ordering table, windows,
 /// the sender-key rule and the record message's size, against
-/// testing/vectors/c7-primitives-v1.json and c7-ordering-v1.json. Rust and Go
+/// testing/vectors/c7-primitives-v2.json and c7-ordering-v2.json. Rust and Go
 /// check the same files. A missing vector fails; it never skips.
 void main() {
   final primitives = jsonDecode(
-    File('../testing/vectors/c7-primitives-v1.json').readAsStringSync(),
+    File('../testing/vectors/c7-primitives-v2.json').readAsStringSync(),
   ) as Map<String, dynamic>;
   final ordering = jsonDecode(
-    File('../testing/vectors/c7-ordering-v1.json').readAsStringSync(),
+    File('../testing/vectors/c7-ordering-v2.json').readAsStringSync(),
   ) as Map<String, dynamic>;
   final inputs = primitives['inputs'] as Map<String, dynamic>;
   final outputs = primitives['outputs'] as Map<String, dynamic>;

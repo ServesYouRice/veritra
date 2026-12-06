@@ -1,7 +1,7 @@
 // C7 history logic that needs no native call and no storage: the record
 // codecs, the ordering table, the window check and the sender-key rule.
 // Design: docs/designs/C7-channel-history.md revision 7. Vectors:
-// testing/vectors/c7-primitives-v1.json and c7-ordering-v1.json.
+// testing/vectors/c7-primitives-v2.json and c7-ordering-v2.json.
 //
 // Nothing here is wired into send, receive or the database yet. The caller
 // (a later step) feeds it records that already passed the checks the table
@@ -773,7 +773,7 @@ Uint8List c7HistoryChangeInnerJson({
 /// CHK_prev[32] | lp(prev_group_id) | u64 E_prev_close`, zero-padded. Every
 /// other move carries 128 random bytes, which [decodeFor] refuses: a move
 /// whose wrap is refused has no wrap, a gap and never a leak. Vector:
-/// testing/vectors/c7-move-v1.json. Nothing sends or reads a move yet.
+/// testing/vectors/c7-move-v2.json. Nothing sends or reads a move yet.
 final class C7MoveWrap {
   C7MoveWrap({
     required this.prevEpoch,

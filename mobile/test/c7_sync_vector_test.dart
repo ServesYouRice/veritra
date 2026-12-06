@@ -13,13 +13,13 @@ import 'package:private_messenger/crypto/sha256.dart';
 
 import 'native_test_env.dart';
 
-/// testing/vectors/c7-sync-v1.json: one whole `history_sync` as sent, made
-/// by testing/vectors/c7-sync-v1.py. A live member opens it the way sync
+/// testing/vectors/c7-sync-v2.json: one whole `history_sync` as sent, made
+/// by testing/vectors/c7-sync-v2.py. A live member opens it the way sync
 /// does (`c7OpenLiveParts`, then body0's VAP1, then `c7OpenSlots`); Rust and
 /// Go check the same file. A missing vector fails; it never skips.
 void main() {
   final vector =
-      jsonDecode(File('../testing/vectors/c7-sync-v1.json').readAsStringSync())
+      jsonDecode(File('../testing/vectors/c7-sync-v2.json').readAsStringSync())
           as Map<String, dynamic>;
   final inputs = vector['inputs'] as Map<String, dynamic>;
   final outputs = vector['outputs'] as Map<String, dynamic>;

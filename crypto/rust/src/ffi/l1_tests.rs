@@ -977,7 +977,7 @@ fn adds_carry_the_expected_signing_key_and_commits_report_their_pairs() {
 
         // A key package whose leaf key differs from the expected one is
         // refused (version 2); the right key stages; version 1 still stages.
-        let wrong_key = [0xEE; 32];
+        let wrong_key = [0xEE; crate::device_sig::PUBLIC_KEY_BYTES];
         let refused = keyed_changes(&[(&carol_kp, b"acct_carol", b"dev_carol", &wrong_key)], &[]);
         assert_eq!(stage(alice, group, &refused).err(), Some(PM_CRYPTO_ERROR));
         let mut epoch = 0u64;

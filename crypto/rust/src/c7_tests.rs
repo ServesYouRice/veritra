@@ -460,9 +460,9 @@ fn history_sync_sizes_match_the_design() {
     assert_eq!(body0_padded_len(508).unwrap(), 65_536);
     assert!(body0_padded_len(0).is_err());
     assert!(body0_padded_len(509).is_err());
-    assert_eq!(history_sync_body_len(30).unwrap(), 25_476);
-    assert_eq!(history_sync_body_len(500).unwrap(), 414_636);
-    assert_eq!(SLOT_BYTES, 700);
+    assert_eq!(history_sync_body_len(30).unwrap(), 168_279);
+    assert_eq!(history_sync_body_len(500).unwrap(), 2_723_199);
+    assert_eq!(SLOT_BYTES, 5308);
     // Every valid N maps back from its length, and nothing else does.
     for n in 1..=508 {
         let len = history_sync_body_len(n).unwrap();
@@ -472,7 +472,7 @@ fn history_sync_sizes_match_the_design() {
     }
     assert_eq!(history_sync_channel_count(0), None);
     assert_eq!(
-        history_sync_channel_count(history_sync_body_len(508).unwrap() + 700),
+        history_sync_channel_count(history_sync_body_len(508).unwrap() + SLOT_BYTES),
         None
     );
 }
@@ -621,14 +621,17 @@ fn full_records_fit_record_bytes_even_with_64_byte_ids() {
 fn records_refuse_loose_structure() {
     let record = sample_record();
     let bytes = record.encode().unwrap();
-    // Padding must be zero, the version 1, the length exact.
+    // Padding must be zero, the version 2, the length exact. Version 1 (the
+    // Ed25519 form) is refused since D145.
     let mut loose = bytes;
-    loose[500] = 1;
+    loose[5100] = 1;
     assert!(HistoryRecord::decode(&loose).is_err());
-    let mut version = bytes;
-    version[0] = 2;
-    assert!(HistoryRecord::decode(&version).is_err());
-    assert!(HistoryRecord::decode(&bytes[..511]).is_err());
+    for other in [1u8, 3] {
+        let mut version = bytes;
+        version[0] = other;
+        assert!(HistoryRecord::decode(&version).is_err());
+    }
+    assert!(HistoryRecord::decode(&bytes[..RECORD_BYTES - 1]).is_err());
     // Ids: 1 to 64 bytes.
     for change in [
         |r: &mut HistoryRecord| r.community_id = vec![],
@@ -670,7 +673,11 @@ fn compact_records_are_compact_bytes_and_a_move_adds_its_fields() {
     assert_eq!(CompactRecord::decode(&bytes).unwrap(), compact);
     // Trailing bytes and short input are refused.
     assert!(CompactRecord::decode(&[bytes.as_slice(), &[0]].concat()).is_err());
-    assert!(CompactRecord::decode(&bytes[..142]).is_err());
+    assert!(CompactRecord::decode(&bytes[..COMPACT_BYTES - 1]).is_err());
+    // A version-1 compact record (Ed25519) is refused.
+    let mut version = bytes.clone();
+    version[0] = 1;
+    assert!(CompactRecord::decode(&version).is_err());
 
     let moved = CompactRecord {
         reason: REASON_MOVE,
@@ -806,13 +813,14 @@ fn a_post_signature_binds_every_field() {
 
 // ---- the ordering vector (build step 3) -------------------------------------
 
-/// `testing/vectors/c7-ordering-v1.json`: the ordering table's rows, the
-/// implicit genesis, the generation windows and the 512-byte VAP1 slack. The
+/// `testing/vectors/c7-ordering-v2.json`: the ordering table's rows, the
+/// implicit genesis, the generation windows and the record message's VAP1
+/// size and slack (since version 2, D145, no longer the 512-byte step). The
 /// table itself is app logic (Dart `c7_history.dart`, re-written in Go in
 /// `server/internal/c7vector`); Rust adds no table, so here it checks what the
 /// core's own encodings imply: the vector is well formed, covers every row,
 /// and its window and slack arithmetic follow the sizes the core enforces.
-const ORDERING: &str = include_str!("../../../testing/vectors/c7-ordering-v1.json");
+const ORDERING: &str = include_str!("../../../testing/vectors/c7-ordering-v2.json");
 
 #[test]
 fn ordering_vector_is_well_formed_and_covers_every_row() {
@@ -867,10 +875,19 @@ fn window_cases_follow_decision_6() {
 }
 
 #[test]
-fn record_message_fits_the_smallest_bucket_with_the_stated_slack() {
+fn record_message_vap1_size_and_slack_follow_the_record_size() {
     let vector: Value = serde_json::from_str(ORDERING).expect("ordering vector parses");
     let slack = &vector["vap1_slack"];
-    for case in slack["cases"].as_array().unwrap() {
+    let cases = slack["cases"].as_array().unwrap();
+    // The cases are the record this core writes: a compact record, and a
+    // move with its group id and wrap.
+    assert_eq!(cases[0]["compact_bytes"].as_u64().unwrap() as usize, COMPACT_BYTES);
+    assert_eq!(
+        cases[1]["compact_bytes"].as_u64().unwrap() as usize,
+        COMPACT_BYTES + 2 + cases[1]["close_group_id_bytes"].as_u64().unwrap() as usize
+            + MOVE_WRAP_BYTES
+    );
+    for case in cases {
         let compact = case["compact_bytes"].as_u64().unwrap() as usize;
         // The same key order as the app's inner JSON; base64 without a line
         // break, standard alphabet.
@@ -891,7 +908,7 @@ fn record_message_fits_the_smallest_bucket_with_the_stated_slack() {
         assert_eq!((vap1 - framed) as u64, case["slack"]);
         assert!(vap1 <= MAX_VAP1_BYTES);
     }
-    // The compact record in the primitives vector is the 143-byte case.
+    // The compact record in the primitives vector is the COMPACT_BYTES case.
     let primitives: Value = serde_json::from_str(VECTOR).unwrap();
     assert_eq!(
         unhex(&primitives["outputs"]["record_compact_hex"]).len(),
@@ -922,12 +939,12 @@ fn sequence_cap_cases_follow_decision_4() {
 
 // ---- an assembled history_sync -----------------------------------------------
 
-/// `testing/vectors/c7-sync-v1.json`: one whole `history_sync` as sent,
-/// made by `testing/vectors/c7-sync-v1.py` (an independent implementation).
+/// `testing/vectors/c7-sync-v2.json`: one whole `history_sync` as sent,
+/// made by `testing/vectors/c7-sync-v2.py` (an independent implementation).
 /// Rust opens body0 and every slot with its own calls and checks the
 /// layout; Go (`server/internal/c7vector`) and Dart
 /// (`mobile/test/c7_sync_vector_test.dart`) check the same file.
-const SYNC_VECTOR: &str = include_str!("../../../testing/vectors/c7-sync-v1.json");
+const SYNC_VECTOR: &str = include_str!("../../../testing/vectors/c7-sync-v2.json");
 
 #[test]
 fn assembled_history_sync_opens_slot_by_slot() {
@@ -1015,11 +1032,11 @@ fn assembled_history_sync_opens_slot_by_slot() {
     }
 }
 
-/// `testing/vectors/c7-move-v1.json`: the move wrap and the compact move
-/// record that carries it, made by `testing/vectors/c7-move-v1.py`. Go
+/// `testing/vectors/c7-move-v2.json`: the move wrap and the compact move
+/// record that carries it, made by `testing/vectors/c7-move-v2.py`. Go
 /// (`server/internal/c7vector`) and Dart (`mobile/test/c7_move_wrap_test.dart`)
 /// check the same file.
-const MOVE_VECTOR: &str = include_str!("../../../testing/vectors/c7-move-v1.json");
+const MOVE_VECTOR: &str = include_str!("../../../testing/vectors/c7-move-v2.json");
 
 #[test]
 fn move_wrap_vector() {

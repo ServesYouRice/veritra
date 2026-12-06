@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// moveVector is testing/vectors/c7-move-v1.json, made by
-// testing/vectors/c7-move-v1.py: the 128-byte wrap of a C7 move and the
+// moveVector is testing/vectors/c7-move-v2.json, made by
+// testing/vectors/c7-move-v2.py: the 128-byte wrap of a C7 move and the
 // compact move record that carries it. Rust and Dart check it too.
 type moveVector struct {
 	Valid []struct {
@@ -74,7 +74,7 @@ func decodeMoveWrap(b []byte) (moveWrap, error) {
 
 func TestMoveWrapVector(t *testing.T) {
 	var v moveVector
-	load(t, "c7-move-v1.json", &v)
+	load(t, "c7-move-v2.json", &v)
 	if len(v.Valid) == 0 || len(v.Invalid) == 0 || len(v.Mismatched) == 0 {
 		t.Fatal("vector has no cases")
 	}
