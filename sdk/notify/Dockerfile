@@ -6,7 +6,7 @@
 #
 # Static (musl) build, so the runtime image is empty apart from the binary:
 # TLS roots are bundled in the binary (webpki-roots), no shell, no libc.
-FROM rust:1.91@sha256:867f1d1162913c401378a8504fb17fe2032c760dc316448766f150a130204aad AS build
+FROM rust:1.94@sha256:652612f07bfbbdfa3af34761c1e435094c00dde4a98036132fca28c7bb2b165c AS build
 
 ARG COMMIT=unknown
 RUN apt-get update -qq \
@@ -15,7 +15,7 @@ RUN apt-get update -qq \
  && rustup target add x86_64-unknown-linux-musl
 WORKDIR /src
 COPY . .
-RUN test "$(rustc --version | cut -d' ' -f2)" = "1.91.0"
+RUN test "$(rustc --version | cut -d' ' -f2)" = "1.94.0"
 RUN cargo build --locked --release \
       --target x86_64-unknown-linux-musl \
       -p veritra_notify --features unreviewed-demo \

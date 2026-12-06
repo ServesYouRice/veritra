@@ -61,11 +61,12 @@ mod tests {
     #[test]
     fn gate_follows_the_feature() {
         assert_eq!(gate_open(), cfg!(feature = "unreviewed-demo"));
-        match Sdk::open() {
-            Ok(_) => assert!(cfg!(feature = "unreviewed-demo")),
-            Err(SdkError::Unavailable) => assert!(!cfg!(feature = "unreviewed-demo")),
+        let opened = match Sdk::open() {
+            Ok(_) => true,
+            Err(SdkError::Unavailable) => false,
             Err(other) => panic!("unexpected error {other:?}"),
-        }
+        };
+        assert_eq!(opened, cfg!(feature = "unreviewed-demo"));
     }
 
     #[test]

@@ -205,16 +205,10 @@ fn an_older_key_package_cannot_be_added_to_a_call_group() {
     // An ABI 27 key package: role and pad extensions, no call marker.
     let [alice, old] = [device("alice"), device("old")];
     let bundle = KeyPackage::builder()
-        .leaf_node_capabilities(Capabilities::new(
-            None,
-            None,
-            Some(&[
-                ExtensionType::Unknown(c4::ROLE_EXTENSION_TYPE),
-                ExtensionType::Unknown(crate::l2::PAD_EXTENSION_TYPE),
-            ]),
-            None,
-            None,
-        ))
+        .leaf_node_capabilities(c4::capabilities_with(&[
+            ExtensionType::Unknown(c4::ROLE_EXTENSION_TYPE),
+            ExtensionType::Unknown(crate::l2::PAD_EXTENSION_TYPE),
+        ]))
         .build(
             CIPHERSUITE,
             &old.provider,

@@ -182,9 +182,10 @@ pub fn frame(inner: &[u8], fill: impl FnOnce(&mut [u8])) -> Result<Vec<u8>, SdkE
 }
 
 /// Fills `out` from the operating system's random source.
+/// Panics if the OS source fails, as `rand_core`'s `OsRng` did: a payload
+/// must never go out with predictable padding or nonces.
 pub fn random_fill(out: &mut [u8]) {
-    use rand_core::{OsRng, RngCore as _};
-    OsRng.fill_bytes(out);
+    getrandom::fill(out).expect("operating system random source failed");
 }
 
 /// The inner JSON of a text-family payload, byte for byte what

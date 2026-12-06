@@ -1,0 +1,42 @@
+{
+  "expected": {
+    "alpha_c7_root_after_removal": "040770701bfbf1e37aebbcfba8fb5f51fdd43a19395d485934d78b84b282d667",
+    "alpha_epoch_after_removal": 2,
+    "alpha_epoch_before_removal": 1,
+    "b6_key_q_stream1": "6ec28897b071bdc9328a881f23391ddcca79e6d26d8b4652ea3925a0ab220191",
+    "b6_key_s_stream0": "fb3c9b99b690ffc813f6875bf1e00ec50e764ac59c0e27d5686e09fc2ec1b4f5",
+    "call_group_epoch": 1,
+    "call_id": "call_fx09",
+    "delta_record_hex": "667830392d67656e657369732d7265636f7264",
+    "delta_roster": [
+      "acct_fx09q",
+      "acct_fx09s"
+    ]
+  },
+  "files": {
+    "alpha-p-pending.bin": "e1e745965f51a771578d62a4f24dbe5b23d7d41d3a26e2cf0f724fbb301c3f4c",
+    "alpha-q-after.bin": "f903a02d5481c2fb21535e78247cdeda3f8fc31b31cdc4df1efc955ea8e959a2",
+    "alpha-q-removes-p.bin": "b7837bcefb5a63685e168bda8103d3ef8384475741bf5eb335b07840b76f0480",
+    "beta-s-staged-update.bin": "34190c8dc0d8997651f62f2729af60aa13710d0e9af3e1be4ea57a2efbfdb883",
+    "q-records.bin": "811956f5ebb354eb7820d904f3595e7f13709a92c5cf914d3d829f3bb86ff5f9",
+    "s-records.bin": "118dae76eb083a470f02969d392ea15d5ccf7150ab3d73d0215ab78d680438d9",
+    "s-unclaimed-key-package.bin": "53fb66453f13a063420ba4bf98f7fab9bbe422c380b20a3e17d4bd99e1fa7d0d"
+  },
+  "format": 4,
+  "generated_by": "openmls 0.9.2, openmls_rust_crypto 0.6.0, commit 2f7b1082",
+  "generation": 1,
+  "q": {
+    "account": "acct_fx09q",
+    "device": "dev_q",
+    "frank_public_key": "83b40e1b8bec38500022012bd764fae03108fdac8733d905408674550cc7b512",
+    "signing_public_key": "b75e0243350fc9f1eac551759ec5de5edad298f1561e96f08312c6bb03e4e994",
+    "state_key_hex": "7676767676767676767676767676767676767676767676767676767676767676"
+  },
+  "s": {
+    "account": "acct_fx09s",
+    "device": "dev_s",
+    "frank_public_key": "0199443f04706e25acf52ad6e973ae1abde6764d278bbff5f79222c07aac7c1f",
+    "signing_public_key": "de4dbe8d2031dca4dfe7177d2eb2be5ffae47b0ad64f5cc151887e11ed2eda6c",
+    "state_key_hex": "7575757575757575757575757575757575757575757575757575757575757575"
+  }
+}

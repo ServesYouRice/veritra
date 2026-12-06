@@ -70,14 +70,14 @@ sh "$ROOT/scripts/test-android-rules.sh"
 if command -v cargo >/dev/null 2>&1; then
   (cd "$ROOT/crypto/rust" && cargo test)
 else
-  docker run --rm -v "$ROOT:/workspace" -w /workspace/crypto/rust rust:1.91@sha256:867f1d1162913c401378a8504fb17fe2032c760dc316448766f150a130204aad cargo test
+  docker run --rm -v "$ROOT:/workspace" -w /workspace/crypto/rust rust:1.94@sha256:652612f07bfbbdfa3af34761c1e435094c00dde4a98036132fca28c7bb2b165c cargo test
 fi
 
 # The phase-3 SDK workspace (D139): lock drift check and tests.
 if command -v cargo >/dev/null 2>&1; then
   sh "$ROOT/scripts/check-sdk.sh" test
 else
-  docker run --rm -v "$ROOT:/workspace" -w /workspace rust:1.91@sha256:867f1d1162913c401378a8504fb17fe2032c760dc316448766f150a130204aad sh -c 'apt-get update -qq >/dev/null && apt-get install -y -qq python3 >/dev/null && sh scripts/check-sdk.sh test'
+  docker run --rm -v "$ROOT:/workspace" -w /workspace rust:1.94@sha256:652612f07bfbbdfa3af34761c1e435094c00dde4a98036132fca28c7bb2b165c sh -c 'apt-get update -qq >/dev/null && apt-get install -y -qq python3 >/dev/null && sh scripts/check-sdk.sh test'
 fi
 
 # The native crypto tests must run, not skip: build the host library and

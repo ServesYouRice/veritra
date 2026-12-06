@@ -13,7 +13,7 @@ exclude = ["crypto/rust"]
 
 [workspace.package]
 edition = "2021"
-rust-version = "1.91"
+rust-version = "1.94"
 license = "AGPL-3.0-or-later"
 publish = false
 
@@ -21,8 +21,3 @@ publish = false
 [profile.release]
 panic = "unwind"
 overflow-checks = true
-
-# Must match crypto/rust/Cargo.toml: patches apply only from the root of the
-# workspace that builds, so the SDK build needs its own copy (G27, D29).
-[patch.crates-io]
-hpke-rs-libcrux = { path = "crypto/rust/stubs/hpke-rs-libcrux" }

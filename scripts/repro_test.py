@@ -106,7 +106,7 @@ class EnvAndBuildTest(unittest.TestCase):
         (self.repo / "scripts" / "repro").mkdir(parents=True)
         for name in ("env.sh", "build.sh"):
             shutil.copy2(REPRO / name, self.repo / "scripts" / "repro" / name)
-        (self.repo / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.91.0"\n')
+        (self.repo / "rust-toolchain.toml").write_text('[toolchain]\nchannel = "1.94.0"\n')
         (self.repo / "mobile").mkdir()
         (self.repo / "mobile" / "pubspec.yaml").write_text("environment:\n  sdk: any\n  flutter: 3.44.0\n")
         git = ["git", "-C", str(self.repo)]
@@ -117,7 +117,7 @@ class EnvAndBuildTest(unittest.TestCase):
         subprocess.run([*git, "commit", "-q", "-m", "x"], check=True, env=env)
         self.bin = base / "bin"
         self.bin.mkdir()
-        self.set_tools(rust="1.91.0", java="17.0.9", flutter="3.44.0")
+        self.set_tools(rust="1.94.0", java="17.0.9", flutter="3.44.0")
         self.ndk = base / "ndk"
         self.ndk.mkdir()
         (self.ndk / "source.properties").write_text("Pkg.Desc = Android NDK\nPkg.Revision = 28.2.13676358\n")
@@ -141,11 +141,11 @@ class EnvAndBuildTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_wrong_toolchains_stop_the_build(self) -> None:
-        self.set_tools(rust="1.92.0", java="17.0.9", flutter="3.44.0")
-        self.assertIn("rustc 1.92.0, pinned 1.91.0", self.run_env("check_rust").stderr)
-        self.set_tools(rust="1.91.0", java="21.0.1", flutter="3.44.0")
+        self.set_tools(rust="1.95.0", java="17.0.9", flutter="3.44.0")
+        self.assertIn("rustc 1.95.0, pinned 1.94.0", self.run_env("check_rust").stderr)
+        self.set_tools(rust="1.94.0", java="21.0.1", flutter="3.44.0")
         self.assertIn("JDK 21, pinned 17", self.run_env("check_java").stderr)
-        self.set_tools(rust="1.91.0", java="17.0.9", flutter="3.41.0")
+        self.set_tools(rust="1.94.0", java="17.0.9", flutter="3.41.0")
         self.assertIn("flutter 3.41.0, pinned 3.44.0", self.run_env("check_flutter").stderr)
 
     def test_ndk_must_be_named_and_pinned(self) -> None:
@@ -167,7 +167,7 @@ class EnvAndBuildTest(unittest.TestCase):
         r = self.run_env(f'write_toolchain_record "{out}"', ANDROID_NDK_HOME=str(self.ndk))
         self.assertEqual(r.returncode, 0, r.stderr)
         text = out.read_text()
-        for needle in ("rustc: rustc 1.91.0", "flutter: 3.44.0", "java: 17.0.9", "android_ndk: 28.2.13676358"):
+        for needle in ("rustc: rustc 1.94.0", "flutter: 3.44.0", "java: 17.0.9", "android_ndk: 28.2.13676358"):
             self.assertIn(needle, text)
         self.assertNotIn(self.temp.name, text)
 

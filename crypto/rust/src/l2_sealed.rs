@@ -83,7 +83,7 @@ pub struct TokenRequest {
 
 /// Makes `count` fresh nonces and blinds them for the server's key under
 /// `info(conversation_id, epoch)`.
-pub fn token_request<R: rand_core::RngCore + rand_core::CryptoRng>(
+pub fn token_request<R: rand_core::CryptoRng>(
     public_key: &[u8],
     conversation_id: &[u8],
     epoch: u32,

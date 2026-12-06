@@ -19,13 +19,13 @@ fi
 if command -v cargo >/dev/null 2>&1; then
   (cd "$ROOT/crypto/rust" && cargo fmt --check && cargo clippy --all-targets -- -D warnings)
 else
-  docker run --rm -v "$ROOT:/workspace" -w /workspace/crypto/rust rust:1.91@sha256:867f1d1162913c401378a8504fb17fe2032c760dc316448766f150a130204aad sh -c 'rustup component add rustfmt clippy >/dev/null && cargo fmt --check && cargo clippy --all-targets -- -D warnings'
+  docker run --rm -v "$ROOT:/workspace" -w /workspace/crypto/rust rust:1.94@sha256:652612f07bfbbdfa3af34761c1e435094c00dde4a98036132fca28c7bb2b165c sh -c 'rustup component add rustfmt clippy >/dev/null && cargo fmt --check && cargo clippy --all-targets -- -D warnings'
 fi
 
 if command -v cargo >/dev/null 2>&1; then
   sh "$ROOT/scripts/check-sdk.sh" lint
 else
-  docker run --rm -v "$ROOT:/workspace" -w /workspace rust:1.91@sha256:867f1d1162913c401378a8504fb17fe2032c760dc316448766f150a130204aad sh -c 'rustup component add rustfmt clippy >/dev/null && sh scripts/check-sdk.sh lint'
+  docker run --rm -v "$ROOT:/workspace" -w /workspace rust:1.94@sha256:652612f07bfbbdfa3af34761c1e435094c00dde4a98036132fca28c7bb2b165c sh -c 'rustup component add rustfmt clippy >/dev/null && sh scripts/check-sdk.sh lint'
 fi
 
 if command -v flutter >/dev/null 2>&1; then

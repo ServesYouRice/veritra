@@ -1,7 +1,7 @@
 # Crypto Boundary
 
 The selected production direction is MLS through OpenMLS. This Rust crate now
-pins OpenMLS 0.9.2 and contains a tested native core for signed key packages,
+pins OpenMLS 0.10.0-rc.1 (D144; 0.9.2 until 2026-12-06) and contains a tested native core for signed key packages,
 group creation/join, and authenticated application messages. It also exposes a
 versioned C ABI and Rust-side credential/key-package boundary types. ABI v9 has
 tested opaque device handles, zeroing owned buffers, credential public-key
@@ -54,8 +54,10 @@ signed device list, L1-3 adds the Q-1 gate: the leaf signature key must be the
 key the list names for the device (see the L1-3 change-log entry); clients
 still validate every key package they use.
 
-OpenMLS 0.9.2, `openmls_rust_crypto` 0.6.0, and their supporting crates are
-exactly pinned (Rust 1.91 or newer). All 195 locked third-party packages declare
+OpenMLS 0.10.0-rc.1, `openmls_rust_crypto` 0.7.0-rc.1, and their supporting
+crates are exactly pinned (Rust 1.94 or newer; release candidates by owner
+decision D144, to be replaced by the stable releases). All 175 locked
+third-party packages declare
 compatible license choices recorded in `THIRD_PARTY_NOTICES.md`. Since ABI 10
 (D70) sealed state is format 4: a root plus one record per owner, described
 in "Sealed state, format 4" below. Format 2 and 3 blobs are read only by the
@@ -434,7 +436,7 @@ hides the tree size too.
 **Compatibility.** Tested: an ABI 23 core adds unpadded key packages and
 joins unpadded Welcomes
 (`unpadded_packages_are_still_added_and_bad_pads_refused`). Expected but
-**not tested** against an ABI 22 build: an ABI 22 core (the same OpenMLS
+**not tested** against an ABI 22 build: an ABI 22 core (OpenMLS
 0.9.2) accepts a padded key package, because the package's own leaf lists
 `0xF0A2` in its capabilities, and a padded Welcome, because OpenMLS keeps an
 unknown GroupInfo extension without acting on it. This departs from the
@@ -950,8 +952,9 @@ database file). A modified app can keep them; that cannot be prevented.
 
 | Side | Library | Version | Licence | Notes |
 |---|---|---|---|---|
-| Rust (crypto core) | `voprf` (facebook/voprf) | `=0.5.0`, `default-features = false`, `ristretto255-ciphersuite` | MIT | RFC 9497 final. Brings `derive-where` (MIT OR Apache-2.0) and `displaydoc` (MIT OR Apache-2.0); `curve25519-dalek` 4, `sha2` 0.10, `elliptic-curve` 0.13 (features `hash2curve`, `voprf`) are already locked. The NCC Group review of opaque-ke (2021) covered a pre-RFC voprf; **0.5.0 itself has no published audit**. |
-| Rust (crypto core) | `x25519-dalek` | `=3.0.0`, `default-features = false`, features `static_secrets`, `zeroize` | BSD-3-Clause | Owner-approved 2026-11-12 for the franking key and tags. Uses the already locked `curve25519-dalek`. No audit of 3.0.0 itself is known. The Go cross-check uses `golang.org/x/crypto/curve25519` (already a dependency). |
+| Rust (crypto core) | `voprf` (facebook/voprf) | `=0.6.0-pre.2` (0.5.0 until 2026-12-06, D144), `default-features = false`, `ristretto255-ciphersuite` | MIT | RFC 9497 final. A pre-release, pinned by owner decision D144; replace with 0.6.0 when it ships. Uses `curve25519-dalek` 5, `sha2` 0.11, `elliptic-curve` 0.14 and `hash2curve` 0.14 (RustCrypto, Apache-2.0 OR MIT), and takes `rand_core` 0.10 generators. Brings `derive-where` and `displaydoc` (MIT OR Apache-2.0). The RFC 9497 vectors and the shared exchange vector (a client state written by 0.5.0) pass unchanged. The NCC Group review of opaque-ke (2021) covered a pre-RFC voprf; **no voprf release has a published audit**. |
+| Rust (crypto core) | `rand_core`, `getrandom` | `=0.10.1` (0.6.4 until 2026-12-06), `=0.4.3` feature `sys_rng` | MIT OR Apache-2.0 | The token request's OS randomness: `UnwrapErr(getrandom::SysRng)`, which panics on an OS failure as rand_core 0.6's `OsRng` did (the ABI reports `PM_CRYPTO_PANIC`). Both were already locked with these features. |
+| Rust (crypto core) | `x25519-dalek` | `=3.0.0`, `default-features = false`, features `static_secrets`, `zeroize` | BSD-3-Clause | Owner-approved 2026-11-12 for the franking key and tags. Uses the already locked `curve25519-dalek` (5.1.0, the only copy since D144). No audit of 3.0.0 itself is known. The Go cross-check uses `golang.org/x/crypto/curve25519` (already a dependency). |
 | Go (server) | `github.com/cloudflare/circl` | `v1.6.5` | BSD-3-Clause | `oprf` package, RFC 9497 vectors in its tests. Brings `github.com/bwesterb/go-ristretto` v1.2.4 (MIT). No published audit of the `oprf` package. |
 
 Dart has no crypto dependency; it calls the Rust FFI. The two libraries
@@ -1337,6 +1340,7 @@ device key, the code-signing certificate or the recovery key).
 The crypto surface (ABI v5, payload semantics, local schema v7) froze after
 Stage 1. Every later change is listed here for the G25 reviewer.
 
+<<<<<<< HEAD
 - **M6 service sign-in signer (2026-12-05, D139; no C ABI change, ABI stays
   28; no payload, migration or local schema change; one new vector):** the
   phase-3 SDK needs a service-account device to answer a server sign-in
@@ -1370,6 +1374,55 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     (new list), and the owner removes the old bot from the group. The real
     fix is a list removal the owner can sign for a service account (an
     owner-signed tombstone); it needs a design and the independent review.
+=======
+- **OpenMLS 0.10.0-rc.1, voprf 0.6.0-pre.2, Rust 1.94.0 (2026-12-06, owner
+  decision D144; no ABI, wire, stored-state, exporter, vector, server,
+  migration or local schema change):** removes the second copy of
+  `curve25519-dalek` (4.1.3, RUSTSEC-2026-0620; it came only through
+  OpenMLS 0.9's `ed25519-dalek` 2 and `x25519-dalek` 2 and through voprf
+  0.5), so 5.1.0 is the only one. Pins: `openmls` 0.10.0-rc.1,
+  `openmls_basic_credential`, `openmls_rust_crypto` and `openmls_traits`
+  0.7.0-rc.1, `voprf` 0.6.0-pre.2, `rand_core` 0.10.1 and `getrandom` 0.4.3
+  (`sys_rng`) in place of `rand_core` 0.6.4; OpenMLS 0.10 needs Rust 1.94.
+  These are release candidates: replace them with the stable releases
+  when they ship. Code changes, none visible at the ABI (still 28):
+  - `export_secret` returns a zeroizing `ExportedSecret`; the C7 root is
+    copied once into the zeroizing buffer the commit outcome keeps, and the
+    B6 key derivation only borrows it.
+  - OpenMLS 0.10's `Capabilities::new` fills only the version; 0.9 also
+    filled its default ciphersuites (X25519/AES-128-GCM/Ed25519,
+    P-256/AES-128-GCM, X25519/ChaCha20-Poly1305/Ed25519) and the Basic
+    credential type. `c4::capabilities_with` spells those out in 0.9's
+    order, so every leaf and key package carries byte-identical
+    capabilities (and the same padded size).
+  - The L2-3 token request takes a rand_core 0.10 `CryptoRng`; the FFI
+    passes `UnwrapErr(getrandom::SysRng)`.
+  - hpke-rs is 0.8, so the `hpke-rs-libcrux` placeholder (G27 entry
+    below) and its `[patch.crates-io]` are gone. hpke-rs 0.8 locks its
+    optional libcrux backend again (libcrux-kem 0.0.11, patched for
+    RUSTSEC-2026-0330/0331) and builds only `libcrux-sha3` and its helpers;
+    `scripts/audit-rust.sh` still fails if `hpke-rs-libcrux`, `libcrux-kem`
+    or a libcrux AEAD enters the build graph. OpenMLS 0.10 no longer
+    compiles the unused `x-wing`, `ml-kem` and `ml-dsa`.
+  - elliptic-curve is 0.14 (crypto-bigint 0.7.11), so the RUSTSEC-2026-0387
+    exception is retired: `crypto/rust/audit-policy.json` has none, and
+    `cargo audit` passes with no ignore.
+
+  Compatibility evidence: `crypto/rust/tests/openmls_0_9_state.rs` with
+  fixtures the 0.9.2 build wrote (`tests/fixtures/openmls-0.9`): two
+  devices restore their format-4 records, read the 0.9 messages they had
+  not read, merge a 0.9 staged commit, get the same C7 root and B6 media
+  keys 0.9 derived (byte-identical), keep messaging, take in a 0.10
+  device, join from a 0.9 key package, and reseal and restore. 0.9 wire
+  messages and key packages re-serialize unchanged. A one-off run in the
+  other direction (README there) had the 0.9.2 build read 0.10.0-rc.1
+  messages and commits and add a 0.10.0-rc.1 key package. The format 2
+  and 3 fixtures, the RFC 9497 and shared L2 vectors and every other
+  vector pass unchanged; no test vector changed. Test-side changes only
+  replace `Capabilities::new(None, …)` / `Capabilities::default()` with
+  the explicit 0.9 lists, because their meaning changed in OpenMLS.
+
+>>>>>>> crypto-openmls-0-10
 - **B6 call-group marker (2026-11-21, crypto ABI 28; no wire format the
   server parses, no server, migration, local schema, vector or dependency
   change):** closes the gap the ABI 22 entry below names. Design:
@@ -5524,7 +5577,7 @@ commits, above). The fix is that the proof travels in the commit.
 
 **Options weighed.**
 - *SelfRemove proposal by reference* (RFC 9420 extension; OpenMLS 0.9.2
-  `leave_group_via_self_remove`). Ruled out twice: OpenMLS refuses it under
+  `leave_group_via_self_remove`, written before the move to 0.10.0-rc.1). Ruled out twice: OpenMLS refuses it under
   the pure-ciphertext wire policy Veritra uses
   (`LeaveGroupError::CannotSelfRemoveWithPureCiphertext`, `membership.rs`),
   so it would go out as a PublicMessage; and a proposal by reference must
@@ -5534,7 +5587,8 @@ commits, above). The fix is that the proof travels in the commit.
   record with an unknown flag bit, and the record is Dart-encoded and
   opaque to Rust, where the signature must be checked.
 - *Signed leave bytes in the commit's authenticated data* (chosen).
-  OpenMLS 0.9.2 sets it for the next outgoing message (`MlsGroup::set_aad`,
+  OpenMLS 0.9.2 (and 0.10.0-rc.1, D144; the leave-proof tests pass
+  unchanged) sets it for the next outgoing message (`MlsGroup::set_aad`,
   reset after each staged commit) and gives it on receipt
   (`ProcessedMessage::aad`). Older builds never read it, so they behave
   exactly as now.
