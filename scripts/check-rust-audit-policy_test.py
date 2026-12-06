@@ -42,8 +42,8 @@ def lockfile(*packages: tuple) -> str:
 # RUSTSEC-2026-0387 path), and host-lib names an optional backend that pins
 # unbuilt-kem, which is locked but never built. The lockfile-only scope is a
 # made-up example (RUSTSEC-2000-0001) that keeps the `built: false` path
-# tested: the real policy has no such exception since RUSTSEC-2026-0330/0331
-# were retired on 2026-11-21.
+# tested. The real policy has no exception at all since 2026-12-06 (D144);
+# these canned scopes keep the scope check itself tested.
 GOOD = (
     ("app", "0.1.0", ["host-lib", "elliptic-curve"]),
     ("host-lib", "0.7.0", ["optional-backend"]),
@@ -208,10 +208,10 @@ def main() -> int:
         dict(SCOPES[UNBUILT], built="no"),
     ):
         policy = real_policy()
-        policy["exceptions"][0]["scope"] = bad
+        policy["exceptions"] = [{"id": UNBUILT, "scope": bad, "rationale": "x"}]
         policy_rejects(policy, "scope")
     policy = real_policy()
-    policy["exceptions"][0].pop("scope")
+    policy["exceptions"] = [{"id": UNBUILT, "rationale": "x"}]
     policy_rejects(policy, "unexpected or missing fields")
 
     # Unreadable or malformed lockfiles fail closed.
@@ -265,8 +265,8 @@ def main() -> int:
         else:
             raise AssertionError(f"expected cargo tree result {result!r} to fail")
 
-    # The real policy and the real lockfile: the scope check passes, and
-    # shrinking an allowed parent makes it fail, from the command line too.
+    # The real policy (no exceptions) passes against the real lockfile,
+    # from the command line too.
     lock = ROOT / "crypto/rust/Cargo.lock"
     real = audit.load_policy(ROOT / "crypto/rust/audit-policy.json")
     audit.check_scopes(real, lock)
@@ -279,36 +279,42 @@ def main() -> int:
 
     good = cli(ROOT / "crypto/rust/audit-policy.json", "--lockfile", str(lock))
     assert good.returncode == 0, good.stderr
-    shrunk = real_policy()
-    [bigint] = [e for e in shrunk["exceptions"] if e["id"] == "RUSTSEC-2026-0387"]
-    bigint["scope"]["parents"] = ["not-elliptic-curve"]
-    result = cli(policy_file(shrunk), "--lockfile", str(lock))
-    assert result.returncode == 1 and "RUSTSEC-2026-0387: crypto-bigint 0.5.5 is reached through elliptic-curve" in result.stderr, result.stderr
+    assert real["exceptions"] == [], "no Rust advisory exception is approved"
     result = cli(ROOT / "crypto/rust/audit-policy.json", "--cargo-tree-dir", str(ROOT / "crypto/rust"))
     assert result.returncode == 1 and "--cargo-tree-dir needs --lockfile" in result.stderr, result.stderr
 
-    # G27 (2026-11-21): RUSTSEC-2026-0330/0331 are retired, not excepted. The
-    # policy cannot bring them back without a checker change ...
-    for retired in ("RUSTSEC-2026-0330", "RUSTSEC-2026-0331"):
+    # Retired exceptions cannot come back without a checker change:
+    # RUSTSEC-2026-0330/0331 (G27, 2026-11-21) and RUSTSEC-2026-0387 (D144,
+    # 2026-12-06). A scope that would still fit is refused all the same.
+    for retired, retired_scope in (
+        ("RUSTSEC-2026-0330", scope("libcrux-kem", "=0.0.9", ["hpke-rs-libcrux"], False)),
+        ("RUSTSEC-2026-0331", scope("libcrux-kem", "=0.0.9", ["hpke-rs-libcrux"], False)),
+        ("RUSTSEC-2026-0387", scope("crypto-bigint", "=0.5.5", ["elliptic-curve"], True)),
+    ):
         readded = real_policy()
-        readded["exceptions"].append(
-            {"id": retired, "scope": scope("libcrux-kem", "=0.0.9", ["hpke-rs-libcrux"], False), "rationale": "x"}
-        )
+        readded["exceptions"].append({"id": retired, "scope": retired_scope, "rationale": "x"})
         policy_rejects(readded, "approved exception set")
-    # ... and the real lockfile holds hpke-rs-libcrux only as the empty path
-    # placeholder (no registry source), with none of the libcrux crates it
-    # used to pin, so cargo audit reports them again if the placeholder goes.
+        result = cli(policy_file(readded), "--lockfile", str(lock))
+        assert result.returncode == 1 and "approved exception set" in result.stderr, result.stderr
+    # ... and the versions they named are gone from the real lockfile, so
+    # nothing is left to except: no crypto-bigint before 0.7.6 (the
+    # RUSTSEC-2026-0387 fix), no hpke-rs before 0.8, no libcrux-kem before
+    # 0.0.10 (the RUSTSEC-2026-0330/0331 fix), and no placeholder crate.
     import tomllib
 
     locked = tomllib.loads(lock.read_text(encoding="utf-8"))["package"]
-    backend = [package for package in locked if package["name"] == "hpke-rs-libcrux"]
-    assert backend and all("source" not in package for package in backend), backend
-    for gone in ("libcrux-kem", "libcrux-ml-kem", "libcrux-ecdh", "libcrux-p256"):
-        assert not [package for package in locked if package["name"] == gone], f"{gone} is back in Cargo.lock"
+    for name, first_good in (
+        ("crypto-bigint", (0, 7, 6)),
+        ("hpke-rs", (0, 8, 0)),
+        ("hpke-rs-libcrux", (0, 8, 0)),
+        ("libcrux-kem", (0, 0, 10)),
+    ):
+        for package in (p for p in locked if p["name"] == name):
+            assert "source" in package, f"{name} {package['version']} is a path placeholder"
+            assert audit.version_tuple(package["version"]) >= first_good, f"{name} {package['version']} is locked"
     manifest = (ROOT / "crypto/rust/Cargo.toml").read_text(encoding="utf-8")
-    assert 'hpke-rs-libcrux = { path = "stubs/hpke-rs-libcrux" }' in manifest
-    placeholder = (ROOT / "crypto/rust/stubs/hpke-rs-libcrux/src/lib.rs").read_text(encoding="utf-8")
-    assert "compile_error!(" in placeholder, "the hpke-rs-libcrux placeholder must fail any build that enables it"
+    assert "[patch.crates-io]" not in manifest
+    assert not (ROOT / "crypto/rust/stubs").exists()
 
     # The audit script gives the scope check and cargo audit the same
     # lockfile, and checks scope before it audits.
