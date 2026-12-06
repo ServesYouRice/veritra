@@ -13,6 +13,7 @@ compile_error!("Veritra's FFI crate requires panic=unwind");
 pub mod attachment;
 pub mod b6;
 pub mod c7;
+pub mod device_sig;
 mod ffi;
 pub mod l1;
 pub mod l2;
@@ -29,7 +30,7 @@ pub mod update_feed;
 pub use ffi::{PmCryptoHandle, PmOwnedBuffer};
 
 pub const PM_CRYPTO_UNAVAILABLE: i32 = -1;
-pub const PM_CRYPTO_ABI_VERSION: u32 = 28;
+pub const PM_CRYPTO_ABI_VERSION: u32 = 29;
 
 #[cfg(test)]
 mod test_memory;

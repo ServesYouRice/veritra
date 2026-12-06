@@ -34,12 +34,12 @@ struct Member {
     handle: *mut PmCryptoHandle,
     account: &'static [u8],
     device: &'static [u8],
-    key: [u8; 32],
+    key: [u8; l1::SIGNING_KEY_BYTES],
 }
 
 fn member(account: &'static [u8], device: &'static [u8]) -> Member {
     let device_state = MlsDevice::new(account, device).unwrap();
-    let key: [u8; 32] = device_state.signing_public_key().try_into().unwrap();
+    let key: [u8; l1::SIGNING_KEY_BYTES] = device_state.signing_public_key().try_into().unwrap();
     Member {
         handle: new_handle(device_state),
         account,
@@ -77,7 +77,8 @@ impl Member {
             assert!(is_empty(&signature));
             return Err(status);
         }
-        let signature: [u8; 64] = unsafe { take(signature) }.try_into().unwrap();
+        let signature = unsafe { take(signature) };
+        assert_eq!(signature.len(), l1::DEVICE_SIGNATURE_BYTES);
         Ok(
             l1::assemble_statement(bytes, &Signer::Device(self.device.to_vec()), &signature)
                 .unwrap(),
@@ -250,7 +251,7 @@ fn the_l1_label_cannot_sign_raw_bytes_or_be_verified_as_a_c7_domain() {
                 slice(l1::LABEL_SIG),
                 slice(&alice.key),
                 slice(b"message"),
-                slice(&[0u8; 64]),
+                slice(&[0u8; crate::c7::SIGNATURE_BYTES]),
                 &mut verified,
             ),
             PM_CRYPTO_INVALID_ARGUMENT
@@ -276,7 +277,7 @@ fn the_l1_label_cannot_sign_raw_bytes_or_be_verified_as_a_c7_domain() {
             ),
             PM_CRYPTO_OK
         );
-        assert_eq!(take(out).len(), 64);
+        assert_eq!(take(out).len(), crate::c7::SIGNATURE_BYTES);
     }
     // An L1 signature is not a C7 signature over the same bytes, and the other
     // way round: the signed bytes differ by label and by what is hashed.
@@ -773,9 +774,9 @@ fn parse_leaves(bytes: &[u8]) -> Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> {
         out.push((
             fields.remove(0),
             fields.remove(0),
-            bytes[offset..offset + 32].to_vec(),
+            bytes[offset..offset + l1::SIGNING_KEY_BYTES].to_vec(),
         ));
-        offset += 32;
+        offset += l1::SIGNING_KEY_BYTES;
     }
     assert_eq!(offset, bytes.len());
     out

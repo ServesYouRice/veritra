@@ -31,7 +31,6 @@ use aes_gcm::{
     aead::{Aead, Payload},
     Aes256Gcm, KeyInit, Nonce,
 };
-use ed25519_dalek::{Signature, VerifyingKey};
 use openmls_rust_crypto::RustCrypto;
 use openmls_traits::{crypto::OpenMlsCrypto, random::OpenMlsRand, types::HashType};
 use sha2::{Digest, Sha256};
@@ -43,9 +42,10 @@ pub const KEY_BYTES: usize = 32;
 pub const HASH_BYTES: usize = 32;
 const NONCE_BYTES: usize = 12;
 const TAG_BYTES: usize = 16;
-/// Ed25519 signature and public key lengths.
-pub const SIGNATURE_BYTES: usize = 64;
-pub const PUBLIC_KEY_BYTES: usize = 32;
+/// The credential key's signature and public key lengths: ML-DSA-87 since
+/// D145 (`crate::device_sig`).
+pub const SIGNATURE_BYTES: usize = crate::device_sig::SIGNATURE_BYTES;
+pub const PUBLIC_KEY_BYTES: usize = crate::device_sig::PUBLIC_KEY_BYTES;
 /// Body framing without the plaintext: commitment, nonce, tag.
 pub const SEAL_OVERHEAD: usize = HASH_BYTES + NONCE_BYTES + TAG_BYTES;
 /// Largest plaintext a body holds: the 64 KiB VAP1 cap and its signature.
@@ -441,9 +441,9 @@ pub fn signing_input(domain: &[u8], message: &[u8]) -> Result<Vec<u8>, C7Error> 
     Ok(input)
 }
 
-/// Strict Ed25519 verification over `domain | message`. `false` for every
-/// failure, a malformed key or signature included; an unknown domain or a
-/// wrong length is an error.
+/// ML-DSA-87 verification (`crate::device_sig`) over `domain | message`.
+/// `false` for every failure, a signature that does not decode included; an
+/// unknown domain or a wrong length is an error.
 pub fn verify(
     domain: &[u8],
     public_key: &[u8],
@@ -451,28 +451,23 @@ pub fn verify(
     signature: &[u8],
 ) -> Result<bool, C7Error> {
     let input = signing_input(domain, message)?;
-    let public_key: &[u8; PUBLIC_KEY_BYTES] =
-        public_key.try_into().map_err(|_| C7Error::InvalidInput)?;
-    let signature: &[u8; SIGNATURE_BYTES] =
-        signature.try_into().map_err(|_| C7Error::InvalidInput)?;
-    let Ok(key) = VerifyingKey::from_bytes(public_key) else {
-        return Ok(false);
-    };
-    Ok(key
-        .verify_strict(&input, &Signature::from_bytes(signature))
-        .is_ok())
+    if public_key.len() != PUBLIC_KEY_BYTES || signature.len() != SIGNATURE_BYTES {
+        return Err(C7Error::InvalidInput);
+    }
+    Ok(crate::device_sig::verify(public_key, &input, signature))
 }
 
 // ---- history_sync pieces --------------------------------------------------
 
-/// A head record slot, full form, zero-padded.
-pub const RECORD_BYTES: usize = 512;
+/// A head record slot, full form, zero-padded. Record version 2 (D145):
+/// the 4627-byte ML-DSA-87 signature makes at most 5044 bytes used.
+pub const RECORD_BYTES: usize = 5120;
 /// A generation entry, zero-padded.
 pub const ENTRY_BYTES: usize = 128;
 const ENTRY_USED_BYTES: usize = 80;
 /// `slot_plain = head record | generation entry`.
 pub const SLOT_PLAIN_BYTES: usize = RECORD_BYTES + ENTRY_BYTES;
-/// A sealed slot: commitment, nonce, plaintext, tag (700 bytes).
+/// A sealed slot: commitment, nonce, plaintext, tag (5308 bytes).
 pub const SLOT_BYTES: usize = SEAL_OVERHEAD + SLOT_PLAIN_BYTES;
 /// Budget of one body0 channel entry (at most 115 bytes with 64-byte ids).
 pub const BODY0_ENTRY_BUDGET: usize = 128;
@@ -498,8 +493,9 @@ pub fn body0_padded_len(channels: usize) -> Result<usize, C7Error> {
     Ok(padded)
 }
 
-/// `P(N) + 124 + 700 N`: the `sealed_body` length of a `history_sync`
-/// naming `channels` channels (body0 framing is 124 bytes).
+/// `P(N) + 4687 + 5308 N`: the `sealed_body` length of a `history_sync`
+/// naming `channels` channels (body0 framing is 4687 bytes: the seal's 60
+/// and the 4627-byte signature).
 pub fn history_sync_body_len(channels: usize) -> Result<usize, C7Error> {
     Ok(body0_padded_len(channels)? + SEAL_OVERHEAD + SIGNATURE_BYTES + SLOT_BYTES * channels)
 }
@@ -570,7 +566,7 @@ impl GenerationEntry {
     }
 }
 
-/// `slot_plain = head record (512) | generation entry (128)`.
+/// `slot_plain = head record (RECORD_BYTES) | generation entry (128)`.
 pub fn slot_plain(head: &[u8], entry: &[u8]) -> Result<Vec<u8>, C7Error> {
     if head.len() != RECORD_BYTES || entry.len() != ENTRY_BYTES {
         return Err(C7Error::InvalidInput);
@@ -625,8 +621,11 @@ pub fn slot_open(
 
 // ---- history records ------------------------------------------------------
 
-pub const RECORD_VERSION: u8 = 1;
-pub const COMPACT_BYTES: usize = 143;
+/// Version 2 (D145): the signature is ML-DSA-87. Version 1 (Ed25519) is
+/// refused.
+pub const RECORD_VERSION: u8 = 2;
+/// `1 + 4 + 32 + 1 + 1 + 8 + 32 + 4627`.
+pub const COMPACT_BYTES: usize = 4706;
 pub const MOVE_WRAP_BYTES: usize = 128;
 pub const MODE_MEMBERS_FROM_JOIN: u8 = 0;
 pub const MODE_FULL: u8 = 1;
@@ -755,7 +754,7 @@ impl HistoryRecord {
         Ok(out)
     }
 
-    /// Full form, zero-padded to 512 bytes (at most 481 used).
+    /// Full form, zero-padded to [`RECORD_BYTES`] (at most 5044 used).
     pub fn encode(&self) -> Result<[u8; RECORD_BYTES], C7Error> {
         let fields = self.signed_fields()?;
         let mut out = Vec::with_capacity(RECORD_BYTES);
@@ -797,7 +796,7 @@ impl HistoryRecord {
         Ok(record)
     }
 
-    /// `sha256` of the full 512-byte form: the next record's `prev`.
+    /// `sha256` of the full [`RECORD_BYTES`] form: the next record's `prev`.
     pub fn hash(&self) -> Result<[u8; HASH_BYTES], C7Error> {
         Ok(Sha256::digest(self.encode()?).into())
     }
@@ -830,7 +829,7 @@ pub struct RecordContext<'a> {
 }
 
 impl CompactRecord {
-    /// 143 bytes, or with a move `143 + lp(close_group_id) + 128`:
+    /// [`COMPACT_BYTES`] bytes, or with a move `COMPACT_BYTES + lp(close_group_id) + 128`:
     /// `u8 version | u32 seq | prev | u8 mode | u8 reason | u64 close_epoch | key | sig`.
     pub fn encode(&self) -> Result<Vec<u8>, C7Error> {
         if self.seq == SEQ_LIMIT

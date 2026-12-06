@@ -38,7 +38,7 @@ unsafe fn borrowed_optional<'a>(input: PmByteSlice, maximum: usize) -> Result<&'
 
 /// Largest history a caller may pass (`u16` count and the pairs).
 const MAX_HISTORY_BYTES: usize =
-    2 + l1::MAX_HISTORY_PAIRS * (2 + crate::MAX_DEVICE_ID_BYTES + l1::KEY_BYTES);
+    2 + l1::MAX_HISTORY_PAIRS * (2 + crate::MAX_DEVICE_ID_BYTES + l1::SIGNING_KEY_BYTES);
 /// Largest chain a caller may pass (`u16` count and the length-prefixed statements).
 const MAX_CHAIN_BYTES: usize = 2 + l1::MAX_CHAIN_STATEMENTS * (2 + l1::MAX_STATEMENT_BYTES);
 
@@ -46,7 +46,7 @@ const MAX_CHAIN_BYTES: usize = 2 + l1::MAX_CHAIN_STATEMENTS * (2 + l1::MAX_STATE
 /// empty for a genesis) and writes its summary (`l1::encode_summary`:
 /// change, signer, version, `list_hash`, `prev_hash`, time, account, the
 /// entries and the recovery key) to `out_summary`. `history` is every pair
-/// the chain listed before (`u16 n | n x (lp(device_id) | [32] key)`, may be
+/// the chain listed before (`u16 n | n x (lp(device_id) | [2592] key)`, may be
 /// empty) and carries the no-return and one-key-one-device rules across the
 /// chain; `prev`'s entries count as history automatically.
 ///
@@ -258,7 +258,7 @@ pub unsafe extern "C" fn pm_crypto_l1_sign_recovery(
 }
 
 /// ABI 14 (L1): every leaf of the group as `u16 n | n x (lp(account_id) |
-/// lp(device_id) | [32] signature key)`, in leaf order, read from the
+/// lp(device_id) | [2592] signature key)`, in leaf order, read from the
 /// group's current tree. Duplicate identities are listed as they are. After a
 /// Welcome the app judges each pair against its account's list.
 ///
@@ -304,7 +304,7 @@ unsafe fn write_l1_pairs(
 
 /// ABI 14 (L1): [`pm_crypto_group_c7_process_commit`] that also returns the
 /// pairs the commit brought in. `out_added` is `u16 n | n x (lp(account_id) |
-/// lp(device_id) | [32] signature key)` for the leaves of its Add proposals
+/// lp(device_id) | [2592] signature key)` for the leaves of its Add proposals
 /// (n may be 0), `out_committer` the same shape with the committer's one
 /// pair; both read from the staged commit and tree, never from a server
 /// label. Everything else is as the C7 call: flags, epoch and (for a removal

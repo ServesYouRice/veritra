@@ -136,7 +136,7 @@ fn has_group(handle: *mut PmCryptoHandle, group: &[u8]) -> bool {
 
 #[test]
 fn a_call_group_is_joined_only_for_its_call_and_keys_come_only_from_it() {
-    assert_eq!(crate::pm_crypto_abi_version(), 28);
+    assert_eq!(crate::pm_crypto_abi_version(), 29);
     let alice = create(b"acct_alice", b"dev_alice");
     let joiners = [
         (b"acct_bob".as_slice(), b"dev_bob".as_slice()),

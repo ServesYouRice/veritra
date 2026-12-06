@@ -479,7 +479,8 @@ pub unsafe extern "C" fn pm_crypto_buffer_free(buffer: PmOwnedBuffer) {
     drop(secret);
 }
 
-/// Returns the public Ed25519 key used by the MLS credential.
+/// Returns the public key of the MLS credential: since D145 (ABI 29) the
+/// 2592-byte ML-DSA-87 key (`crate::device_sig`).
 ///
 /// # Safety
 /// `handle` must be live and `out` must point to writable buffer storage.
@@ -2128,13 +2129,14 @@ pub unsafe extern "C" fn pm_crypto_c7_open(
 }
 
 /// ABI 13 (C7): signs `domain | message` with this device's credential key
-/// (Ed25519, 64 bytes). `domain` must be `veritra-c7-post-sig-v1`,
+/// (since D145, ABI 29: ML-DSA-87, a 4627-byte signature). `domain` must be `veritra-c7-post-sig-v1`,
 /// `veritra-c7-history-v1` or `veritra-invite-binding-v2` (C1 invitation
 /// binding), which Rust prepends itself (any other is
 /// `PM_CRYPTO_INVALID_ARGUMENT`); `message` is 1 to 4096 bytes.
 ///
 /// ABI 14 (L1): `domain` may also be `veritra-l1-device-list-sig-v1`. Then
-/// `message` is a device-list body, not signed bytes: Rust parses it strictly,
+/// `message` is a device-list body (1 byte to `l1::MAX_STATEMENT_BYTES`
+/// since ABI 29), not signed bytes: Rust parses it strictly,
 /// requires this device's own account (and, for a genesis, this device's own
 /// pair), and signs `label | SHA-256(body) | 0x01 | lp(own device id)`
 /// itself. A malformed body is `PM_CRYPTO_L1_MALFORMED`, one this device may
@@ -2156,11 +2158,17 @@ pub unsafe extern "C" fn pm_crypto_c7_sign(
             return Err(PM_CRYPTO_INVALID_ARGUMENT);
         }
         let domain = unsafe { borrowed(domain, 64)? };
-        let message = unsafe { borrowed(message, C7_MAX_MESSAGE_BYTES)? };
         let list_body = domain == crate::l1::LABEL_SIG;
         if !list_body && !crate::c7::SIGN_DOMAINS.contains(&domain) {
             return Err(PM_CRYPTO_INVALID_ARGUMENT);
         }
+        // A device-list body lists ML-DSA-87 keys (D145): up to about 46 KiB.
+        let message_cap = if list_body {
+            crate::l1::MAX_STATEMENT_BYTES
+        } else {
+            C7_MAX_MESSAGE_BYTES
+        };
+        let message = unsafe { borrowed(message, message_cap)? };
         let signature = unsafe {
             with_device(handle, |device| {
                 if list_body {
@@ -2183,11 +2191,13 @@ pub unsafe extern "C" fn pm_crypto_c7_sign(
     })
 }
 
-/// ABI 13 (C7): strict Ed25519 verification of `domain | message` under a
-/// 32-byte public key and a 64-byte signature, over the same two domains as
+/// ABI 13 (C7): verification of `domain | message` under the credential
+/// key's scheme, since D145 (ABI 29) ML-DSA-87 (`crate::device_sig`): a
+/// 2592-byte public key and a 4627-byte signature, over the same domains as
 /// [`pm_crypto_c7_sign`]. Returns `PM_CRYPTO_OK` and writes 1 to `out_valid`
-/// for a valid signature, 0 for an invalid one (a malformed key included);
-/// a wrong length or unknown domain is `PM_CRYPTO_INVALID_ARGUMENT`.
+/// for a valid signature, 0 for an invalid one (a signature that does not
+/// decode included); a wrong length or unknown domain is
+/// `PM_CRYPTO_INVALID_ARGUMENT`.
 ///
 /// # Safety
 /// Every slice must be readable and `out_valid` writable.

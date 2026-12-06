@@ -59,7 +59,11 @@ pub(crate) use records::{MAX_SEALED_RECORD_BYTES, MAX_SEALED_ROOT_BYTES};
 #[allow(dead_code)]
 pub(crate) mod transfer;
 
-const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+/// The one MLS suite (D145, 2026-12-06): ML-KEM-1024, AES-256-GCM,
+/// SHA-512 and ML-DSA-87 (`draft-ietf-mls-pq-ciphersuites`, code point
+/// 0x0906). There is no classical suite and no switch: a key package,
+/// Welcome or group of any other suite is refused ([`check_suite`]).
+const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87;
 const MAX_ID_BYTES: usize = 128;
 const PADDING_BYTES: usize = 256;
 const CREDENTIAL_FORMAT_VERSION: u8 = 1;
@@ -158,11 +162,19 @@ pub struct DeviceLinkVerification {
 }
 
 impl MlsDevice {
-    pub(crate) fn validate_local_key_package(&self, bytes: &[u8]) -> Result<(), MlsError> {
+    /// One key package, parsed, verified and of Veritra's suite (D145): a
+    /// package of any other suite is refused even when it verifies.
+    fn verified_key_package(&self, bytes: &[u8]) -> Result<KeyPackage, MlsError> {
         let package = KeyPackageIn::tls_deserialize_exact(bytes)
             .map_err(|_| MlsError::InvalidKeyPackage)?
             .validate(self.provider.crypto(), ProtocolVersion::Mls10)
             .map_err(|_| MlsError::InvalidKeyPackage)?;
+        check_suite(package.ciphersuite()).map_err(|_| MlsError::InvalidKeyPackage)?;
+        Ok(package)
+    }
+
+    pub(crate) fn validate_local_key_package(&self, bytes: &[u8]) -> Result<(), MlsError> {
+        let package = self.verified_key_package(bytes)?;
         if package.leaf_node().credential().serialized_content()
             != encode_device_identity(&self.account_id, &self.device_id)?
             || package.leaf_node().signature_key().as_slice() != self.signing_public_key()
@@ -325,11 +337,14 @@ impl MlsDevice {
         if group_id.is_empty() || group_id.len() > MAX_ID_BYTES {
             return Err(MlsError::InvalidIdentity);
         }
-        self.in_group(group_id, || {
+        let group = self.in_group(group_id, || {
             MlsGroup::load(self.provider.storage(), &GroupId::from_slice(group_id))
                 .map_err(|_| MlsError::Storage)?
                 .ok_or(MlsError::InvalidState)
-        })
+        })?;
+        // D145: a stored group of another suite is never used.
+        check_suite(group.ciphersuite())?;
+        Ok(group)
     }
 
     pub fn add_member(
@@ -339,10 +354,7 @@ impl MlsDevice {
         expected_account_id: &[u8],
         expected_device_id: &[u8],
     ) -> Result<AddMemberMessages, MlsError> {
-        let key_package = KeyPackageIn::tls_deserialize_exact(key_package_bytes)
-            .map_err(|_| MlsError::InvalidKeyPackage)?
-            .validate(self.provider.crypto(), ProtocolVersion::Mls10)
-            .map_err(|_| MlsError::InvalidKeyPackage)?;
+        let key_package = self.verified_key_package(key_package_bytes)?;
         let expected_identity = encode_device_identity(expected_account_id, expected_device_id)?;
         // The same check receivers run on the commit (inspect_commit).
         if basic_identity(key_package.leaf_node().credential())
@@ -449,10 +461,7 @@ impl MlsDevice {
         let mut key_packages = Vec::with_capacity(adds.len());
         let mut added = Vec::with_capacity(adds.len());
         for (add, expected_key) in adds.iter().zip(expected_keys) {
-            let key_package = KeyPackageIn::tls_deserialize_exact(add.key_package)
-                .map_err(|_| MlsError::InvalidKeyPackage)?
-                .validate(self.provider.crypto(), ProtocolVersion::Mls10)
-                .map_err(|_| MlsError::InvalidKeyPackage)?;
+            let key_package = self.verified_key_package(add.key_package)?;
             let expected = encode_device_identity(add.account_id, add.device_id)?;
             // The same check receivers run on the commit (inspect_commit).
             if basic_identity(key_package.leaf_node().credential())
@@ -1141,6 +1150,9 @@ impl MlsDevice {
         let MlsMessageBodyIn::Welcome(welcome) = message.extract() else {
             return Err(MlsError::UnexpectedMessage);
         };
+        // D145: a Welcome to a group of another suite is refused before
+        // anything is looked up or consumed.
+        check_suite(welcome.ciphersuite()).map_err(|_| MlsError::InvalidMessage)?;
         // A device removed and later re-added still holds the old group
         // under this id. Only an inactive one (its own removal applied) may
         // go; an active one is refused here, before the key package is used.
@@ -1580,6 +1592,15 @@ fn decode_device_identity(identity: &[u8]) -> Result<(&[u8], &[u8]), MlsError> {
         return Err(invalid);
     }
     Ok((account, &rest[2..end]))
+}
+
+/// D145: Veritra's one suite, or [`MlsError::InvalidState`].
+pub(crate) fn check_suite(suite: Ciphersuite) -> Result<(), MlsError> {
+    if suite == CIPHERSUITE {
+        Ok(())
+    } else {
+        Err(MlsError::InvalidState)
+    }
 }
 
 /// L2-1: refuses a key package whose pad extension is malformed.

@@ -1,8 +1,8 @@
 use super::*;
-use ed25519_dalek::{Signer, SigningKey};
+use openmls_traits::signatures::Signer as _;
 use serde_json::{json, Value};
 
-/// `testing/vectors/c7-primitives-v1.json`: known answers for the C7 crypto
+/// `testing/vectors/c7-primitives-v2.json`: known answers for the C7 crypto
 /// primitives. Rust checks all of it; Dart checks the stateless calls
 /// (`mobile/test/c7_primitives_test.dart`); the Go check arrives with the
 /// server (`server/internal/c7vector`, step 3). The exporter root
@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 /// fixed secrets); `mls.rs` tests pin it as "the staged export equals the
 /// post-merge export, in every group", and this file pins the label and
 /// context bytes.
-const VECTOR: &str = include_str!("../../../testing/vectors/c7-primitives-v1.json");
+const VECTOR: &str = include_str!("../../../testing/vectors/c7-primitives-v2.json");
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -42,8 +42,9 @@ fn compute(inputs: &Value) -> Value {
     let group = text(&inputs["group_id"]);
     let old_group = text(&inputs["old_group_id"]);
     let root = unhex(&inputs["root_hex"]);
-    let signing = SigningKey::from_bytes(&array(&inputs["signing_seed_hex"]));
-    let public = signing.verifying_key().to_bytes();
+    // The device's ML-DSA-87 credential key (D145), from a fixed seed.
+    let signing = crate::device_sig::signer_from_seed(&array(&inputs["signing_seed_hex"]));
+    let public = signing.public().to_vec();
 
     // Keys.
     let chk = rekey_chk(&root, community, channel).unwrap();
@@ -72,7 +73,7 @@ fn compute(inputs: &Value) -> Value {
     )
     .unwrap();
     let post_input = signing_input(SIGN_DOMAIN_POST, &post_fields).unwrap();
-    let post_signature = signing.sign(&post_input).to_bytes();
+    let post_signature = signing.sign(&post_input).unwrap();
 
     // A full record, signed.
     let mut record = HistoryRecord {
@@ -88,11 +89,11 @@ fn compute(inputs: &Value) -> Value {
         close_epoch: inputs["epoch"].as_u64().unwrap(),
         chk_commit: chk_commit(chk).unwrap(),
         actor_device_id: sender.to_vec(),
-        sig: [0; 64],
+        sig: [0; SIGNATURE_BYTES],
     };
     let record_input =
         signing_input(SIGN_DOMAIN_HISTORY, &record.signed_fields().unwrap()).unwrap();
-    record.sig = signing.sign(&record_input).to_bytes();
+    record.sig = signing.sign(&record_input).unwrap().try_into().unwrap();
     let full = record.encode().unwrap();
 
     // The same record as a proposal, and a move.
@@ -219,10 +220,11 @@ fn vector_values_open_and_verify_independently() {
     )
     .unwrap());
     // Sizes stated in the design.
-    assert_eq!(unhex(&outputs["record_full_hex"]).len(), 512);
-    assert_eq!(unhex(&outputs["record_compact_hex"]).len(), 143);
+    // Record version 2 (D145): ML-DSA-87 signatures.
+    assert_eq!(unhex(&outputs["record_full_hex"]).len(), 5120);
+    assert_eq!(unhex(&outputs["record_compact_hex"]).len(), 4706);
     assert_eq!(unhex(&outputs["generation_entry_hex"]).len(), 128);
-    assert_eq!(unhex(&outputs["slot_hex"]).len(), 700);
+    assert_eq!(unhex(&outputs["slot_hex"]).len(), 5308);
     let lengths = outputs["lengths"].as_array().unwrap();
     let at = |n: u64| {
         lengths
@@ -232,8 +234,8 @@ fn vector_values_open_and_verify_independently() {
             .clone()
     };
     assert_eq!(at(500)["body0_padded"], 64_512);
-    assert_eq!(at(500)["history_sync_body"], 414_636);
-    assert_eq!(at(30)["history_sync_body"], 25_476);
+    assert_eq!(at(500)["history_sync_body"], 2_723_199);
+    assert_eq!(at(30)["history_sync_body"], 168_279);
     assert_eq!(at(508)["body0_padded"], 65_536);
 }
 
@@ -590,19 +592,20 @@ fn sample_record() -> HistoryRecord {
         close_epoch: 41,
         chk_commit: [4u8; 32],
         actor_device_id: vec![b'd'; 64],
-        sig: [9u8; 64],
+        sig: [9u8; SIGNATURE_BYTES],
     }
 }
 
 #[test]
-fn full_records_fit_512_bytes_even_with_64_byte_ids() {
+fn full_records_fit_record_bytes_even_with_64_byte_ids() {
     let record = sample_record();
     let bytes = record.encode().unwrap();
-    assert_eq!(bytes.len(), 512);
-    // 481 bytes used: the design's maximum.
-    assert!(bytes[481..].iter().all(|byte| *byte == 0));
-    assert_eq!(bytes[480], 9);
-    assert_eq!(bytes[0], 1);
+    assert_eq!(bytes.len(), 5120);
+    // 5044 bytes used: the maximum (416 bytes of fields with 64-byte ids,
+    // the version byte and the 4627-byte ML-DSA-87 signature).
+    assert!(bytes[5044..].iter().all(|byte| *byte == 0));
+    assert_eq!(bytes[5043], 9);
+    assert_eq!(bytes[0], 2);
     assert_eq!(HistoryRecord::decode(&bytes).unwrap(), record);
     assert_eq!(
         record.hash().unwrap(),
@@ -610,7 +613,7 @@ fn full_records_fit_512_bytes_even_with_64_byte_ids() {
     );
     // The signed fields are the form without version byte and signature.
     let fields = record.signed_fields().unwrap();
-    assert_eq!(fields.len(), 481 - 1 - 64);
+    assert_eq!(fields.len(), 5044 - 1 - SIGNATURE_BYTES);
     assert_eq!(&bytes[1..1 + fields.len()], fields.as_slice());
 }
 
@@ -651,7 +654,7 @@ fn records_refuse_loose_structure() {
 }
 
 #[test]
-fn compact_records_are_143_bytes_and_a_move_adds_its_fields() {
+fn compact_records_are_compact_bytes_and_a_move_adds_its_fields() {
     let compact = CompactRecord {
         seq: 3,
         prev: [1u8; 32],
@@ -659,7 +662,7 @@ fn compact_records_are_143_bytes_and_a_move_adds_its_fields() {
         reason: REASON_SWITCH,
         close_epoch: 9,
         key: [2u8; 32],
-        sig: [3u8; 64],
+        sig: [3u8; SIGNATURE_BYTES],
         moved: None,
     };
     let bytes = compact.encode().unwrap();
@@ -711,7 +714,7 @@ fn expanding_a_compact_record_fills_what_the_message_supplies() {
         reason: REASON_SWITCH,
         close_epoch: 50,
         key,
-        sig: [5u8; 64],
+        sig: [5u8; SIGNATURE_BYTES],
         moved: None,
     };
     let full = opens.expand(&context).unwrap();
@@ -741,18 +744,23 @@ fn expanding_a_compact_record_fills_what_the_message_supplies() {
 
 #[test]
 fn verify_refuses_unknown_domains_and_bad_lengths_and_rejects_tampering() {
-    let signing = SigningKey::from_bytes(&[5u8; 32]);
-    let public = signing.verifying_key().to_bytes();
+    let signing = crate::device_sig::signer_from_seed(&[5u8; 32]);
+    let public = signing.public().to_vec();
     let message = b"fields";
     let signature = signing
         .sign(&signing_input(SIGN_DOMAIN_POST, message).unwrap())
-        .to_bytes();
+        .unwrap();
     assert!(verify(SIGN_DOMAIN_POST, &public, message, &signature).unwrap());
     assert!(!verify(SIGN_DOMAIN_POST, &public, b"fieldz", &signature).unwrap());
-    let mut flipped = signature;
+    let mut flipped = signature.clone();
     flipped[10] ^= 1;
     assert!(!verify(SIGN_DOMAIN_POST, &public, message, &flipped).unwrap());
-    assert!(!verify(SIGN_DOMAIN_POST, &[0xFFu8; 32], message, &signature).unwrap());
+    assert!(!verify(SIGN_DOMAIN_POST, &[0xFFu8; PUBLIC_KEY_BYTES], message, &signature).unwrap());
+    // A Version-1 (Ed25519) length is refused.
+    assert_eq!(
+        verify(SIGN_DOMAIN_POST, &public[..32], message, &signature[..64]).err(),
+        Some(C7Error::InvalidInput)
+    );
     // Wrong domain.
     assert!(!verify(SIGN_DOMAIN_HISTORY, &public, message, &signature).unwrap());
     assert_eq!(
@@ -760,11 +768,11 @@ fn verify_refuses_unknown_domains_and_bad_lengths_and_rejects_tampering() {
         Some(C7Error::InvalidInput)
     );
     assert_eq!(
-        verify(SIGN_DOMAIN_POST, &public[..31], message, &signature).err(),
+        verify(SIGN_DOMAIN_POST, &public[..PUBLIC_KEY_BYTES - 1], message, &signature).err(),
         Some(C7Error::InvalidInput)
     );
     assert_eq!(
-        verify(SIGN_DOMAIN_POST, &public, message, &signature[..63]).err(),
+        verify(SIGN_DOMAIN_POST, &public, message, &signature[..SIGNATURE_BYTES - 1]).err(),
         Some(C7Error::InvalidInput)
     );
     assert!(signing_input(b"MLS 1.0 x", message).is_err());
