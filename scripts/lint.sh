@@ -25,7 +25,7 @@ fi
 if command -v cargo >/dev/null 2>&1; then
   sh "$ROOT/scripts/check-sdk.sh" lint
 else
-  docker run --rm -v "$ROOT:/workspace" -w /workspace rust:1.94@sha256:652612f07bfbbdfa3af34761c1e435094c00dde4a98036132fca28c7bb2b165c sh -c 'rustup component add rustfmt clippy >/dev/null && sh scripts/check-sdk.sh lint'
+  docker run --rm -v "$ROOT:/workspace" -w /workspace rust:1.94.0@sha256:f17e723020f87c1b4ac4ff6d73c9dfbb7d5cb978754c76641e47337d65f61e12 sh -c 'rustup component add rustfmt clippy >/dev/null && sh scripts/check-sdk.sh lint'
 fi
 
 if command -v flutter >/dev/null 2>&1; then

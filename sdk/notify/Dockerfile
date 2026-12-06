@@ -6,7 +6,7 @@
 #
 # Static (musl) build, so the runtime image is empty apart from the binary:
 # TLS roots are bundled in the binary (webpki-roots), no shell, no libc.
-FROM rust:1.94@sha256:652612f07bfbbdfa3af34761c1e435094c00dde4a98036132fca28c7bb2b165c AS build
+FROM rust:1.94.0@sha256:f17e723020f87c1b4ac4ff6d73c9dfbb7d5cb978754c76641e47337d65f61e12 AS build
 
 ARG COMMIT=unknown
 RUN apt-get update -qq \

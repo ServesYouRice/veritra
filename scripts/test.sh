@@ -77,7 +77,7 @@ fi
 if command -v cargo >/dev/null 2>&1; then
   sh "$ROOT/scripts/check-sdk.sh" test
 else
-  docker run --rm -v "$ROOT:/workspace" -w /workspace rust:1.94@sha256:652612f07bfbbdfa3af34761c1e435094c00dde4a98036132fca28c7bb2b165c sh -c 'apt-get update -qq >/dev/null && apt-get install -y -qq python3 >/dev/null && sh scripts/check-sdk.sh test'
+  docker run --rm -v "$ROOT:/workspace" -w /workspace rust:1.94.0@sha256:f17e723020f87c1b4ac4ff6d73c9dfbb7d5cb978754c76641e47337d65f61e12 sh -c 'apt-get update -qq >/dev/null && apt-get install -y -qq python3 >/dev/null && sh scripts/check-sdk.sh test'
 fi
 
 # The native crypto tests must run, not skip: build the host library and
