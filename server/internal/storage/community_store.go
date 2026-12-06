@@ -16,6 +16,7 @@ import (
 	"private-messenger/server/internal/admission"
 	"private-messenger/server/internal/config"
 	"private-messenger/server/internal/devicelist"
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/domain"
 )
 
@@ -130,7 +131,7 @@ func (s *Store) CreateDeviceLink(ctx context.Context, accountID, deviceID string
 		}
 		return domain.DeviceLink{}, err
 	}
-	if len(existingSigningKey) != 32 {
+	if len(existingSigningKey) != devicesig.PublicKeySize {
 		return domain.DeviceLink{}, ErrUnauthorized
 	}
 	// Refuse early when the account cannot take another device, and bound
@@ -182,7 +183,7 @@ func (s *Store) CreateDeviceLink(ctx context.Context, accountID, deviceID string
 func (s *Store) ClaimDeviceLink(ctx context.Context, code, deviceName string, keyPackage, signingKey, transcriptHash, claimTag []byte, claimTokenHash, authSecretHash string) (domain.DeviceLink, error) {
 	code = strings.TrimSpace(code)
 	deviceName = strings.TrimSpace(deviceName)
-	if code == "" || deviceName == "" || len(keyPackage) == 0 || len(signingKey) != 32 || len(transcriptHash) != 32 || len(claimTag) != 32 || claimTokenHash == "" || authSecretHash == "" {
+	if code == "" || deviceName == "" || len(keyPackage) == 0 || len(signingKey) != devicesig.PublicKeySize || len(transcriptHash) != 32 || len(claimTag) != 32 || claimTokenHash == "" || authSecretHash == "" {
 		return domain.DeviceLink{}, ErrDeviceLinkInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -368,7 +369,7 @@ func (s *Store) approveDeviceLink(ctx context.Context, linkID, accountID, approv
 	if link.ProtocolVersion != deviceLinkProtocolVersion || len(link.ClaimTag) != 32 || len(approvalTag) != 32 || len(transcriptHash) != 32 || subtle.ConstantTimeCompare(transcriptHash, link.TranscriptHash) != 1 {
 		return domain.DeviceLink{}, domain.Device{}, 0, nil, nil, ErrDeviceLinkVerificationFailed
 	}
-	if strings.TrimSpace(deviceName) == "" || len(keyPackage) == 0 || len(link.ClaimedSigningKey) != 32 || link.ClaimedDeviceID == "" || authSecretHash == "" {
+	if strings.TrimSpace(deviceName) == "" || len(keyPackage) == 0 || len(link.ClaimedSigningKey) != devicesig.PublicKeySize || link.ClaimedDeviceID == "" || authSecretHash == "" {
 		return domain.DeviceLink{}, domain.Device{}, 0, nil, nil, ErrDeviceLinkInvalid
 	}
 	if err := s.checkDevices(ctx, tx, accountID); err != nil {

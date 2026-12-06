@@ -32,7 +32,7 @@ func TestApprovedDeviceLinkNearExpiryDoesNotOrphanDevice(t *testing.T) {
 		t.Fatal(err)
 	}
 	transcript := bytes.Repeat([]byte{4}, 32)
-	if _, err := store.ClaimDeviceLink(ctx, link.Code, "Tablet", []byte("tablet-key-package"), bytes.Repeat([]byte{2}, 32), transcript, bytes.Repeat([]byte{8}, 32), claimTokenHash, auth.HashToken("tablet-secret")); err != nil {
+	if _, err := store.ClaimDeviceLink(ctx, link.Code, "Tablet", []byte("tablet-key-package"), testDeviceKey(2), transcript, bytes.Repeat([]byte{8}, 32), claimTokenHash, auth.HashToken("tablet-secret")); err != nil {
 		t.Fatal(err)
 	}
 	_, device, err := store.ApproveDeviceLink(ctx, link.ID, owner.Account.ID, transcript, bytes.Repeat([]byte{9}, 32))
@@ -92,7 +92,7 @@ func TestPruneKeepsApprovedDeviceLinkInsideWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	transcript := bytes.Repeat([]byte{4}, 32)
-	if _, err := store.ClaimDeviceLink(ctx, link.Code, "Tablet", []byte("tablet-key-package"), bytes.Repeat([]byte{2}, 32), transcript, bytes.Repeat([]byte{8}, 32), claimTokenHash, auth.HashToken("tablet-secret")); err != nil {
+	if _, err := store.ClaimDeviceLink(ctx, link.Code, "Tablet", []byte("tablet-key-package"), testDeviceKey(2), transcript, bytes.Repeat([]byte{8}, 32), claimTokenHash, auth.HashToken("tablet-secret")); err != nil {
 		t.Fatal(err)
 	}
 	_, device, err := store.ApproveDeviceLink(ctx, link.ID, owner.Account.ID, transcript, bytes.Repeat([]byte{9}, 32))
@@ -129,7 +129,7 @@ func approvedLinkFixture(t *testing.T, ctx context.Context, store *Store, owner 
 		t.Fatal(err)
 	}
 	transcript := bytes.Repeat([]byte{4}, 32)
-	if _, err := store.ClaimDeviceLink(ctx, link.Code, "Tablet", []byte("tablet-key-package"), bytes.Repeat([]byte{2}, 32), transcript, bytes.Repeat([]byte{8}, 32), claimTokenHash, auth.HashToken("tablet-secret")); err != nil {
+	if _, err := store.ClaimDeviceLink(ctx, link.Code, "Tablet", []byte("tablet-key-package"), testDeviceKey(2), transcript, bytes.Repeat([]byte{8}, 32), claimTokenHash, auth.HashToken("tablet-secret")); err != nil {
 		t.Fatal(err)
 	}
 	_, device, err := store.ApproveDeviceLink(ctx, link.ID, owner.Account.ID, transcript, bytes.Repeat([]byte{9}, 32))

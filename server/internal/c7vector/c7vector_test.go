@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/sha256"
 	"encoding/base64"
@@ -15,7 +14,30 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
 )
+
+// Record version 2 (D145): the credential key signs with ML-DSA-87, so a
+// signature is 4627 bytes and the sizes below follow from it.
+const (
+	recordVersion = 2
+	sigBytes      = mldsa87.SignatureSize
+	recordBytes   = 5120                                   // full form, zero-padded (at most 5044 used)
+	compactBytes  = 1 + 4 + 32 + 1 + 1 + 8 + 32 + sigBytes // 4706
+	slotBytes     = 32 + 12 + recordBytes + 128 + 16       // 5308
+	body0Framing  = 60 + sigBytes                          // the seal's 60 and the signature
+)
+
+// verify is C7's signature check: ML-DSA-87 (FIPS 204, empty context) over
+// domain | message.
+func verify(public, message, signature []byte) bool {
+	var key mldsa87.PublicKey
+	if len(public) != mldsa87.PublicKeySize || key.UnmarshalBinary(public) != nil {
+		return false
+	}
+	return mldsa87.Verify(&key, message, nil, signature)
+}
 
 func load(t *testing.T, name string, into any) {
 	t.Helper()
@@ -176,9 +198,23 @@ func TestPrimitivesVectorReDerived(t *testing.T) {
 	}
 
 	// Signature fields and verification, domain separated.
-	pub := ed25519.NewKeyFromSeed(unhex(t, str(in, "signing_seed_hex"))).Public().(ed25519.PublicKey)
+	var seed [mldsa87.SeedSize]byte
+	if copy(seed[:], unhex(t, str(in, "signing_seed_hex"))) != mldsa87.SeedSize {
+		t.Fatal("signing seed is not 32 bytes")
+	}
+	public, private := mldsa87.NewKeyFromSeed(&seed)
+	pub := public.Bytes()
 	if hex.EncodeToString(pub) != out.PublicKey {
 		t.Fatal("public key")
+	}
+	// Signing is deterministic (FIPS 204, empty context): Go makes the
+	// vector's bytes.
+	sign := func(message []byte) string {
+		sig := make([]byte, sigBytes)
+		if err := mldsa87.SignTo(private, message, nil, false, sig); err != nil {
+			t.Fatal(err)
+		}
+		return hex.EncodeToString(sig)
 	}
 	vap1 := sha256.Sum256(unhex(t, str(in, "padded_vap1_hex")))
 	fields := concat(lp(community), lp(channel), lp(action), lp(group), u64(epoch), lp(sender), u64(num(in, "generation")), vap1[:])
@@ -186,10 +222,13 @@ func TestPrimitivesVectorReDerived(t *testing.T) {
 		t.Fatal("post signed fields")
 	}
 	sig := unhex(t, out.PostSignature)
-	if !ed25519.Verify(pub, concat([]byte("veritra-c7-post-sig-v1"), fields), sig) {
+	if !verify(pub, concat([]byte("veritra-c7-post-sig-v1"), fields), sig) {
 		t.Fatal("post signature")
 	}
-	if ed25519.Verify(pub, concat([]byte("veritra-c7-history-v1"), fields), sig) {
+	if sign(concat([]byte("veritra-c7-post-sig-v1"), fields)) != out.PostSignature {
+		t.Fatal("post signature is not the deterministic one")
+	}
+	if verify(pub, concat([]byte("veritra-c7-history-v1"), fields), sig) {
 		t.Fatal("a post signature verified in the history domain")
 	}
 
@@ -201,14 +240,17 @@ func TestPrimitivesVectorReDerived(t *testing.T) {
 		t.Fatal("record signed fields")
 	}
 	full := unhex(t, out.FullHex)
-	if len(full) != 512 || full[0] != 1 || !bytes.Equal(full[1:1+len(signed)], signed) {
+	if len(full) != recordBytes || full[0] != recordVersion || !bytes.Equal(full[1:1+len(signed)], signed) {
 		t.Fatal("record layout")
 	}
-	recSig := full[1+len(signed) : 1+len(signed)+64]
-	if !ed25519.Verify(pub, concat([]byte("veritra-c7-history-v1"), signed), recSig) {
+	recSig := full[1+len(signed) : 1+len(signed)+sigBytes]
+	if !verify(pub, concat([]byte("veritra-c7-history-v1"), signed), recSig) {
 		t.Fatal("record signature")
 	}
-	if len(bytes.TrimRight(full[1+len(signed)+64:], "\x00")) != 0 {
+	if sign(concat([]byte("veritra-c7-history-v1"), signed)) != hex.EncodeToString(recSig) {
+		t.Fatal("record signature is not the deterministic one")
+	}
+	if len(bytes.TrimRight(full[1+len(signed)+sigBytes:], "\x00")) != 0 {
 		t.Fatal("record padding")
 	}
 	hash := sha256.Sum256(full)
@@ -216,18 +258,18 @@ func TestPrimitivesVectorReDerived(t *testing.T) {
 		t.Fatal("record hash")
 	}
 
-	// The compact form: 143 bytes, and what it carries.
+	// The compact form: 4706 bytes, and what it carries.
 	compact := unhex(t, out.CompactHex)
-	want := concat([]byte{1}, binary.BigEndian.AppendUint32(nil, uint32(num(in, "seq"))), prev, []byte{1, 1}, u64(epoch), chk, recSig)
-	if !bytes.Equal(compact, want) || len(compact) != 143 {
+	want := concat([]byte{recordVersion}, binary.BigEndian.AppendUint32(nil, uint32(num(in, "seq"))), prev, []byte{1, 1}, u64(epoch), chk, recSig)
+	if !bytes.Equal(compact, want) || len(compact) != compactBytes {
 		t.Fatal("compact record")
 	}
 	move := unhex(t, out.MoveCompactHex)
 	oldGroup := str(in, "old_group_id")
-	if len(move) != 143+2+len(oldGroup)+128 {
+	if len(move) != compactBytes+2+len(oldGroup)+128 {
 		t.Fatal("move compact length")
 	}
-	if !bytes.Equal(move[143:143+2+len(oldGroup)], lp(oldGroup)) {
+	if !bytes.Equal(move[compactBytes:compactBytes+2+len(oldGroup)], lp(oldGroup)) {
 		t.Fatal("move close group")
 	}
 
@@ -246,7 +288,7 @@ func TestPrimitivesVectorReDerived(t *testing.T) {
 		t.Fatal("slot plain")
 	}
 	slot := unhex(t, out.Slot)
-	if len(slot) != 700 || !bytes.Equal(open(t, slotKey, aad, slot), slotPlain) {
+	if len(slot) != slotBytes || !bytes.Equal(open(t, slotKey, aad, slot), slotPlain) {
 		t.Fatal("slot")
 	}
 	if !bytes.Equal(seal(t, slotKey, unhex(t, str(in, "slot_nonce_hex")), aad, slotPlain), slot) {
@@ -257,10 +299,10 @@ func TestPrimitivesVectorReDerived(t *testing.T) {
 		t.Fatal("slot commitment equals another key's")
 	}
 
-	// Lengths: P(N) = 256 * ceil((512 + 128 N) / 256); body = P(N) + 124 + 700 N.
+	// Lengths: P(N) = 256 * ceil((512 + 128 N) / 256); body = P(N) + 4687 + 5308 N.
 	for _, l := range out.Lengths {
 		p := 256 * ((512 + 128*l.Channels + 255) / 256)
-		if p != l.Body0Padded || p+124+700*l.Channels != l.HistorySyncBody {
+		if p != l.Body0Padded || p+body0Framing+slotBytes*l.Channels != l.HistorySyncBody {
 			t.Fatalf("lengths for %d channels", l.Channels)
 		}
 	}

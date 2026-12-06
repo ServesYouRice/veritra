@@ -22,6 +22,7 @@ import (
 	"private-messenger/server/internal/auth"
 	"private-messenger/server/internal/config"
 	"private-messenger/server/internal/devicelist"
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/httpapi"
 	"private-messenger/server/internal/mlswire/mlswiretest"
 	"private-messenger/server/internal/storage"
@@ -30,12 +31,25 @@ import (
 
 // L1-2 (D94): the approved-device list routes and the fields that carry a
 // version on the existing routes. The statements here are signed by real
-// Ed25519 keys through devicelist.Sign.
+// keys through devicelist: ML-DSA-87 device keys (D145) and Ed25519
+// recovery keys.
 
 type dlActor struct {
 	token, accountID, deviceID string
-	pub                        ed25519.PublicKey
-	priv                       ed25519.PrivateKey
+	pub                        []byte
+	priv                       devicesig.Signer
+}
+
+// newDLActor is a device with a fresh ML-DSA-87 key.
+func newDLActor(t testing.TB, deviceID string) dlActor {
+	t.Helper()
+	signer := newTestDeviceSigner(t)
+	return dlActor{deviceID: deviceID, pub: signer.PublicKey(), priv: signer}
+}
+
+// recoverySigner signs a change 4 or 5 as the recovery key (Ed25519).
+func recoverySigner(key ed25519.PrivateKey) func([]byte) []byte {
+	return func(message []byte) []byte { return ed25519.Sign(key, message) }
 }
 
 func (a dlActor) entry() devicelist.Entry {
@@ -69,7 +83,7 @@ func dlBodyAfter(accountID string, head []byte, t *testing.T, change devicelist.
 }
 
 func dlSign(body devicelist.Body, signer dlActor) []byte {
-	return devicelist.Sign(body, devicelist.SignerDevice, signer.deviceID, signer.priv)
+	return devicelist.SignDevice(body, signer.deviceID, signer.priv)
 }
 
 type dlWorld struct {
@@ -301,8 +315,7 @@ func TestSetupWithABadGenesisCreatesNothing(t *testing.T) {
 	w := &dlWorld{t: t, app: application, handler: handler, dbPath: dbPath, db: openSessionTestDB(t, dbPath)}
 	enrollment := reserveEnrollment(t, handler, "/api/v1/setup/owner/enrollment", "")
 	me := dlActor{deviceID: enrollment.DeviceID, pub: enrollment.SigningKey, priv: enrollment.PrivateKey}
-	other := dlActor{deviceID: "dev_" + strings.Repeat("e", 32)}
-	other.pub, other.priv, _ = ed25519.GenerateKey(rand.Reader)
+	other := newDLActor(t, "dev_"+strings.Repeat("e", 32))
 	good := func(mutate func(*devicelist.Body)) devicelist.Body {
 		body := dlBodyAfter(enrollment.AccountID, nil, t, devicelist.ChangeGenesis, []devicelist.Entry{me.entry()}, nil)
 		if mutate != nil {
@@ -310,9 +323,9 @@ func TestSetupWithABadGenesisCreatesNothing(t *testing.T) {
 		}
 		return body
 	}
-	_, wrongKey, _ := ed25519.GenerateKey(rand.Reader)
+	wrongKey := newTestDeviceSigner(t)
 	cases := map[string][]byte{
-		"signed by another key": devicelist.Sign(good(nil), devicelist.SignerDevice, me.deviceID, wrongKey),
+		"signed by another key": devicelist.SignDevice(good(nil), me.deviceID, wrongKey),
 		"another account":       dlSign(good(func(b *devicelist.Body) { b.AccountID = "acct_" + strings.Repeat("a", 32) }), me),
 		"another device":        dlSign(good(func(b *devicelist.Body) { b.Entries = []devicelist.Entry{other.entry()} }), other),
 		"the wrong signing key": dlSign(good(func(b *devicelist.Body) {
@@ -529,8 +542,8 @@ func TestLinkV3ApproveRequiresAndStoresTheDeviceListVersion(t *testing.T) {
 	}
 	assertNothingChanged("no version")
 
-	otherPub, otherPriv, _ := ed25519.GenerateKey(rand.Reader)
-	stranger := dlActor{deviceID: "dev_" + strings.Repeat("9", 32), pub: otherPub, priv: otherPriv}
+	stranger := newDLActor(t, "dev_"+strings.Repeat("9", 32))
+	otherPub := stranger.pub
 	entries := []devicelist.Entry{w.owner.entry(), device.entry()}
 	bad := map[string][]byte{
 		"a different key for the new device": w.ownerStatement(devicelist.ChangeAdd, []devicelist.Entry{w.owner.entry(), {DeviceID: device.deviceID, SigningKey: otherPub}}, nil, w.owner),
@@ -698,8 +711,7 @@ func TestRevokeStoresTheChange3VersionAndRepairRemovesRevokedSiblings(t *testing
 		t.Fatal("repair version missing")
 	}
 	// Removing a device the server has not revoked is refused on this route.
-	third := dlActor{deviceID: "dev_" + strings.Repeat("7", 32)}
-	third.pub, third.priv, _ = ed25519.GenerateKey(rand.Reader)
+	third := newDLActor(t, "dev_"+strings.Repeat("7", 32))
 	w.exec(`INSERT INTO devices(id, account_id, name, key_package, signing_key, auth_secret_hash, created_at) VALUES(?, ?, 'x', X'01', ?, 'h', '2026-11-07T00:00:00Z')`, third.deviceID, w.owner.accountID, []byte(third.pub))
 	// (listed through a proper add first, then removed while still live)
 	add := w.ownerStatement(devicelist.ChangeAdd, []devicelist.Entry{w.owner.entry(), third.entry()}, nil, w.owner)
@@ -726,10 +738,8 @@ func TestMigrationGenesisNeedsRecentAuthAndLiveMatchingDevices(t *testing.T) {
 		return dlSign(dlBodyAfter(w.owner.accountID, nil, t, devicelist.ChangeMigrationGenesis, entries, nil), signer)
 	}
 	// An account's other device, alive, and one that is revoked.
-	live := dlActor{deviceID: "dev_" + strings.Repeat("a", 32)}
-	live.pub, live.priv, _ = ed25519.GenerateKey(rand.Reader)
-	dead := dlActor{deviceID: "dev_" + strings.Repeat("b", 32)}
-	dead.pub, dead.priv, _ = ed25519.GenerateKey(rand.Reader)
+	live := newDLActor(t, "dev_"+strings.Repeat("a", 32))
+	dead := newDLActor(t, "dev_"+strings.Repeat("b", 32))
 	w.exec(`INSERT INTO devices(id, account_id, name, key_package, signing_key, auth_secret_hash, created_at) VALUES(?, ?, 'live', X'01', ?, 'h', '2026-11-07T00:00:00Z')`, live.deviceID, w.owner.accountID, []byte(live.pub))
 	w.exec(`INSERT INTO devices(id, account_id, name, key_package, signing_key, auth_secret_hash, created_at, revoked_at) VALUES(?, ?, 'dead', X'01', ?, 'h', '2026-11-07T00:00:00Z', '2026-11-07T01:00:00Z')`, dead.deviceID, w.owner.accountID, []byte(dead.pub))
 
@@ -773,7 +783,7 @@ func TestMigrationGenesisNeedsRecentAuthAndLiveMatchingDevices(t *testing.T) {
 func TestRecoveryKeyPutCarriesTheChange5VersionAndRecoveryAddsChange4(t *testing.T) {
 	f := newRecoveryFixture(t, recoveryTestOrigin)
 	w := &dlWorld{t: t, app: f.app, handler: f.handler, dbPath: f.dbPath, db: f.db,
-		owner: dlActor{token: f.ownerToken, accountID: f.ownerAccountID, deviceID: f.ownerDeviceID, pub: f.ownerKey.Public().(ed25519.PublicKey), priv: f.ownerKey}}
+		owner: dlActor{token: f.ownerToken, accountID: f.ownerAccountID, deviceID: f.ownerDeviceID, pub: f.ownerKey.PublicKey(), priv: f.ownerKey}}
 	// The owner publishes the migration genesis; recovery must be set after it.
 	genesis := w.ownerStatement(devicelist.ChangeMigrationGenesis, []devicelist.Entry{w.owner.entry()}, nil, w.owner)
 	if status, body := w.post(w.owner.token, genesis); status != http.StatusOK {
@@ -843,16 +853,17 @@ func TestRecoveryKeyPutCarriesTheChange5VersionAndRecoveryAddsChange4(t *testing
 	recovered := dlActor{token: completed.Token, accountID: w.owner.accountID, deviceID: completed.Device.ID, pub: newKey}
 	listed := []devicelist.Entry{recovered.entry()}
 	recoverySign := func(entries []devicelist.Entry, key ed25519.PrivateKey) []byte {
-		return devicelist.Sign(dlBodyAfter(w.owner.accountID, w.chain[len(w.chain)-1], t, devicelist.ChangeRecovery, entries, listPub), devicelist.SignerRecoveryKey, "", key)
+		return devicelist.SignRecovery(dlBodyAfter(w.owner.accountID, w.chain[len(w.chain)-1], t, devicelist.ChangeRecovery, entries, listPub), key)
 	}
 	_, wrongKey, _ := ed25519.GenerateKey(rand.Reader)
+	wrongDevice := newTestDeviceSigner(t)
 	refused := map[string][]byte{
 		"signed by another key":        recoverySign(listed, wrongKey),
-		"signed by a device":           dlSign(dlBodyAfter(w.owner.accountID, w.chain[len(w.chain)-1], t, devicelist.ChangeRecovery, listed, listPub), dlActor{deviceID: recovered.deviceID, priv: wrongKey}),
+		"signed by a device":           dlSign(dlBodyAfter(w.owner.accountID, w.chain[len(w.chain)-1], t, devicelist.ChangeRecovery, listed, listPub), dlActor{deviceID: recovered.deviceID, priv: wrongDevice}),
 		"listing two devices":          recoverySign(dlEntries(recovered.entry(), w.owner.entry()), listPriv),
 		"listing the revoked device":   recoverySign([]devicelist.Entry{w.owner.entry()}, listPriv),
-		"a changed recovery key":       devicelist.Sign(dlBodyAfter(w.owner.accountID, w.chain[len(w.chain)-1], t, devicelist.ChangeRecovery, listed, authPub), devicelist.SignerRecoveryKey, "", listPriv),
-		"a device that does not exist": recoverySign([]devicelist.Entry{{DeviceID: "dev_" + strings.Repeat("d", 32), SigningKey: bytes.Repeat([]byte{8}, 32)}}, listPriv),
+		"a changed recovery key":       devicelist.Sign(dlBodyAfter(w.owner.accountID, w.chain[len(w.chain)-1], t, devicelist.ChangeRecovery, listed, authPub), devicelist.SignerRecoveryKey, "", recoverySigner(listPriv)),
+		"a device that does not exist": recoverySign([]devicelist.Entry{{DeviceID: "dev_" + strings.Repeat("d", 32), SigningKey: bytes.Repeat([]byte{8}, devicesig.PublicKeySize)}}, listPriv),
 	}
 	for name, statement := range refused {
 		if status, body := w.post(recovered.token, statement); status != http.StatusBadRequest {
@@ -895,7 +906,7 @@ func TestChange4IsRefusedForADeviceRecoveryDidNotEnroll(t *testing.T) {
 	w.chain = append(w.chain, setKey)
 	// The one active device holds the recovery key's list key, but it was not
 	// enrolled by recovery completion: its change 4 is refused.
-	statement := devicelist.Sign(dlBodyAfter(w.owner.accountID, w.chain[1], t, devicelist.ChangeRecovery, []devicelist.Entry{{DeviceID: w.owner.deviceID, SigningKey: w.owner.pub}}, rkPub), devicelist.SignerRecoveryKey, "", rkPriv)
+	statement := devicelist.Sign(dlBodyAfter(w.owner.accountID, w.chain[1], t, devicelist.ChangeRecovery, []devicelist.Entry{{DeviceID: w.owner.deviceID, SigningKey: w.owner.pub}}, rkPub), devicelist.SignerRecoveryKey, "", recoverySigner(rkPriv))
 	if status, body := w.post(w.owner.token, statement); status != http.StatusBadRequest {
 		t.Fatalf("change 4 from a non-recovered device status=%d body=%s", status, body)
 	}
@@ -909,7 +920,7 @@ func TestRecoveryClaimOnAHeadWithoutARecoveryKeyIsRefusedWithoutCountingTowardD7
 	f := newRecoveryFixture(t, recoveryTestOrigin)
 	f.ownerRK = f.setRK(f.ownerToken) // the pre-L1 key: set while the account has no list
 	w := &dlWorld{t: t, app: f.app, handler: f.handler, dbPath: f.dbPath, db: f.db,
-		owner: dlActor{token: f.ownerToken, accountID: f.ownerAccountID, deviceID: f.ownerDeviceID, pub: f.ownerKey.Public().(ed25519.PublicKey), priv: f.ownerKey}}
+		owner: dlActor{token: f.ownerToken, accountID: f.ownerAccountID, deviceID: f.ownerDeviceID, pub: f.ownerKey.PublicKey(), priv: f.ownerKey}}
 	var mu sync.Mutex
 	var steps []string
 	restore := httpapi.SetRecoveryClaimWorkHookForTest(func(step string) {
@@ -1098,12 +1109,12 @@ func TestPublishedKeyPackagesMustCarryTheListedKey(t *testing.T) {
 		return w.do(http.MethodPost, "/api/v1/devices/me/key-packages", w.owner.token, map[string]interface{}{
 			"key_packages": []map[string]interface{}{{
 				"key_package": mlswiretest.KeyPackageWithSignatureKey(key),
-				"ciphersuite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
+				"ciphersuite": "MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87",
 				"expires_at":  time.Now().UTC().Add(24 * time.Hour),
 			}},
 		})
 	}
-	other := bytes.Repeat([]byte{7}, 32)
+	other := bytes.Repeat([]byte{7}, devicesig.PublicKeySize)
 	if status, body := publish(other); status != http.StatusBadRequest || !bytes.Contains(body, []byte("key_package_not_listed")) {
 		t.Fatalf("another key: status=%d body=%s", status, body)
 	}

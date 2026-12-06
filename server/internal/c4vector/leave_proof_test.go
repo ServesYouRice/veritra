@@ -2,7 +2,6 @@ package c4vector
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
@@ -10,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
 )
 
 type leaveProofVector struct {
@@ -31,7 +32,7 @@ type leaveProofVector struct {
 
 func load(t *testing.T) leaveProofVector {
 	t.Helper()
-	name := "c4-leave-proof-v1.json"
+	name := "c4-leave-proof-v2.json"
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testing", "vectors", name))
 	if err != nil {
 		t.Fatalf("%s: %v (a missing vector fails; it never skips)", name, err)
@@ -40,7 +41,7 @@ func load(t *testing.T) leaveProofVector {
 	if err := json.Unmarshal(raw, &v); err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}
-	if v.Name != "c4-leave-proof-v1" {
+	if v.Name != "c4-leave-proof-v2" {
 		t.Fatalf("vector name %q", v.Name)
 	}
 	return v
@@ -77,7 +78,9 @@ func u32(v uint32) []byte {
 }
 
 const (
-	statementBytes = 70
+	// statementBytes is u32 leaf_index || u16 4627 || an ML-DSA-87
+	// signature (D145, format 2).
+	statementBytes = 4 + 2 + mldsa87.SignatureSize
 	maxStatements  = 16
 )
 
@@ -86,13 +89,13 @@ type statement struct {
 	signature []byte
 }
 
-var errMalformed = errors.New("malformed VCL1 list")
+var errMalformed = errors.New("malformed VCL2 list")
 
-// parseAAD is the strict VCL1 reading: magic, a count of 1..16, exactly that
-// many 70-byte statements with u16 64 signature lengths, distinct leaves,
-// nothing after.
+// parseAAD is the strict VCL2 reading: magic, a count of 1..16, exactly that
+// many 4633-byte statements with u16 4627 signature lengths, distinct
+// leaves, nothing after. A format-1 (VCL1) list is refused.
 func parseAAD(aad []byte) ([]statement, error) {
-	if len(aad) < 5 || !bytes.Equal(aad[:4], []byte("VCL1")) {
+	if len(aad) < 5 || !bytes.Equal(aad[:4], []byte("VCL2")) {
 		return nil, errMalformed
 	}
 	count := int(aad[4])
@@ -103,7 +106,7 @@ func parseAAD(aad []byte) ([]statement, error) {
 	out := make([]statement, 0, count)
 	for i := range count {
 		s := aad[5+i*statementBytes : 5+(i+1)*statementBytes]
-		if binary.BigEndian.Uint16(s[4:6]) != 64 {
+		if int(binary.BigEndian.Uint16(s[4:6])) != mldsa87.SignatureSize {
 			return nil, errMalformed
 		}
 		leaf := binary.BigEndian.Uint32(s[:4])
@@ -136,30 +139,36 @@ func TestLeaveProofVector(t *testing.T) {
 		t.Fatalf("sign_content %s, vector %s", got, v.SignContent)
 	}
 
-	priv := ed25519.NewKeyFromSeed(unhex(t, v.SigningSeed))
-	pub := priv.Public().(ed25519.PublicKey)
-	if got := hex.EncodeToString(pub); got != v.SigningPublic {
-		t.Fatalf("signing_public %s, vector %s", got, v.SigningPublic)
+	var seed [mldsa87.SeedSize]byte
+	if len(unhex(t, v.SigningSeed)) != mldsa87.SeedSize {
+		t.Fatal("signing seed is not 32 bytes")
+	}
+	copy(seed[:], unhex(t, v.SigningSeed))
+	pub, priv := mldsa87.NewKeyFromSeed(&seed)
+	if got := hex.EncodeToString(pub.Bytes()); got != v.SigningPublic {
+		t.Fatal("signing_public differs from the vector")
 	}
 	sig := unhex(t, v.Signature)
-	// Ed25519 is deterministic: Go signs the same bytes Rust did.
-	if got := ed25519.Sign(priv, content); !bytes.Equal(got, sig) {
-		t.Fatalf("signature %x, vector %x", got, sig)
+	// Deterministic ML-DSA-87 with an empty context (FIPS 204): Go signs
+	// the same bytes Rust did.
+	got := make([]byte, mldsa87.SignatureSize)
+	if err := mldsa87.SignTo(priv, content, nil, false, got); err != nil || !bytes.Equal(got, sig) {
+		t.Fatal("signature differs from the vector")
 	}
-	if !ed25519.Verify(pub, content, sig) {
+	if !mldsa87.Verify(pub, content, nil, sig) {
 		t.Fatal("vector signature does not verify")
 	}
 	// The signature covers the labelled content, never the bare TBS.
-	if ed25519.Verify(pub, tbs, sig) {
+	if mldsa87.Verify(pub, tbs, nil, sig) {
 		t.Fatal("signature verifies over the unlabelled TBS")
 	}
 
-	stmt := bytes.Join([][]byte{u32(v.LeafIndex), {0, 64}, sig}, nil)
+	stmt := bytes.Join([][]byte{u32(v.LeafIndex), {0x12, 0x13}, sig}, nil)
 	if got := hex.EncodeToString(stmt); got != v.Statement {
 		t.Fatalf("statement %s, vector %s", got, v.Statement)
 	}
 	second := unhex(t, v.SecondStatement)
-	aad := bytes.Join([][]byte{[]byte("VCL1"), {2}, stmt, second}, nil)
+	aad := bytes.Join([][]byte{[]byte("VCL2"), {2}, stmt, second}, nil)
 	if got := hex.EncodeToString(aad); got != v.AAD {
 		t.Fatalf("aad %s, vector %s", got, v.AAD)
 	}

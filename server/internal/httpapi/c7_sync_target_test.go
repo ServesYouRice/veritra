@@ -73,8 +73,9 @@ func TestC7HistorySyncGoesToTheNewcomersOnly(t *testing.T) {
 		clients[id] = client
 	}
 	// A one-channel history_sync and a request, as the app sends them.
-	syncBody := bytes.Repeat([]byte{9}, 768+124+700)
-	requestBody := bytes.Repeat([]byte{8}, 124+256)
+	// D145 sizes: framing 4687 (60 and an ML-DSA-87 signature), slot 5308.
+	syncBody := bytes.Repeat([]byte{9}, 768+4687+5308)
+	requestBody := bytes.Repeat([]byte{8}, 4687+256)
 	send := func(token, key string, metadata map[string]interface{}, sealed []byte) (int, []byte) {
 		return doJSON(t, handler, http.MethodPost, "/api/v1/messages/envelopes", token, map[string]interface{}{
 			"conversation_id": shared,

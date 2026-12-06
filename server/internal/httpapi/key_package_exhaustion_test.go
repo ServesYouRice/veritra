@@ -17,7 +17,7 @@ func uploadKeyPackages(t *testing.T, handler http.Handler, token string, count i
 	for i := 0; i < count; i++ {
 		packages[i] = map[string]interface{}{
 			"key_package": mlswiretest.KeyPackage(),
-			"ciphersuite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
+			"ciphersuite": "MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87",
 			"expires_at":  time.Now().UTC().Add(7 * 24 * time.Hour),
 		}
 	}

@@ -35,7 +35,7 @@ func memberLinkedInSync(t *testing.T, w *dlWorld, token string) int {
 func TestRecoveryVersionNotifiesGroupCoordinatorOnce(t *testing.T) {
 	f := newRecoveryFixture(t, recoveryTestOrigin)
 	w := &dlWorld{t: t, app: f.app, handler: f.handler, dbPath: f.dbPath, db: f.db,
-		owner: dlActor{token: f.ownerToken, accountID: f.ownerAccountID, deviceID: f.ownerDeviceID, pub: f.ownerKey.Public().(ed25519.PublicKey), priv: f.ownerKey}}
+		owner: dlActor{token: f.ownerToken, accountID: f.ownerAccountID, deviceID: f.ownerDeviceID, pub: f.ownerKey.PublicKey(), priv: f.ownerKey}}
 	bob := w.registerMember("bob", false)
 	conversationID := createConversation(t, f.handler, f.ownerToken)
 	addMember(t, f.handler, f.ownerToken, conversationID, bob.accountID)
@@ -92,7 +92,7 @@ func TestRecoveryVersionNotifiesGroupCoordinatorOnce(t *testing.T) {
 	}
 
 	recoverySign := func(key ed25519.PrivateKey) []byte {
-		return devicelist.Sign(dlBodyAfter(w.owner.accountID, w.chain[len(w.chain)-1], t, devicelist.ChangeRecovery, []devicelist.Entry{recovered.entry()}, listPub), devicelist.SignerRecoveryKey, "", key)
+		return devicelist.Sign(dlBodyAfter(w.owner.accountID, w.chain[len(w.chain)-1], t, devicelist.ChangeRecovery, []devicelist.Entry{recovered.entry()}, listPub), devicelist.SignerRecoveryKey, "", recoverySigner(key))
 	}
 	_, wrongKey, _ := ed25519.GenerateKey(rand.Reader)
 	if status, body := w.post(recovered.token, recoverySign(wrongKey)); status != http.StatusBadRequest {

@@ -35,6 +35,7 @@ if grep -Eq '^openmls[[:space:]]*=' "$ROOT/crypto/rust/Cargo.toml"; then
   check_notice "rand_core"
   check_notice "getrandom"
   check_notice "x25519-dalek"
+  check_notice "ml-dsa"
 fi
 
 if grep -Eq '^[[:space:]]+flutter_secure_storage:' "$ROOT/mobile/pubspec.yaml"; then

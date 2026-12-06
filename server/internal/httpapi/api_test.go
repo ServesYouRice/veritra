@@ -3,7 +3,6 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -25,6 +24,7 @@ import (
 
 	"private-messenger/server/internal/app"
 	"private-messenger/server/internal/config"
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/mlswire/mlswiretest"
 	"private-messenger/server/internal/storage/storagetest"
 )
@@ -550,7 +550,7 @@ func TestDeviceLinkingFlowRequiresExistingDeviceApproval(t *testing.T) {
 	if err := json.Unmarshal(response, &created); err != nil {
 		t.Fatalf("decode device link: %v", err)
 	}
-	if created.DeviceLink.ID == "" || created.DeviceLink.Code == "" || created.DeviceLink.ProtocolVersion == "" || len(created.DeviceLink.LinkNonce) != 32 || len(created.DeviceLink.ExistingSigningKey) != 32 {
+	if created.DeviceLink.ID == "" || created.DeviceLink.Code == "" || created.DeviceLink.ProtocolVersion == "" || len(created.DeviceLink.LinkNonce) != 32 || len(created.DeviceLink.ExistingSigningKey) != devicesig.PublicKeySize {
 		t.Fatalf("created link missing fields: %s", response)
 	}
 
@@ -1130,7 +1130,7 @@ type testEnrollment struct {
 	DeviceID           string `json:"device_id"`
 	Challenge          []byte `json:"challenge"`
 	SigningKey         []byte
-	PrivateKey         ed25519.PrivateKey
+	PrivateKey         devicesig.Signer
 	ProtocolVersion    string `json:"protocol_version"`
 	LinkNonce          []byte `json:"link_nonce"`
 	ExistingDeviceID   string `json:"existing_device_id"`
@@ -1155,13 +1155,20 @@ func reserveEnrollment(t *testing.T, handler http.Handler, path, inviteCode stri
 	if err := json.Unmarshal(response, &enrollment); err != nil {
 		t.Fatalf("decode enrollment: %v", err)
 	}
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatalf("generate enrollment key: %v", err)
-	}
-	enrollment.SigningKey = publicKey
-	enrollment.PrivateKey = privateKey
+	enrollment.PrivateKey = newTestDeviceSigner(t)
+	enrollment.SigningKey = enrollment.PrivateKey.PublicKey()
 	return enrollment
+}
+
+// newTestDeviceSigner is a fresh device signing key: ML-DSA-87, the MLS
+// credential key since D145.
+func newTestDeviceSigner(t testing.TB) devicesig.Signer {
+	t.Helper()
+	var seed [devicesig.SeedSize]byte
+	if _, err := rand.Read(seed[:]); err != nil {
+		t.Fatalf("generate device key: %v", err)
+	}
+	return devicesig.NewSigner(seed)
 }
 
 func addEnrollmentProof(body map[string]interface{}, enrollment testEnrollment) {
@@ -1179,8 +1186,7 @@ func addEnrollmentProof(body map[string]interface{}, enrollment testEnrollment) 
 	}
 	body["enrollment_reservation_id"] = enrollment.ID
 	body["signing_key"] = enrollment.SigningKey
-	body["challenge_signature"] = ed25519.Sign(
-		enrollment.PrivateKey,
+	body["challenge_signature"] = enrollment.PrivateKey.Sign(
 		enrollmentProofMessageForTest(
 			enrollment.Challenge,
 			enrollment.SigningKey,

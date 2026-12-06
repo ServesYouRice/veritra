@@ -2,7 +2,6 @@ package c7vector
 
 import (
 	"bytes"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"testing"
@@ -48,7 +47,7 @@ func TestHistorySyncVector(t *testing.T) {
 	sealed := unhex(t, out.Sealed)
 	n := len(in.Channels)
 	padded := 256 * ((512 + 128*n + 255) / 256)
-	if len(sealed) != out.Length || len(sealed) != padded+124+700*n {
+	if len(sealed) != out.Length || len(sealed) != padded+body0Framing+slotBytes*n {
 		t.Fatal("history_sync length")
 	}
 	sum := sha256.Sum256(sealed)
@@ -65,12 +64,12 @@ func TestHistorySyncVector(t *testing.T) {
 	if hex.EncodeToString(aad) != out.AAD {
 		t.Fatal("aad")
 	}
-	split := padded + 124
+	split := padded + body0Framing
 	if split != out.Body0Length {
 		t.Fatal("body0 length")
 	}
 	body0 := open(t, unhex(t, in.BodyKey), aad, sealed[:split])
-	sig, vap1 := body0[:64], body0[64:]
+	sig, vap1 := body0[:sigBytes], body0[sigBytes:]
 	if hex.EncodeToString(vap1) != out.VAP1 || !bytes.HasPrefix(vap1, []byte("VAP1")) {
 		t.Fatal("body0 VAP1")
 	}
@@ -80,27 +79,27 @@ func TestHistorySyncVector(t *testing.T) {
 	if hex.EncodeToString(fields) != out.SignedFields || hex.EncodeToString(sig) != out.Signature {
 		t.Fatal("post signature fields")
 	}
-	if !ed25519.Verify(unhex(t, out.PublicKey), concat([]byte("veritra-c7-post-sig-v1"), fields), sig) {
+	if !verify(unhex(t, out.PublicKey), concat([]byte("veritra-c7-post-sig-v1"), fields), sig) {
 		t.Fatal("post signature")
 	}
 
 	// Each slot opens under HKDF(key_c, slot label, its own binding), and Go's
-	// own seal with the stated nonce gives the same 700 bytes.
+	// own seal with the stated nonce gives the same 5308 bytes.
 	for i, c := range in.Channels {
-		slot := sealed[split+700*i : split+700*(i+1)]
+		slot := sealed[split+slotBytes*i : split+slotBytes*(i+1)]
 		info := concat(lp(in.Community), lp(c.ID), lp(in.Sender), lp(in.Action))
 		slotKey := derive(t, unhex(t, c.Key), "veritra-c7-slot-v1", info)
 		if hex.EncodeToString(slotKey) != c.SlotKey {
 			t.Fatalf("slot key %d", i)
 		}
 		plain := unhex(t, c.SlotPlain)
-		if len(plain) != 640 || !bytes.Equal(open(t, slotKey, aad, slot), plain) {
+		if len(plain) != recordBytes+128 || !bytes.Equal(open(t, slotKey, aad, slot), plain) {
 			t.Fatalf("slot %d", i)
 		}
 		if !bytes.Equal(seal(t, slotKey, unhex(t, c.SlotNonce), aad, plain), slot) {
 			t.Fatalf("slot bytes %d", i)
 		}
-		entry := plain[512:]
+		entry := plain[recordBytes:]
 		if bytes.Equal(entry, make([]byte, 128)) {
 			if !bytes.Equal(plain[:512], make([]byte, 512)) {
 				t.Fatalf("a zero entry with a head %d", i)

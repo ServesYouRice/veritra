@@ -2385,7 +2385,7 @@ class ApiClient {
           for (final keyPackage in keyPackages)
             <String, Object?>{
               'key_package': base64Encode(keyPackage),
-              'ciphersuite': 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519',
+              'ciphersuite': 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
               'expires_at': expiresAt,
             },
         ],

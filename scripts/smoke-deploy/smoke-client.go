@@ -882,7 +882,7 @@ func enrollmentProof(challenge, signingKey, keyPackage []byte) []byte {
 
 // syntheticKeyPackage is an RFC 9420 KeyPackage with random keys and random
 // bytes for both signatures. The server parses key packages structurally
-// (version mls10, suite 0x0001, key and signature sizes, a basic
+// (version mls10, suite 0x0906 since D145, key and signature sizes, a basic
 // credential, a key_package leaf, no trailing bytes) but verifies no
 // signature, so this passes; no MLS client would accept it. It mirrors
 // server/internal/mlswire/mlswiretest.KeyPackage, kept here because this
@@ -906,24 +906,24 @@ func syntheticKeyPackage() []byte {
 		identity = binary.BigEndian.AppendUint16(identity, uint16(len(part)))
 		identity = append(identity, part...)
 	}
-	b := []byte{0x00, 0x01, 0x00, 0x01} // version mls10, cipher suite 0x0001
-	b = vector(b, random(32))           // init_key
-	b = vector(b, random(32))           // leaf encryption_key
-	b = vector(b, random(32))           // leaf signature_key
+	b := []byte{0x00, 0x01, 0x09, 0x06} // version mls10, cipher suite 0x0906 (D145)
+	b = vector(b, random(1568))         // init_key (ML-KEM-1024)
+	b = vector(b, random(1568))         // leaf encryption_key (ML-KEM-1024)
+	b = vector(b, random(2592))         // leaf signature_key (ML-DSA-87)
 	b = append(b, 0x00, 0x01)           // basic credential
 	b = vector(b, identity)
-	b = vector(b, []byte{0x00, 0x01})                         // versions
-	b = vector(b, []byte{0x00, 0x01, 0x00, 0x02, 0x00, 0x03}) // cipher suites
-	b = vector(b, nil)                                        // extensions
-	b = vector(b, nil)                                        // proposals
-	b = vector(b, []byte{0x00, 0x01})                         // credentials
-	b = append(b, 0x01)                                       // leaf_node_source key_package
-	b = binary.BigEndian.AppendUint64(b, 0)                   // not_before
-	b = binary.BigEndian.AppendUint64(b, 1<<62)               // not_after
-	b = vector(b, nil)                                        // leaf extensions
-	b = vector(b, random(64))                                 // leaf signature
-	b = vector(b, nil)                                        // key package extensions
-	return vector(b, random(64))                              // signature
+	b = vector(b, []byte{0x00, 0x01})           // versions
+	b = vector(b, []byte{0x09, 0x06})           // cipher suites
+	b = vector(b, nil)                          // extensions
+	b = vector(b, nil)                          // proposals
+	b = vector(b, []byte{0x00, 0x01})           // credentials
+	b = append(b, 0x01)                         // leaf_node_source key_package
+	b = binary.BigEndian.AppendUint64(b, 0)     // not_before
+	b = binary.BigEndian.AppendUint64(b, 1<<62) // not_after
+	b = vector(b, nil)                          // leaf extensions
+	b = vector(b, random(4627))                 // leaf signature (ML-DSA-87 size)
+	b = vector(b, nil)                          // key package extensions
+	return vector(b, random(4627))              // signature (ML-DSA-87 size)
 }
 
 // throttled paces reads to rate bytes per second, like a slow uplink.
