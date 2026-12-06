@@ -1345,7 +1345,7 @@ The crypto surface (ABI v5, payload semantics, local schema v7) froze after
 Stage 1. Every later change is listed here for the G25 reviewer.
 
 - **Post-quantum MLS only (2026-12-06, owner decision D145, supersedes
-  D62; crypto ABI 29, server migrations 0097 and 0098, mobile local schema
+  D62; crypto ABI 29, server migrations 0098 and 0099, mobile local schema
   45):** every group uses `MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87`
   (0x0906, OpenMLS feature `draft-ietf-mls-pq-ciphersuites`) and no other
   suite; there is no switch. Key packages, Welcomes and groups of any other
@@ -1388,6 +1388,19 @@ Stage 1. Every later change is listed here for the G25 reviewer.
       `c7-primitives-v2.json`, `c7-move-v2.json`, `c7-sync-v2.json`,
       `c7-ordering-v2.json` replace v1 (generators renamed with them).
     - B6 join signature: ML-DSA-87; vector `b6-media-v2.json` (v1 gone).
+    - M6 service sign-in **version 2** (merged from main with the phase-3
+      SDK, D139): label `veritra-service-auth-v2`, a 4627-byte ML-DSA-87
+      signature by the device's credential key, checked by
+      `device_sig::verify` in Rust and `devicesig` in Go; version 1
+      (Ed25519) is refused. Vector `service-auth-v2.json` replaces v1 (M6
+      entry below). The SDK writes keyed membership change lists as
+      version 3 and L1 genesis lists as format 3, and publishes key
+      packages of suite 0x0906; its shared vector
+      `sdk/vectors/membership-changes-v2.json` replaces v1 (cases
+      `keyed_add_v3` and `remove_only_v3`; the version 1 cases, the VAP1
+      and commit-bundle vectors are unchanged), written by its generator
+      (`VERITRA_WRITE_SDK_VECTORS=1 cargo test --locked -p veritra_sdk
+      --test vectors`) and read by `mobile/test/sdk_vectors_test.dart`.
     - K2 control frames **version 2** (`PK2Q`/`PK2R` 0x02): 2592-byte keys
       in the link context, a 4627-byte enrollment-proof signature
       (result 7 + 4627 + 32 bytes). Version 1 is refused.
@@ -1429,7 +1442,7 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     An application message costs 4,924 to 4,927 bytes over its plaintext
     (one ML-DSA-87 signature and framing; 312 before). From these:
     commit and Welcome 16 MiB (`MAX_HANDSHAKE_BYTES`, server
-    `MaxMLSHandshake` and migration 0098's column CHECK; was 4 MiB);
+    `MaxMLSHandshake` and migration 0099's column CHECK; was 4 MiB);
     keyed changes 16 MiB; MLS ciphertext 1 MiB + 8 KiB (was + 4 KiB);
     group record 128 MiB with 64 MiB per value (was 32 and 4); change set
     256 MiB (was 128); the app's largest sendable plaintext 729,088 bytes
@@ -1448,13 +1461,16 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     a supported shape yet. Key packages stay under the 48 KiB cap (16 KiB
     bucket). CPU at 100 members: bulk add 2.2 s, join 126 ms, update 45 ms,
     encrypt 12 ms, decrypt 9 ms.
-  - **Server.** Migration 0097 widens every device signing-key column to
+  - **Server.** Migration 0098 widens every device signing-key column to
     2592 bytes and every device-signature column to 4627, follows the L1
     statement cap, and refuses (rolls back) a database that still holds a
     classical device key, a signature by one or a device-list statement
-    older than format 3. Migration 0098 rebuilds `conversation_mls_messages`
+    older than format 3. Migration 0099 rebuilds `conversation_mls_messages`
     (and the two revocation tables that point at it) for the 16 MiB payload
-    CHECK, keeping rows and the 0096 evidence trigger.
+    CHECK, keeping rows and the 0096 evidence trigger. (Built as 0097 and
+    0098 on this branch; renumbered when main's 0097, the M6 service
+    accounts, was merged first. They run after it, so 0098's classical-key
+    refusal also covers service devices.)
   - **App.** Local schema 45 rebuilds the device-list pins, leaf verdicts
     and invite anchors for 2592-byte keys and 56 KiB statements; their
     Ed25519-era rows are not copied. A sealed state of format 2 or 3 from
@@ -1514,27 +1530,42 @@ Stage 1. Every later change is listed here for the G25 reviewer.
   the explicit 0.9 lists, because their meaning changed in OpenMLS.
 
 - **M6 service sign-in signer (2026-12-05, D139; no C ABI change, ABI stays
-  28; no payload, migration or local schema change; one new vector):** the
+  28; no payload, migration or local schema change; one new vector; moved
+  to ML-DSA-87 and version 2 by D145 on 2026-12-06):** the
   phase-3 SDK needs a service-account device to answer a server sign-in
   challenge, and the core had no raw-challenge signer (sdk.md §5). Added
   `crypto/rust/src/service_auth.rs` and `MlsDevice::sign_service_challenge`.
-  - **Message.** `"veritra-service-auth-v1" | u16 len(challenge) | challenge
+  - **Message.** `"veritra-service-auth-v2" | u16 len(challenge) | challenge
     | u16 len(account_id) | account_id | u16 len(device_id) | device_id`
     (big-endian lengths; challenge 16 to 256 bytes; ids 1 to 128 bytes; the
     ids are this device's own, taken from the device, never from the caller).
-  - **Key.** The device's MLS credential Ed25519 key, which the server holds
-    from the enrollment proof. The prefix cannot start an RFC 9420
-    SignContent, the enrollment proof, or any C7 or L1 signing input, so the
-    server cannot turn a challenge into any other signature this key makes.
+    Version 2 since D145 (2026-12-06); version 1 was the same layout under
+    `veritra-service-auth-v1`, signed with Ed25519, and is refused: no code
+    builds it, and its signature has the wrong length and label.
+  - **Key.** The device's MLS credential key, which the server holds from
+    the enrollment proof: ML-DSA-87 since D145 (2592-byte key, 4627-byte
+    deterministic signature, pure, empty context; was Ed25519). The prefix
+    cannot start an RFC 9420 SignContent, the enrollment proof, or any C7 or
+    L1 signing input, so the server cannot turn a challenge into any other
+    signature this key makes.
   - **Surface.** A Rust method only, for `veritra_sdk` which links the core as
-    a library; not in the C ABI, so the app cannot call it. Rust checks use
-    strict Ed25519 (`service_auth::verify`, dalek `verify_strict`); the
-    server uses Go's `crypto/ed25519`, which is not strict (it accepts
-    small-order public keys). Only someone holding a one-time enrolment code
-    chooses a service device's key, so this is listed for G25, not fixed
-    with a new dependency now.
-  - **Vector.** `testing/vectors/service-auth-v1.json` (RFC 8032 test-1
-    secret), checked by `service_auth::tests` and the Go service-auth tests.
+    a library; not in the C ABI, so the app cannot call it (the ABI stays
+    29). Rust checks with `service_auth::verify`, which is
+    `device_sig::verify` (crate `ml-dsa`) after exact length checks; the
+    server checks with `serviceauth.Verify`, which is `devicesig.Verify`
+    (circl `mldsa87`) after the same checks. The Ed25519-era caveat (Go's
+    `crypto/ed25519` is not strict) is gone with Ed25519: ML-DSA-87 has no
+    small-order or non-canonical key class to accept.
+  - **Vector.** `testing/vectors/service-auth-v2.json` (replaces v1):
+    seed 0x40..0x5f, the message, key and signature, and the same key's
+    signature over the v1 message, which both verifiers must refuse.
+    Written by its generator, `service_auth::tests::print_vector` in
+    `crypto/rust` (`cargo test --locked --lib
+    service_auth::tests::print_vector -- --ignored --nocapture`, the
+    printed JSON object kept), on 2026-12-06. Checked by
+    `service_auth::tests` and by the Go service-auth tests, where circl,
+    which shares no code with the Rust `ml-dsa` crate, derives the same
+    key from the seed and makes the same signature byte for byte.
   - **Review.** Listed under "Required review surface" in
     `docs/security-review.md` with the rest of the SDK (D139).
   - **Residual (G25): a revoked bot device stays on its L1 list.** Only a

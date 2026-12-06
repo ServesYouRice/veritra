@@ -414,11 +414,12 @@ byte fields are standard base64; times are RFC 3339.
 | `PATCH /api/v1/service-accounts/{id}/status` | its owner, or an instance owner or admin; recent auth | `{"status":"suspended"\|"active"}` | 200 `{"account_id","status"}`; suspending ends its tokens; 404 `not_found` to any other person, the same as for an id that is no service account |
 | `DELETE /api/v1/service-accounts/{id}/devices/{device_id}` | its owner, or an instance owner or admin; recent auth | none | 204; revoked exactly as `DELETE /api/v1/devices/{id}` (event, MLS removals queued, sockets closed); 404 `not_found` to any other person, as above |
 
-The signed message is `"veritra-service-auth-v1"`, then the challenge, the
+The signed message is `"veritra-service-auth-v2"`, then the challenge, the
 account id and the device id, each after its length as a big-endian u16
 (docs/crypto.md, "M6 service sign-in signer"; vector
-`testing/vectors/service-auth-v1.json`), signed with the Ed25519 key the
-device enrolled as `signing_key`. A failed try spends the challenge.
+`testing/vectors/service-auth-v2.json`), signed with the ML-DSA-87 key the
+device enrolled as `signing_key` (D145: a 4627-byte signature; a v1 or
+Ed25519 answer is refused). A failed try spends the challenge.
 
 A device is issued at most 30 challenges a minute; past that, the route
 answers with the decoy shape and stores nothing, so asking for challenges
@@ -532,9 +533,12 @@ indexes. Across a non-additive migration there are two ways back, and only
 two: roll forward with a fixed release, or stop the server, restore the
 backup taken before the upgrade, and start the binary that wrote it, together.
 Migrations 0092 (device list table rebuilt), 0094 (invite codes hashed,
-column renamed) and 0097 (service accounts: enrollment reservations
+column renamed), 0097 (service accounts: enrollment reservations
 rebuilt; an older binary would also read a live service token as an
-unscoped session) are such contract steps: going back from a release that
+unscoped session), and 0098 and 0099 (D145: device-key, device-list,
+invite, recovery, device-link and MLS message tables rebuilt for
+post-quantum sizes; 0098 refuses a database with classical device keys)
+are such contract steps: going back from a release that
 has any of them to one that does not is roll forward or restore, never a
 revert. The `database_schema_newer_than_binary` warning names what the older
 binary does not know; its `/readyz` passes regardless, so health checks do

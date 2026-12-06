@@ -139,7 +139,7 @@ list_hash(v)   = SHA-256("veritra-l1-device-list-hash-v1" | body)
   56 KiB. Formats 1 and 2 (Ed25519 device keys) are refused as malformed;
   no chain written in them is kept (`docs/demo.md` resets demo data).
   Vectors: `testing/vectors/l1-device-list-v3.json` and
-  `l1-device-list-frank-v3.json`; server migration 0097. The rest of this
+  `l1-device-list-frank-v3.json`; server migration 0098. The rest of this
   section describes formats 1 and 2 as built; their rules hold in format 3.
 - **Format 2 (L2-3, crypto ABI 26).** Adds each device's X25519
   franking key, the key a sealed message's owner-only tags use
