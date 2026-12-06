@@ -538,7 +538,14 @@ rebuilt; an older binary would also read a live service token as an
 unscoped session), and 0098 and 0099 (D145: device-key, device-list,
 invite, recovery, device-link and MLS message tables rebuilt for
 post-quantum sizes; 0098 refuses a database with classical device keys)
-are such contract steps: going back from a release that
+are such contract steps. When 0098 refuses (the server does not start and
+names the migration), the database still holds pre-D145 accounts: their
+classical keys cannot be converted, so there is no in-place upgrade. Stop,
+keep the backup, and either restore it with the previous release or start
+over with an empty database; every app must then start fresh too
+(`docs/demo.md`, section 1, describes the same reset for the demo). The
+refusal changes nothing, so retrying it with the same data fails the same
+way. Going back from a release that
 has any of them to one that does not is roll forward or restore, never a
 revert. The `database_schema_newer_than_binary` warning names what the older
 binary does not know; its `/readyz` passes regardless, so health checks do

@@ -85,6 +85,12 @@ class ApiClient {
   /// under 1 KiB. Pages of them shrink like other ciphertext pages.
   static const _maxMlsResponseBytes = 24 * 1024 * 1024;
 
+  /// Cap for the C7 former-member key list: up to 5000 rows (the server's
+  /// formerMemberKeyLimit), each a 2592-byte ML-DSA-87 key since D145
+  /// (3456 bytes as base64) plus two ids and a flag, so at most about
+  /// 18.5 MB; it was under 1 MB with 32-byte keys.
+  static const _maxFormerMemberKeysResponseBytes = 24 * 1024 * 1024;
+
   /// Most devices one key package claim names. A post-quantum key package
   /// is 16 KiB (D145; the server takes up to 48 KiB), so a claim reply is
   /// read up to [_maxCiphertextResponseBytes]: 200 packages at the server's
@@ -2101,6 +2107,7 @@ class ApiClient {
       '/api/v1/conversations/${Uri.encodeComponent(conversationId)}'
           '/former-member-keys',
       token: token,
+      maxResponseBytes: _maxFormerMemberKeysResponseBytes,
     );
     return _decode(
       () => (json['devices'] as List)

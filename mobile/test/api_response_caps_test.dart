@@ -231,6 +231,36 @@ void main() {
     });
   });
 
+  group('formerMemberKeys', () {
+    Map<String, Object?> keys(int count, int keyBytes) => <String, Object?>{
+          'devices': <Object?>[
+            for (var i = 0; i < count; i++)
+              <String, Object?>{
+                'device_id': 'dev_${'0' * 26}${i.toString().padLeft(4, '0')}',
+                'account_id': 'acct_${'0' * 25}${i.toString().padLeft(4, '0')}',
+                'signing_key': base64Encode(List<int>.filled(keyBytes, 7)),
+                'revoked': false,
+              },
+          ],
+        };
+
+    test('the server maximum of 5000 post-quantum keys fits', () async {
+      // About 18 MB: far above the 2 MiB JSON cap (D145).
+      final (client, _) =
+          await _client((_) => keys(5000, deviceSigningKeyBytes));
+      final rows = await client.formerMemberKeys('token', 'conv_1');
+      expect(rows, hasLength(5000));
+    });
+
+    test('a reply above its cap still fails', () async {
+      final (client, _) = await _client((_) => keys(5000, 6 * 1024));
+      await expectLater(
+        client.formerMemberKeys('token', 'conv_1'),
+        throwsA(isA<ApiResponseTooLargeException>()),
+      );
+    });
+  });
+
   group('claimDeviceKeyPackages', () {
     /// Answers each claim with one [packageBytes] key package per named
     /// device and records the device ids of each request.
