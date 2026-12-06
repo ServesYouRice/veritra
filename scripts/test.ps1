@@ -59,7 +59,7 @@ if (Get-Command cargo -ErrorAction SilentlyContinue) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
   } finally { Pop-Location }
 } else {
-  docker run --rm -v "${Root}:/workspace" -w /workspace/crypto/rust rust:1.94@sha256:652612f07bfbbdfa3af34761c1e435094c00dde4a98036132fca28c7bb2b165c cargo test
+  docker run --rm -v "${Root}:/workspace" -w /workspace/crypto/rust rust:1.94.0@sha256:f17e723020f87c1b4ac4ff6d73c9dfbb7d5cb978754c76641e47337d65f61e12 cargo test
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
