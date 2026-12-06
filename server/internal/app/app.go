@@ -43,9 +43,11 @@ type App struct {
 	Push         push.Provider
 	limiter      *rateLimiter
 	loginBackoff *httpapi.LoginBackoff
-	metrics      *httpMetrics
-	ready        atomic.Bool
-	budget       *admission.Budget
+	// serviceLimits is the per-device bucket of service tokens (M6).
+	serviceLimits *httpapi.ServiceRateLimiter
+	metrics       *httpMetrics
+	ready         atomic.Bool
+	budget        *admission.Budget
 	// lowDisk is set by the capacity sampler when diskLow.
 	lowDisk  atomic.Bool
 	inflight atomic.Int64
@@ -228,9 +230,11 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 		Push:         pushProvider,
 		limiter:      limiter,
 		loginBackoff: loginBackoff,
-		metrics:      metrics,
-		budget:       newBudget(store.Limits(), store.AdmissionCounters()),
-		Log:          logger,
+		serviceLimits: httpapi.NewServiceRateLimiter(cfg.RateLimits.WithDefaults().ServiceDevicePerMinute,
+			cfg.RateLimits.WithDefaults().ServiceDeviceBurst),
+		metrics: metrics,
+		budget:  newBudget(store.Limits(), store.AdmissionCounters()),
+		Log:     logger,
 	}
 	metrics.lowDisk = application.lowDisk.Load
 	application.shutdownBudget = ShutdownBudget
@@ -254,7 +258,8 @@ func (a *App) Handler() http.Handler {
 	}
 	api := &httpapi.API{Store: a.Store, Hub: a.Hub, Blobs: a.Blobs, Push: a.Push, PushProviders: pushProviders, VAPIDPublicKey: a.Config.VAPIDPublicKey, TURNURLs: a.Config.TURNURLs, TURNSharedSecret: a.Config.TURNSharedSecret, RoomMedia: roomMedia(a.Config), Log: a.Log, SetupToken: a.Config.SetupToken, DefaultInstanceName: a.Config.InstanceName, PasswordCost: a.Config.PasswordCost, Messages: messaging.New(a.Store), ClientIdentities: a.limiter.clientIdentities, LoginBackoff: a.loginBackoff, Ready: a.ready.Load,
 		Budget: a.budget, Admission: a.Store.AdmissionCounters(), LowDisk: a.lowDisk.Load, MaxAttachmentBytes: a.Store.Limits().AttachmentBytes,
-		ScopedSync: a.Config.ScopedSync, C7History: a.Config.C7History, SealedSender: a.Config.SealedSender, SealedTokensPerDay: a.Config.SealedTokensPerDay, PublicOrigin: a.Config.PublicOrigin, RecoveryActiveWindow: a.Config.RecoveryActiveWindow, RecoveryWait: a.Config.RecoveryWait}
+		ScopedSync: a.Config.ScopedSync, C7History: a.Config.C7History, SealedSender: a.Config.SealedSender, SealedTokensPerDay: a.Config.SealedTokensPerDay, PublicOrigin: a.Config.PublicOrigin, RecoveryActiveWindow: a.Config.RecoveryActiveWindow, RecoveryWait: a.Config.RecoveryWait,
+		ServiceLimits: a.serviceLimits}
 	if a.Config.Attestation != "" {
 		provider, err := attest.New(a.Config.Attestation)
 		if err == nil {

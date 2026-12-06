@@ -63,6 +63,21 @@ if (Get-Command cargo -ErrorAction SilentlyContinue) {
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
+# The phase-3 SDK workspace (D139): lock drift check and tests.
+if (Get-Command cargo -ErrorAction SilentlyContinue) {
+  Push-Location $Root
+  try {
+    python scripts/check-sdk-lock_test.py
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    python scripts/check-sdk-lock.py
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    cargo test --workspace --locked
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    cargo test --workspace --locked --features veritra_sdk/unreviewed-demo
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  } finally { Pop-Location }
+}
+
 if (Get-Command flutter -ErrorAction SilentlyContinue) {
   Push-Location (Join-Path $Root "mobile")
   try {

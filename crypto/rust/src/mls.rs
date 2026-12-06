@@ -1042,6 +1042,19 @@ impl MlsDevice {
         self.frank_secret.as_bytes()
     }
 
+    /// M6 (D139): signs the server's service sign-in `challenge` with this
+    /// device's credential key, over the domain-separated message of
+    /// [`crate::service_auth::message`], which binds this device's account
+    /// and device IDs. Not exported through the C ABI: only the SDK, which
+    /// links this crate as a library, calls it.
+    pub fn sign_service_challenge(&self, challenge: &[u8]) -> Result<Vec<u8>, MlsError> {
+        let input = crate::service_auth::message(challenge, &self.account_id, &self.device_id)
+            .map_err(|_| MlsError::InvalidMessage)?;
+        self.signer
+            .sign(&input)
+            .map_err(|_| MlsError::GroupOperation)
+    }
+
     /// C7 (ABI 13): signs `domain | message` with this device's credential
     /// key. `domain` must be one of [`c7::SIGN_DOMAINS`].
     pub fn c7_sign(&self, domain: &[u8], message: &[u8]) -> Result<Vec<u8>, MlsError> {

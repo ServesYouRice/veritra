@@ -614,6 +614,8 @@
   "roleAdmin": "Администратор",
   "roleModerator": "Модератор",
   "roleMember": "Члан",
+  "memberServiceLabel": "Сервис",
+  "senderServiceLabel": "{name} (сервис)",
   "detailsYou": "Ви",
   "detailsJoined": "Члан од {date}",
   "detailsRemoveMember": "Уклони {label}",

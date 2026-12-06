@@ -22,6 +22,12 @@ else
   docker run --rm -v "$ROOT:/workspace" -w /workspace/crypto/rust rust:1.94.0@sha256:f17e723020f87c1b4ac4ff6d73c9dfbb7d5cb978754c76641e47337d65f61e12 sh -c 'rustup component add rustfmt clippy >/dev/null && cargo fmt --check && cargo clippy --all-targets -- -D warnings'
 fi
 
+if command -v cargo >/dev/null 2>&1; then
+  sh "$ROOT/scripts/check-sdk.sh" lint
+else
+  docker run --rm -v "$ROOT:/workspace" -w /workspace rust:1.94.0@sha256:f17e723020f87c1b4ac4ff6d73c9dfbb7d5cb978754c76641e47337d65f61e12 sh -c 'rustup component add rustfmt clippy >/dev/null && sh scripts/check-sdk.sh lint'
+fi
+
 if command -v flutter >/dev/null 2>&1; then
   (cd "$ROOT/mobile" && flutter pub get --enforce-lockfile && flutter analyze && dart format --set-exit-if-changed .)
 else

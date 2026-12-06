@@ -37,6 +37,19 @@ if (Get-Command cargo -ErrorAction SilentlyContinue) {
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
+# The phase-3 SDK workspace (D139).
+if (Get-Command cargo -ErrorAction SilentlyContinue) {
+  Push-Location $Root
+  try {
+    cargo fmt --all --check
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    cargo clippy --workspace --all-targets --locked --features veritra_sdk/unreviewed-demo -- -D warnings
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+  } finally { Pop-Location }
+}
+
 if (Get-Command flutter -ErrorAction SilentlyContinue) {
   Push-Location (Join-Path $Root "mobile")
   try {

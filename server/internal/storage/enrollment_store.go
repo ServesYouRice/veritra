@@ -68,6 +68,13 @@ func (s *Store) createEnrollmentReservation(ctx context.Context, kind string, in
 // createEnrollmentReservationFor reserves an enrollment for accountID: a new
 // id for owner and register, an existing (or decoy) id for recovery.
 func (s *Store) createEnrollmentReservationFor(ctx context.Context, kind string, inviteID *string, accountID string) (EnrollmentReservation, error) {
+	return s.createEnrollmentReservationWith(ctx, kind, inviteID, nil, accountID)
+}
+
+// createEnrollmentReservationWith is createEnrollmentReservationFor that
+// also binds a 'service' reservation to the service enrollment code that
+// allowed it (M6).
+func (s *Store) createEnrollmentReservationWith(ctx context.Context, kind string, inviteID, serviceEnrollmentID *string, accountID string) (EnrollmentReservation, error) {
 	id, err := domain.NewID("enroll")
 	if err != nil {
 		return EnrollmentReservation{}, err
@@ -83,12 +90,23 @@ func (s *Store) createEnrollmentReservationFor(ctx context.Context, kind string,
 	challenge := encodeEnrollmentChallenge(id, accountID, deviceID, nonce)
 	now := time.Now().UTC()
 	expiresAt := now.Add(enrollmentLifetime)
-	_, err = s.db.ExecContext(ctx, `
+	// service_enrollment_id (migration 0097) is named only for a service
+	// reservation, so the other kinds insert the columns every schema has.
+	if serviceEnrollmentID != nil {
+		_, err = s.db.ExecContext(ctx, `
+		INSERT INTO enrollment_reservations(
+		  id, kind, account_id, device_id, invite_id, challenge, created_at, expires_at, service_enrollment_id
+		) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			id, kind, accountID, deviceID, nullableString(inviteID), challenge,
+			formatTime(now), formatTime(expiresAt), *serviceEnrollmentID)
+	} else {
+		_, err = s.db.ExecContext(ctx, `
 		INSERT INTO enrollment_reservations(
 		  id, kind, account_id, device_id, invite_id, challenge, created_at, expires_at
 		) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-		id, kind, accountID, deviceID, nullableString(inviteID), challenge,
-		formatTime(now), formatTime(expiresAt))
+			id, kind, accountID, deviceID, nullableString(inviteID), challenge,
+			formatTime(now), formatTime(expiresAt))
+	}
 	if err != nil {
 		return EnrollmentReservation{}, err
 	}

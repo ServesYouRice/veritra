@@ -13,7 +13,7 @@ func TestRateLimitsDefaultWhenUnset(t *testing.T) {
 	if cfg.RateLimits != (RateLimits{}) {
 		t.Fatalf("unset rate limits = %+v, want zero (defaults applied later)", cfg.RateLimits)
 	}
-	want := RateLimits{AddressPerMinute: 240, AccountPerMinute: 240, SignedInAddressPerMinute: 1200}
+	want := RateLimits{AddressPerMinute: 240, AccountPerMinute: 240, SignedInAddressPerMinute: 1200, ServiceDevicePerMinute: 120, ServiceDeviceBurst: 30}
 	if got := cfg.RateLimits.WithDefaults(); got != want {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
 	}
@@ -23,17 +23,21 @@ func TestRateLimitsParseAndBound(t *testing.T) {
 	t.Setenv("PRIVATE_MESSENGER_RATE_LIMIT_ADDRESS_PER_MINUTE", "120")
 	t.Setenv("PRIVATE_MESSENGER_RATE_LIMIT_ACCOUNT_PER_MINUTE", "300")
 	t.Setenv("PRIVATE_MESSENGER_RATE_LIMIT_SIGNED_IN_ADDRESS_PER_MINUTE", "3000")
+	t.Setenv("PRIVATE_MESSENGER_RATE_LIMIT_SERVICE_DEVICE_PER_MINUTE", "60")
+	t.Setenv("PRIVATE_MESSENGER_RATE_LIMIT_SERVICE_DEVICE_BURST", "5")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := (RateLimits{AddressPerMinute: 120, AccountPerMinute: 300, SignedInAddressPerMinute: 3000}); cfg.RateLimits != want {
+	if want := (RateLimits{AddressPerMinute: 120, AccountPerMinute: 300, SignedInAddressPerMinute: 3000, ServiceDevicePerMinute: 60, ServiceDeviceBurst: 5}); cfg.RateLimits != want {
 		t.Fatalf("rate limits = %+v, want %+v", cfg.RateLimits, want)
 	}
 	for key, value := range map[string]string{
 		"PRIVATE_MESSENGER_RATE_LIMIT_ADDRESS_PER_MINUTE":           "59",
 		"PRIVATE_MESSENGER_RATE_LIMIT_ACCOUNT_PER_MINUTE":           "100001",
 		"PRIVATE_MESSENGER_RATE_LIMIT_SIGNED_IN_ADDRESS_PER_MINUTE": "lots",
+		"PRIVATE_MESSENGER_RATE_LIMIT_SERVICE_DEVICE_PER_MINUTE":    "5",
+		"PRIVATE_MESSENGER_RATE_LIMIT_SERVICE_DEVICE_BURST":         "0",
 	} {
 		t.Run(key, func(t *testing.T) {
 			t.Setenv(key, value)
