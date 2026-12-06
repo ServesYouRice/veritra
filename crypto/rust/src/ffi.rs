@@ -1787,7 +1787,9 @@ pub unsafe extern "C" fn pm_crypto_l2_token_request(
             conversation_id,
             epoch,
             count,
-            &mut rand_core::OsRng,
+            // The OS generator; like rand_core 0.6's `OsRng`, it panics on
+            // an OS failure, which `ffi_call` turns into `PM_CRYPTO_PANIC`.
+            &mut rand_core::UnwrapErr(getrandom::SysRng),
         )
         .map_err(sealed_error)?;
         unsafe { two_outputs(out_state, request.state, out_request, request.request) }

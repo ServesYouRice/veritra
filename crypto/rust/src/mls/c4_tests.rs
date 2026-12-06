@@ -161,12 +161,19 @@ fn key_packages_and_creators_advertise_the_role_extension() {
             ExtensionType::Unknown(crate::b6::CALL_EXTENSION_TYPE),
         ]
     );
-    // Everything else stays OpenMLS's default.
-    let defaults = Capabilities::default();
-    assert_eq!(capabilities.versions(), defaults.versions());
-    assert_eq!(capabilities.ciphersuites(), defaults.ciphersuites());
-    assert_eq!(capabilities.proposals(), defaults.proposals());
-    assert_eq!(capabilities.credentials(), defaults.credentials());
+    // Everything else stays OpenMLS 0.9's default, which OpenMLS 0.10 no
+    // longer fills in by itself (`Capabilities::default()` is now empty).
+    assert_eq!(capabilities.versions(), &[ProtocolVersion::Mls10]);
+    assert_eq!(
+        capabilities.ciphersuites(),
+        &[
+            Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519.into(),
+            Ciphersuite::MLS_128_DHKEMP256_AES128GCM_SHA256_P256.into(),
+            Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519.into(),
+        ]
+    );
+    assert!(capabilities.proposals().is_empty());
+    assert_eq!(capabilities.credentials(), &[CredentialType::Basic]);
 
     // A plain group carries no record and requires nothing, but its
     // creator's leaf still advertises the extension.
@@ -504,7 +511,7 @@ fn two_record_proposals_in_one_commit_never_reach_a_receiver() {
         Some(bundle.into_messages().0.tls_serialize_detached().unwrap())
     });
     let _ = bob.clear_pending_commit(&mut groups[1]);
-    // OpenMLS 0.9.2 refuses two GroupContextExtensions proposals at the
+    // OpenMLS (0.9.2, 0.10.0-rc.1) refuses two GroupContextExtensions proposals at the
     // sender; should a later version build them, the receiver refuses.
     if let Some(commit) = built {
         let carol = &devices[2];
@@ -624,7 +631,7 @@ fn an_update_path_that_drops_the_capability_is_refused() {
         Some(bundle.into_messages().0.tls_serialize_detached().unwrap())
     });
     bob.clear_pending_commit(&mut groups[1]).unwrap();
-    // OpenMLS 0.9.2 refuses it at the sender already (the leaf must keep
+    // OpenMLS (0.9.2, 0.10.0-rc.1) refuses it at the sender already (the leaf must keep
     // the required capability); should a later version build it, the
     // receiver must still refuse it.
     if let Some(commit) = built {
@@ -851,7 +858,7 @@ fn a_welcome_with_an_unrequired_record_is_refused() {
         )
         .map_err(|_| MlsError::GroupOperation)
     });
-    // OpenMLS 0.9.2 lets the creator build it; the joiner must refuse.
+    // OpenMLS (0.9.2, 0.10.0-rc.1) lets the creator build it; the joiner must refuse.
     let mut group = built.expect("OpenMLS builds the group");
     let kp = bob.create_key_package().unwrap();
     let staged = alice

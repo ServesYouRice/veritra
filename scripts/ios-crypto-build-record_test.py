@@ -37,6 +37,22 @@ BAD_RECORDS = {
 }
 
 
+def real_program(tool: str) -> str | None:
+    """The first `tool` on PATH that is a program, not a shell-script wrapper.
+
+    A wrapper (some hosted sessions put one in front of `rm`) calls the next
+    `tool` on PATH, so it breaks once a test cuts PATH down to one folder.
+    """
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        found = shutil.which(tool, path=folder) if folder else None
+        if found is None:
+            continue
+        with open(found, "rb") as handle:
+            if handle.read(2) != b"#!":
+                return found
+    return None
+
+
 class IosCryptoBuildRecordTest(unittest.TestCase):
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
@@ -115,7 +131,7 @@ class IosCryptoBuildRecordTest(unittest.TestCase):
         bin_dir = self.root / "bin-without-python"
         bin_dir.mkdir()
         for tool in ("cp", "mkdir", "rm", "dirname"):
-            found = shutil.which(tool)
+            found = real_program(tool)
             if found is None:
                 self.skipTest(f"{tool} not found")
             os.symlink(found, bin_dir / tool)

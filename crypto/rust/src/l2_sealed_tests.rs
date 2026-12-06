@@ -1,5 +1,7 @@
 use super::*;
-use rand_core::OsRng;
+// The OS generator, as `pm_crypto_l2_token_request` uses it.
+use getrandom::SysRng;
+use rand_core::UnwrapErr;
 use voprf::{BlindedElement, PoprfServer};
 
 fn blinded_elements(request: &[u8]) -> Vec<BlindedElement<Ristretto255>> {
@@ -43,7 +45,7 @@ fn evaluate(server: &PoprfServer<Ristretto255>, request: &[u8], info: &[u8]) -> 
         .unwrap();
     let elements = prepared.prepared_evaluation_elements.collect::<Vec<_>>();
     let result = PoprfServer::<Ristretto255>::batch_blind_evaluate_finish(
-        &mut OsRng,
+        &mut UnwrapErr(SysRng),
         blinded.iter(),
         &elements,
         &prepared.prepared_tweak,
@@ -75,7 +77,7 @@ fn info_layout_is_fixed() {
 fn tokens_round_trip_and_match_the_server_evaluation() {
     let server = server(&[7u8; 32]);
     let pk = public_key(&server);
-    let request = token_request(&pk, b"conv_rt", 20_000, 5, &mut OsRng).unwrap();
+    let request = token_request(&pk, b"conv_rt", 20_000, 5, &mut UnwrapErr(SysRng)).unwrap();
     assert_eq!(request.request.len(), 5 * ELEMENT_BYTES);
     let info = info(b"conv_rt", 20_000).unwrap();
     let response = evaluate(&server, &request.request, &info);
@@ -103,7 +105,7 @@ fn a_wrong_key_info_or_proof_is_refused() {
     let server = server(&[7u8; 32]);
     let other = server_seeded(&[8u8; 32]);
     let pk = public_key(&server);
-    let request = token_request(&pk, b"conv_bad", 1, 2, &mut OsRng).unwrap();
+    let request = token_request(&pk, b"conv_bad", 1, 2, &mut UnwrapErr(SysRng)).unwrap();
     let info = info(b"conv_bad", 1).unwrap();
     // Evaluated under another key (a per-user key the client did not pin).
     let response = evaluate(&other, &request.request, &info);
@@ -156,12 +158,12 @@ fn server_seeded(seed: &[u8]) -> PoprfServer<Ristretto255> {
 #[test]
 fn requests_refuse_bad_arguments() {
     let pk = public_key(&server(&[7u8; 32]));
-    assert!(token_request(&pk, b"c", 1, 0, &mut OsRng).is_err());
-    assert!(token_request(&pk, b"c", 1, MAX_BATCH + 1, &mut OsRng).is_err());
-    assert!(token_request(&pk, b"c", 1, MAX_BATCH, &mut OsRng).is_ok());
-    assert!(token_request(&pk[..31], b"c", 1, 1, &mut OsRng).is_err());
+    assert!(token_request(&pk, b"c", 1, 0, &mut UnwrapErr(SysRng)).is_err());
+    assert!(token_request(&pk, b"c", 1, MAX_BATCH + 1, &mut UnwrapErr(SysRng)).is_err());
+    assert!(token_request(&pk, b"c", 1, MAX_BATCH, &mut UnwrapErr(SysRng)).is_ok());
+    assert!(token_request(&pk[..31], b"c", 1, 1, &mut UnwrapErr(SysRng)).is_err());
     // The identity is not a public key.
-    assert!(token_request(&[0u8; 32], b"c", 1, 1, &mut OsRng).is_err());
+    assert!(token_request(&[0u8; 32], b"c", 1, 1, &mut UnwrapErr(SysRng)).is_err());
     assert!(key_id(&[0u8; 32]).is_err());
 }
 
@@ -258,7 +260,14 @@ fn generate_vector() {
     let pk = public_key(&server);
     let (conversation, epoch) = ("conv_l2_vector", 20_404u32);
     let info = info(conversation.as_bytes(), epoch).unwrap();
-    let request = token_request(&pk, conversation.as_bytes(), epoch, 2, &mut OsRng).unwrap();
+    let request = token_request(
+        &pk,
+        conversation.as_bytes(),
+        epoch,
+        2,
+        &mut UnwrapErr(SysRng),
+    )
+    .unwrap();
     let response = evaluate(&server, &request.request, &info);
     let tokens = token_finalize(&request.state, &response).unwrap();
     let rfc = serde_json::json!({

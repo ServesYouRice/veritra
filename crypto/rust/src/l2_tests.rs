@@ -261,8 +261,7 @@ fn sealed_decrypt_returns_the_mls_sender_whatever_the_transport_says() {
 /// outside `MlsDevice` the way another client could.
 fn foreign_key_package(account: &str, device_id: &str, pad: Option<Extension>) -> Vec<u8> {
     use openmls::prelude::{
-        BasicCredential, Capabilities, Ciphersuite, CredentialWithKey, ExtensionType, Extensions,
-        KeyPackage,
+        BasicCredential, Ciphersuite, CredentialWithKey, ExtensionType, Extensions, KeyPackage,
     };
     use openmls_basic_credential::SignatureKeyPair;
     use tls_codec::Serialize as _;
@@ -278,16 +277,10 @@ fn foreign_key_package(account: &str, device_id: &str, pad: Option<Extension>) -
         credential: BasicCredential::new(identity).into(),
         signature_key: signer.public().into(),
     };
-    let capabilities = Capabilities::new(
-        None,
-        None,
-        Some(&[
-            ExtensionType::Unknown(0xF0C4),
-            ExtensionType::Unknown(PAD_EXTENSION_TYPE),
-        ]),
-        None,
-        None,
-    );
+    let capabilities = crate::mls::capabilities_with(&[
+        ExtensionType::Unknown(0xF0C4),
+        ExtensionType::Unknown(PAD_EXTENSION_TYPE),
+    ]);
     let mut builder = KeyPackage::builder().leaf_node_capabilities(capabilities);
     if let Some(pad) = pad {
         builder = builder.key_package_extensions(Extensions::single(pad).unwrap());

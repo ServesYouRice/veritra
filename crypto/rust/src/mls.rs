@@ -13,6 +13,11 @@ use sha2::{Digest, Sha256, Sha512};
 use tls_codec::{Deserialize as TlsDeserializeTrait, Serialize as TlsSerializeTrait};
 
 mod c4;
+/// OpenMLS 0.9's default leaf capabilities with chosen extensions, for
+/// tests that build key packages the way an earlier build or another
+/// client did.
+#[cfg(test)]
+pub(crate) use c4::capabilities_with;
 mod call_group;
 pub mod leave_proof;
 #[allow(dead_code)]
@@ -843,7 +848,9 @@ impl MlsDevice {
                     c7::KEY_BYTES,
                 )
                 .map_err(|_| MlsError::GroupOperation)?;
-            let secret = tls_codec::SecretVLBytes::new(secret);
+            // OpenMLS 0.10 returns a zeroizing `ExportedSecret`; the one copy
+            // moves straight into the zeroizing buffer the outcome keeps.
+            let secret = tls_codec::SecretVLBytes::new(secret.as_slice().to_vec());
             if secret.as_slice().len() != c7::KEY_BYTES {
                 return Err(MlsError::GroupOperation);
             }
@@ -1073,16 +1080,15 @@ impl MlsDevice {
         if leaves.next().is_some() {
             return Err(MlsError::InvalidIdentity);
         }
-        let secret = tls_codec::SecretVLBytes::new(
-            group
-                .export_secret(
-                    self.provider.crypto(),
-                    crate::b6::EXPORTER_LABEL,
-                    &context,
-                    crate::b6::KEY_BYTES,
-                )
-                .map_err(|_| MlsError::GroupOperation)?,
-        );
+        // A zeroizing `ExportedSecret` (OpenMLS 0.10); it is only borrowed.
+        let secret = group
+            .export_secret(
+                self.provider.crypto(),
+                crate::b6::EXPORTER_LABEL,
+                &context,
+                crate::b6::KEY_BYTES,
+            )
+            .map_err(|_| MlsError::GroupOperation)?;
         crate::b6::sender_key(secret.as_slice(), leaf_index, stream).map_err(|error| match error {
             crate::b6::B6Error::InvalidInput => MlsError::InvalidMessage,
             crate::b6::B6Error::Crypto => MlsError::GroupOperation,
@@ -2106,7 +2112,7 @@ mod tests {
         let package = KeyPackage::builder()
             .leaf_node_capabilities(Capabilities::new(
                 None,
-                None,
+                Some(&[CIPHERSUITE]),
                 None,
                 None,
                 Some(&[CredentialType::Basic, other]),
@@ -2921,6 +2927,8 @@ mod tests {
                 32,
             )
             .unwrap()
+            .as_slice()
+            .to_vec()
     }
 
     fn removal_of<'a>(account: &'a [u8], device: &'a [u8]) -> [MemberIdentity<'a>; 1] {
@@ -3012,7 +3020,9 @@ mod tests {
             .unwrap();
         assert_eq!(
             a0,
-            crate::b6::sender_key(&exported, 0, 0).unwrap().as_slice()
+            crate::b6::sender_key(exported.as_slice(), 0, 0)
+                .unwrap()
+                .as_slice()
         );
         // Per sender and per stream; another call id is refused (ABI 28:
         // the group is bound to one call), and so is a conversation group.

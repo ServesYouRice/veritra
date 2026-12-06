@@ -33,7 +33,7 @@ if (Get-Command cargo -ErrorAction SilentlyContinue) {
   } finally { Pop-Location }
 } else {
   $RustLintCommand = 'rustup component add rustfmt clippy >/dev/null && cargo fmt --check && cargo clippy --all-targets -- -D warnings'
-  docker run --rm -v "${Root}:/workspace" -w /workspace/crypto/rust rust:1.91@sha256:867f1d1162913c401378a8504fb17fe2032c760dc316448766f150a130204aad sh -c $RustLintCommand
+  docker run --rm -v "${Root}:/workspace" -w /workspace/crypto/rust rust:1.94.0@sha256:f17e723020f87c1b4ac4ff6d73c9dfbb7d5cb978754c76641e47337d65f61e12 sh -c $RustLintCommand
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
