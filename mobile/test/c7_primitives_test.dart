@@ -131,13 +131,14 @@ void main() {
           aad: aad,
           sealed: hex(outputs['sealed_body_hex']),
         )!;
+        // The body is a 4627-byte ML-DSA-87 signature, then the padded VAP1.
         expect(
           opened.signature,
-          hex(inputs['body_plaintext_hex']).sublist(0, 64),
+          hex(inputs['body_plaintext_hex']).sublist(0, 4627),
         );
         expect(
           opened.paddedVap1,
-          hex(inputs['body_plaintext_hex']).sublist(64),
+          hex(inputs['body_plaintext_hex']).sublist(4627),
         );
         // Another key is "not this one", never an error.
         expect(

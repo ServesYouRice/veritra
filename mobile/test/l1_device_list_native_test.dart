@@ -3,12 +3,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 
 import 'native_test_env.dart';
 
 /// L1 (ABI 14): the approved-device list through the native calls, against
-/// the shared vector testing/vectors/l1-device-list-v1.json that the Rust
+/// the shared vector testing/vectors/l1-device-list-v3.json that the Rust
 /// core and the Go server tests check too, plus real devices signing,
 /// holding a recovery seed and reading group leaves.
 void main() {
@@ -36,7 +37,7 @@ void main() {
     // A missing vector fails the test; it never skips.
     vector = jsonDecode(
       File(
-        '../testing/vectors/l1-device-list-v1.json',
+        '../testing/vectors/l1-device-list-v3.json',
       ).readAsStringSync(),
     ) as Map<String, dynamic>;
   });
@@ -150,7 +151,7 @@ void main() {
                 for (final pair in refused['history'] as List) pairOf(pair),
               ],
             );
-        if (statement.length > 4096) {
+        if (statement.length > deviceListMaxStatementBytes) {
           // The binding refuses an oversize statement before the call.
           expect(run, throwsArgumentError, reason: refused['name'] as String);
           continue;
@@ -487,7 +488,7 @@ void main() {
                 keyPackage: carolPackage,
                 accountId: idBytes('acct_carol'),
                 deviceId: idBytes('dev_carol'),
-                signingKey: List<int>.filled(32, 0xEE),
+                signingKey: List<int>.filled(deviceSigningKeyBytes, 0xEE),
               ),
             ],
           ),

@@ -10,6 +10,7 @@ import 'package:private_messenger/crypto/c7_sync.dart';
 import 'package:private_messenger/crypto/c7_two_part.dart';
 import 'package:private_messenger/crypto/crypto_service.dart' show C7HistoryRow;
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 import 'native_test_env.dart';
 
@@ -42,7 +43,7 @@ void main() {
       closeEpoch: 1,
       chkCommit: c7ChkCommitOf(k1),
       actorDeviceId: utf8.encode('dev-admin'),
-      sig: Uint8List(64)..[0] = 1,
+      sig: Uint8List(deviceSignatureBytes)..[0] = 1,
     );
     final created = C7ChannelBook.genesis(channel, conversation).applyRecord(
       create,
@@ -86,13 +87,10 @@ void main() {
         },
       );
       // The walk reads only the slots; body0's sealed part may be anything
-      // of its size.
-      final body = Uint8List(c7Body0PaddedLength(1) + 124 + parts.slots.length)
-        ..setRange(
-          c7Body0PaddedLength(1) + 124,
-          c7Body0PaddedLength(1) + 124 + parts.slots.length,
-          parts.slots,
-        );
+      // of its size: P(1) + 4687 framing (with the 4627-byte signature).
+      const sealed0 = 768 + 4687;
+      final body = Uint8List(sealed0 + parts.slots.length)
+        ..setRange(sealed0, sealed0 + parts.slots.length, parts.slots);
       expect(c7HistorySyncChannelCount(body.length), 1);
       return C7HistoryRow(
         messageId: 'hist_$ids',

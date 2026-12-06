@@ -18,6 +18,8 @@ import '../sync/sync_recovery.dart' show SyncFailureKind;
 import '../crypto/app_payload.dart' show effectiveExpiryMillis;
 import '../crypto/poll.dart' show applyPollClose, applyPollVote;
 import '../crypto/franking.dart' show designationWellFormed;
+import '../crypto/mls_limits.dart'
+    show deviceListMaxStatementBytes, deviceSigningKeyBytes;
 import 'device_list_records.dart';
 import 'invite_anchor.dart';
 import 'profile_records.dart';
@@ -741,7 +743,7 @@ class LocalConversationMutes extends Table {
 class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
   EncryptedLocalDatabase(super.executor, {this.requireExistingSchema = false});
 
-  static const currentSchemaVersion = 44;
+  static const currentSchemaVersion = 45;
   final bool requireExistingSchema;
 
   static const outboxDraftPrefix = 'outbox.draft.';
@@ -1220,6 +1222,14 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
             // Idempotent and after the schema 19 step whose trigger it
             // replaces. A new table only; no existing row changes.
             if (from < 44) await _createHideUndo();
+            // D145 (schema 45): device keys are ML-DSA-87. The tables that
+            // hold one (the device-list pins and leaf verdicts, the invite
+            // anchors) are rebuilt with the new size checks, keeping only
+            // rows that meet them. Rows from before name Ed25519 keys and
+            // L1 statements of formats 1 and 2, which the engine refuses
+            // since crypto ABI 29, so they go. After every step that
+            // creates or extends these tables.
+            if (from < 45) await _rebuildForPostQuantumKeys();
             // Drift writes the version again after this returns, outside the
             // transaction; writing it here too closes that gap.
             await customStatement('PRAGMA user_version = $to');

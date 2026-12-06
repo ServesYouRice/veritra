@@ -2,12 +2,14 @@ import 'dart:typed_data';
 
 import 'package:private_messenger/core/membership_invite_link.dart';
 import 'package:private_messenger/core/membership_models.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 import 'test_crypto_service.dart';
 
-/// The inviting device's key in the default fixtures (40 41 .. 5f).
+/// The inviting device's key in the default fixtures (40 41 .., an ML-DSA-87
+/// key's size).
 final Uint8List defaultInviterKey = Uint8List.fromList(
-  List<int>.generate(32, (i) => 0x40 + i),
+  List<int>.generate(deviceSigningKeyBytes, (i) => (0x40 + i) & 0xff),
 );
 
 /// A new link whose key commitment names [signingKey] (default

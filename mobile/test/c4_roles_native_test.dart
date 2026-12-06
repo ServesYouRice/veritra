@@ -395,7 +395,8 @@ void main() {
         removes: const [],
         allowEmpty: true,
       ),
-      [2, 0, 0, 0, 0],
+      // Keyed membership changes version 3 (D145): no adds, no removes.
+      [3, 0, 0, 0, 0],
     );
   });
 }

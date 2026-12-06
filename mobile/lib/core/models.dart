@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../crypto/mls_limits.dart';
+
 enum OutboxDeliveryState { sending, failed, retrying, terminal }
 
 class EnrollmentReservation {
@@ -1032,7 +1034,8 @@ class Device {
   final DateTime? lastSeenAt;
   final DateTime? revokedAt;
 
-  /// The device's MLS signing key as the server holds it (32 bytes), for
+  /// The device's MLS signing key as the server holds it (ML-DSA-87, 2592
+  /// bytes since D145), for
   /// the user's review in a migration genesis (L1); null when absent.
   final List<int>? signingKey;
 
@@ -1042,7 +1045,7 @@ class Device {
     if (key is String && key.isNotEmpty) {
       try {
         final decoded = base64Decode(key);
-        if (decoded.length == 32) signingKey = decoded;
+        if (decoded.length == deviceSigningKeyBytes) signingKey = decoded;
       } on FormatException {
         signingKey = null;
       }

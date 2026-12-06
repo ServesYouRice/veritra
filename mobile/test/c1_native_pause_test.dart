@@ -368,7 +368,7 @@ class _Client {
         accountId: accountId,
         keyPackage:
             (await service.createReplenishmentKeyPackages(count: 1)).single,
-        ciphersuite: 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519',
+        ciphersuite: 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
         expiresAt: DateTime.now().add(const Duration(days: 1)),
       );
 

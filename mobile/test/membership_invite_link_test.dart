@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/membership_invite_link.dart';
 import 'package:private_messenger/core/membership_models.dart';
 import 'package:private_messenger/core/sha256.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 import 'invite_binding_fixtures.dart';
 import 'test_crypto_service.dart';
@@ -19,14 +20,16 @@ const _locator =
     '4437d01b5bc6825b22a3de68051fee45b5809368049546cf0a8169cdb2ddcc52';
 const _origin = 'https://chat.example.org';
 
-/// The key commitment of the default inviter key (40 41 .. 5f): the first 16
-/// bytes of SHA-256 of "veritra/membership-invite/v2/key-commit\0" and the
-/// key, base64url, computed independently with Python's hashlib.
-const _commitText = 'bnmamFclxirK8ha3-a1pTA';
+/// The key commitment of the default inviter key (2592 bytes 40 41 .. ff 00
+/// .., an ML-DSA-87 key's size since D145): the first 16 bytes of SHA-256 of
+/// "veritra/membership-invite/v2/key-commit\0" and the key, base64url,
+/// computed independently with Python's hashlib (the same script gives the
+/// earlier value `bnmamFclxirK8ha3-a1pTA` for the 32-byte key 40 .. 5f).
+const _commitText = 'WfDpz0njw1Sde25geRxOfw';
 const _fragment = 'v3.$_secretText.$_commitText';
 
 /// The binding of that link to a group `conv_1` (anchored to itself, v3),
-/// inviter `acct_alice` on `dev_alice` with signing key 40 41 .. 5f (D90). The
+/// inviter `acct_alice` on `dev_alice` with that signing key (D90). The
 /// key and the tag are values computed independently with Python's hmac and
 /// hashlib over the v3 layout (version field first, anchor after the
 /// target); the key is the same as v2's, which `TestInviteBindingTagVector`
@@ -34,7 +37,7 @@ const _fragment = 'v3.$_secretText.$_commitText';
 const _bindingKey =
     'ba25a5304afe2bcacf0f425dd3775734ffb9b40ddfdb7d4505b267b5e7c30349';
 const _bindingTag =
-    'e464ec9e0c9ca074379ba42c88889552491d560a4845a3cab9fb7960cd076fa9';
+    '52431feba181571578f7936860b92c88ffc12fce924601010b0b9ea42ff76142';
 
 void main() {
   group('sha256', () {
@@ -167,7 +170,7 @@ void main() {
         '$_origin/join#$_secretText.$_commitText',
         '$_origin/join#v3.$_secretText.${_commitText.substring(1)}',
         '$_origin/join#v3.$_secretText.${_commitText}A',
-        '$_origin/join#v3.$_secretText.${_commitText.replaceFirst('b', '!')}',
+        '$_origin/join#v3.$_secretText.!${_commitText.substring(1)}',
         '$_origin/join#v3.$_secretText.$_commitText.$_commitText',
         '$_origin/join?x=1#$_fragment',
         '$_origin/join/#$_fragment',
@@ -210,7 +213,8 @@ void main() {
       '$_origin/join#$_fragment',
       expectedOrigin: _origin,
     )!;
-    final signingKey = List<int>.generate(32, (i) => 0x40 + i);
+    final signingKey =
+        List<int>.generate(deviceSigningKeyBytes, (i) => (0x40 + i) & 0xff);
 
     String tagOf({
       InviteTargetKind kind = InviteTargetKind.group,
@@ -264,7 +268,9 @@ void main() {
           inviterDeviceId: 'dev_alice',
           inviterSigningKey: Uint8List.fromList(key ?? signingKey),
           tag: tag,
-          signature: Uint8List.fromList(signature ?? List<int>.filled(64, 1)),
+          signature: Uint8List.fromList(
+            signature ?? List<int>.filled(deviceSignatureBytes, 1),
+          ),
         );
 
     test('matches the pinned vector', () {
@@ -298,7 +304,8 @@ void main() {
       expect(link.matches(bindingOf(_bindingTag)), isTrue);
       // Another key, even one whose tag the secret holder could recompute,
       // does not fit the commitment in the link.
-      final other = List<int>.generate(32, (i) => 0x41 + i);
+      final other =
+          List<int>.generate(deviceSigningKeyBytes, (i) => (0x41 + i) & 0xff);
       expect(link.matches(bindingOf(tagOf(key: other), key: other)), isFalse);
     });
 
@@ -378,7 +385,9 @@ void main() {
         hexOf(messageOf(anchor: 'conv_s1')),
         hexOf(messageOf(accountId: 'acct_bob')),
         hexOf(messageOf(deviceId: 'dev_bob')),
-        hexOf(messageOf(key: List<int>.generate(32, (i) => 0x41 + i))),
+        hexOf(messageOf(
+            key: List<int>.generate(
+                deviceSigningKeyBytes, (i) => (0x41 + i) & 0xff))),
         // Another link of the same inviter and target: the locator differs.
         hexOf(messageOf(of: newInviteLink(origin: _origin))),
         hexOf(

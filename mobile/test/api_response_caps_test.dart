@@ -6,8 +6,15 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/api_client.dart';
 
-/// The 16 MiB cap on replies that carry ciphertext.
+/// The 16 MiB cap on replies that carry ciphertext other than MLS
+/// handshakes.
 const _cap = 16 * 1024 * 1024;
+
+/// The 24 MiB cap on replies that carry an MLS commit or Welcome (D145).
+const _mlsCap = 24 * 1024 * 1024;
+
+/// The largest MLS handshake the server stores (D145).
+const _maxHandshake = 16 * 1024 * 1024;
 
 /// Answers every request with the JSON [build] makes for it and records the
 /// request URIs.
@@ -126,8 +133,22 @@ void main() {
       expect(message.payload, hasLength(4 * 1024 * 1024));
     });
 
-    test('a reply above the ciphertext cap still fails', () async {
-      final (client, _) = await _client((_) => _mlsMessage(_cap));
+    test('decodes the echoed largest handshake, 16 MiB', () async {
+      // 22,369,624 bytes as base64: above the 16 MiB ciphertext cap.
+      final (client, _) = await _client((_) => _mlsMessage(_maxHandshake));
+      final message = await client.sendMlsMessage(
+        'token',
+        'conv_1',
+        kind: 'commit',
+        payload: const <int>[1, 2, 3],
+        idempotencyKey: 'idem_1',
+      );
+      expect(message.payload, hasLength(_maxHandshake));
+    });
+
+    test('a reply above the MLS cap still fails', () async {
+      // Base64 of this payload alone is exactly the cap.
+      final (client, _) = await _client((_) => _mlsMessage(_mlsCap * 3 ~/ 4));
       await expectLater(
         client.sendMlsMessage(
           'token',
@@ -138,6 +159,64 @@ void main() {
         ),
         throwsA(isA<ApiResponseTooLargeException>()),
       );
+    });
+  });
+
+  group('claimDeviceKeyPackages', () {
+    /// Answers each claim with one [packageBytes] key package per named
+    /// device and records the device ids of each request.
+    Future<(ApiClient, List<List<String>>)> claimServer(
+        int packageBytes) async {
+      final claims = <List<String>>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        final body = jsonDecode(await utf8.decodeStream(request)) as Map;
+        final ids = (body['device_ids'] as List).cast<String>();
+        claims.add(ids);
+        final reply = utf8.encode(jsonEncode(<String, Object?>{
+          'key_packages': <Object?>[
+            for (final id in ids)
+              <String, Object?>{
+                'id': 'kp_$id',
+                'device_id': id,
+                'account_id': 'acct_$id',
+                'key_package': base64Encode(List<int>.filled(packageBytes, 1)),
+                'ciphersuite': 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
+                'expires_at': '2027-01-01T00:00:00Z',
+              },
+          ],
+        }));
+        request.response
+          ..headers.contentType = ContentType.json
+          ..add(reply);
+        await request.response.close();
+      });
+      addTearDown(() => server.close(force: true));
+      final client = ApiClient(baseUrl: 'http://127.0.0.1:${server.port}');
+      addTearDown(client.close);
+      return (client, claims);
+    }
+
+    test('200 packages at the server maximum of 48 KiB fit one reply',
+        () async {
+      // 200 x 65,536 bytes of base64 is 13.1 MB, above the 2 MiB JSON cap.
+      final (client, claims) = await claimServer(48 * 1024);
+      final ids = [for (var i = 0; i < 200; i++) 'dev_$i'];
+      final packages =
+          await client.claimDeviceKeyPackages('token', 'conv_1', ids);
+      expect(packages.map((p) => p.deviceId), ids);
+      expect(packages.first.keyPackage, hasLength(48 * 1024));
+      expect(claims, [ids]);
+    });
+
+    test('a longer list is claimed in chunks of 200, in order', () async {
+      final (client, claims) = await claimServer(16 * 1024);
+      final ids = [for (var i = 0; i < 450; i++) 'dev_$i'];
+      final packages =
+          await client.claimDeviceKeyPackages('token', 'conv_1', ids);
+      expect(packages.map((p) => p.deviceId), ids);
+      expect(claims.map((c) => c.length), [200, 200, 50]);
+      expect(claims.expand((c) => c), ids);
     });
   });
 }

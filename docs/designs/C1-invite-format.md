@@ -85,8 +85,9 @@ commitment  = SHA-256("veritra/membership-invite/v2/key-commit\0" || inviter_sig
 
 `lp(x)` is a 16-bit big-endian length and the bytes, so adjacent fields
 cannot trade characters. `origin` is the canonical server origin of the link.
-`target_kind` is `group` or `community`. `inviter_signing_key` is the 32-byte
-Ed25519 public key of the inviting device's MLS credential, the same key the
+`target_kind` is `group` or `community`. `inviter_signing_key` is the public
+key of the inviting device's MLS credential (32-byte Ed25519 until D145;
+2592-byte ML-DSA-87 since, with 4627-byte signatures), the same key the
 server holds as `devices.signing_key`. The key labels differ from the locator
 label, so the locator the server sees is no key and gives no tag. The signed
 message ends with the link's own locator, so a signature the inviter made for
@@ -345,9 +346,10 @@ domains are prefix-free (a Rust test pins it), so `domain || message` also
 reads one way, and the app's only signing call for this domain is
 `createInviteLink`, over a message it builds itself. No Rust change is
 needed. Vector:
-`testing/vectors/invite-binding-v3.json` (Go builds it with the standard
-library; Dart checks the message, the tag and the fragment, and the native
-engine verifies the signature).
+`testing/vectors/invite-binding-v3.json` (Go built it with the standard
+library until D145; since D145 the inviting key is ML-DSA-87, 2592 bytes,
+and its signature 4627 bytes, so the Rust generator `print_vector_v3` makes
+it; Rust, Go and Dart check it, Dart the message, the tag and the fragment).
 
 **The link.** `<origin>/join#v3.<secret>.<key commitment>`, the same parts as
 v2. The anchor is not in the link: the joiner reads it from the server and

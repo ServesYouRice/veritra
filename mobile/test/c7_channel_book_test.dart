@@ -6,6 +6,7 @@ import 'package:private_messenger/crypto/c7_channel_book.dart';
 import 'package:private_messenger/crypto/c7_group_state.dart';
 import 'package:private_messenger/crypto/c7_history.dart';
 import 'package:private_messenger/crypto/c7_two_part.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 /// C7 full mode, the per-channel and per-group state (decisions 2, 4 and 5):
 /// what a device keeps between messages and how records, rekeys, misses and
@@ -40,7 +41,7 @@ void main() {
         closeEpoch: epoch,
         chkCommit: mode == c7ModeFull ? c7ChkCommitOf(chkKey!) : zero32,
         actorDeviceId: utf8.encode(actor),
-        sig: Uint8List(64)..[0] = seq + 1,
+        sig: Uint8List(deviceSignatureBytes)..[0] = seq + 1,
       );
 
   ({C7ChannelBook book, C7Record create}) fullChannel({
@@ -357,9 +358,12 @@ void main() {
       expect(c7Body0PaddedLength(1), 768);
       expect(c7Body0PaddedLength(2), 768);
       expect(c7Body0PaddedLength(3), 1024);
+      expect(c7HistorySyncBodyLength(1), 768 + 4687 + 5308);
       for (final n in <int>[1, 2, 3, 17, 64]) {
         final length = c7HistorySyncBodyLength(n);
-        expect(length, c7Body0PaddedLength(n) + 124 + c7SlotBytes * n);
+        // Framing: 32 + 12 + 16 + a 4627-byte ML-DSA-87 signature (D145;
+        // it was 124 with Ed25519).
+        expect(length, c7Body0PaddedLength(n) + 4687 + c7SlotBytes * n);
         expect(c7HistorySyncChannelCount(length), n);
         expect(c7HistorySyncChannelCount(length + 1), isNull);
       }

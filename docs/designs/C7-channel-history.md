@@ -1,5 +1,19 @@
 # C7: history for new members
 
+**Sizes since D145 (2026-12-06, crypto ABI 29).** The credential key that
+signs posts and records is ML-DSA-87: 2592-byte keys, 4627-byte signatures.
+Where this design says Ed25519 or 64-byte `sig`, read ML-DSA-87 and 4627.
+Body framing is 4687 bytes (32 + 12 + 16 + 4627, was 124); a record is
+version 2, its full form padded to 5120 bytes (was 512) and its compact
+form 4706 bytes (was 143); a `history_sync` slot is 5308 bytes (60 + 5120
++ 128, was 700), so a `history_sync` body is `P(N) + 4687 + 5308 × N`. That
+body fits the 1 MiB envelope request only up to about 135 channels (it was
+500): an open item for the owner (`docs/crypto.md`, D145). A create or
+switch record message is no longer in the 512-byte bucket with short
+posts: its compact record makes it a 6,656-byte VAP1, so the server can
+tell it from a short post by size (the "Size, exactly" and "Message sizes"
+rows below describe the Ed25519 design). Vectors are the `-v2` files.
+
 **Status: reviewed, ready for build step 2 (primitives may start).**
 Proposed, not built. Revision 6 passed its independent review on
 condition of the edits in revision 7 (no further design round). The

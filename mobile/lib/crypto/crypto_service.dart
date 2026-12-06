@@ -11,6 +11,7 @@ import '../storage/local_store.dart'
     show PendingMlsMessage, StoredCryptoState, SyncEventCommit;
 import '../core/device_lists.dart' show DeviceListPins, DeviceListVerifier;
 import 'mls_commit_bundle.dart';
+import 'mls_limits.dart';
 import 'native_crypto_bindings.dart'
     show BackupHeaderInfo, DeviceListBody, DeviceListPair, OpenedBackup;
 import 'app_payload.dart';
@@ -370,7 +371,7 @@ abstract interface class RecoveryCryptoService {
 /// Callers check for it like the other capabilities, so
 /// [UnavailableCryptoService] (`PM_CRYPTO_UNAVAILABLE`) is never asked.
 abstract interface class DeviceSigningKeyCryptoService {
-  /// The 32-byte Ed25519 public key of the active device, which must be
+  /// The ML-DSA-87 public key (2592 bytes, D145) of the active device, which must be
   /// [accountId]/[deviceId]; any other active identity throws.
   Future<Uint8List> deviceSigningPublicKey({
     required String accountId,
@@ -391,7 +392,8 @@ const String inviteBindingSigningDomain = 'veritra-invite-binding-v2';
 /// build without the engine neither makes nor accepts an invitation.
 abstract interface class InviteBindingCryptoService {
   /// Signs [message] under [inviteBindingSigningDomain] with the active
-  /// device's credential key (64 bytes). The active identity must be
+  /// device's credential key (an ML-DSA-87 signature, 4627 bytes, D145). The
+  /// active identity must be
   /// [accountId]/[deviceId]; any other throws.
   Future<Uint8List> signInviteBinding({
     required String accountId,
@@ -399,8 +401,8 @@ abstract interface class InviteBindingCryptoService {
     required List<int> message,
   });
 
-  /// Strict Ed25519 verification of [signature] over [message] under
-  /// [inviteBindingSigningDomain] and the 32-byte [signingKey]. `false` for
+  /// Strict ML-DSA-87 verification of [signature] over [message] under
+  /// [inviteBindingSigningDomain] and the 2592-byte [signingKey] (D145). `false` for
   /// any invalid signature or malformed key, and also when the engine does not
   /// know the domain (an older library), so the caller fails closed.
   Future<bool> verifyInviteBinding({
@@ -830,7 +832,7 @@ final class C7FormerKey {
     } on FormatException {
       return null;
     }
-    if (bytes.length != 32) return null;
+    if (bytes.length != deviceSigningKeyBytes) return null;
     return C7FormerKey(
       deviceId: json['device_id']! as String,
       accountId: json['account_id']! as String,

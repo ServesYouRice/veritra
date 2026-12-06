@@ -230,7 +230,7 @@ void main() {
         deviceId: 'dev_alice',
         message: message,
       );
-      expect(signature, hasLength(64));
+      expect(signature, hasLength(4627)); // ML-DSA-87 (D145)
 
       // Bob checks it with no secret and no state of Alice's.
       Future<bool> bobVerifies(List<int> key, List<int> m, List<int> sig) =>
@@ -383,7 +383,7 @@ class _Client {
         accountId: accountId,
         keyPackage:
             (await service.createReplenishmentKeyPackages(count: 1)).single,
-        ciphersuite: 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519',
+        ciphersuite: 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
         expiresAt: DateTime.now().add(const Duration(days: 1)),
       );
 }

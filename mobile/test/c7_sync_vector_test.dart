@@ -46,7 +46,8 @@ void main() {
     final n = channels.length;
     expect(sealed.length, c7HistorySyncBodyLength(n));
     expect(c7HistorySyncChannelCount(sealed.length), n);
-    expect(c7Body0PaddedLength(n) + 124, outputs['body0_sealed_length']);
+    // Framing 32 + 12 + 16 + a 4627-byte ML-DSA-87 signature (D145).
+    expect(c7Body0PaddedLength(n) + 4687, outputs['body0_sealed_length']);
     expect(toHex(sha256(sealed)), outputs['sealed_body_sha256_hex']);
     expect(c7SortedChannels(channels.map((c) => c['channel_id'] as String)), [
       for (final c in channels) c['channel_id'],

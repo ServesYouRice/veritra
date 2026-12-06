@@ -179,6 +179,12 @@ extension SealedSenderSql on EncryptedLocalDatabase {
         'CHECK(sender_account_id IS NULL OR length(sender_account_id) BETWEEN 1 AND 128)',
       );
     }
+    await _addDeviceListFrankKey();
+    await _addDeviceListPinnedAt();
+  }
+
+  /// Each device-list pair's franking key (L1 format 2). Idempotent.
+  Future<void> _addDeviceListFrankKey() async {
     final keyColumns = await customSelect(
       "SELECT name FROM pragma_table_info('local_device_list_keys')",
     ).get();
@@ -190,7 +196,6 @@ extension SealedSenderSql on EncryptedLocalDatabase {
         'CHECK(frank_key IS NULL OR length(frank_key) = 32)',
       );
     }
-    await _addDeviceListPinnedAt();
   }
 
   /// Review M2: when this device first pinned each account's chain, so a

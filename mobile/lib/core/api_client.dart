@@ -73,12 +73,24 @@ class ApiClient {
   /// A profile record is 4 KiB or 256 KiB plus 28 bytes of overhead.
   static const maxProfileBlobBytes = 256 * 1024 + 64;
 
-  /// Cap for replies that carry ciphertext. One item always fits: an MLS
-  /// payload is at most 4 MiB (about 5.6 MB as base64) and a message
-  /// envelope at most 1 MiB. Paged ciphertext lists that exceed it are
-  /// re-requested with a smaller limit, so a page of large items never
-  /// turns into a retry loop.
+  /// Cap for replies that carry ciphertext other than MLS handshakes. One
+  /// item always fits: a message envelope is at most 1 MiB. Paged ciphertext
+  /// lists that exceed it are re-requested with a smaller limit, so a page
+  /// of large items never turns into a retry loop.
   static const _maxCiphertextResponseBytes = 16 * 1024 * 1024;
+
+  /// Cap for replies that carry an MLS commit or Welcome. One always fits:
+  /// a handshake is at most `maxMlsHandshakeBytes`, 16 MiB since D145
+  /// (22,369,624 bytes as base64; it was 4 MiB), and the rest of the row is
+  /// under 1 KiB. Pages of them shrink like other ciphertext pages.
+  static const _maxMlsResponseBytes = 24 * 1024 * 1024;
+
+  /// Most devices one key package claim names. A post-quantum key package
+  /// is 16 KiB (D145; the server takes up to 48 KiB), so a claim reply is
+  /// read up to [_maxCiphertextResponseBytes]: 200 packages at the server's
+  /// 48 KiB maximum are 13.1 MB as base64. Longer lists are claimed in
+  /// chunks of this size.
+  static const _maxClaimDevices = 200;
 
   /// The largest page the server serves; it replaces a larger limit with its
   /// default of 100, which would make a "short page" look like the end.
@@ -2416,7 +2428,7 @@ class ApiClient {
           'revocation_device_id': revocationDeviceId,
       },
       // The reply echoes the stored message, payload included.
-      maxResponseBytes: _maxCiphertextResponseBytes,
+      maxResponseBytes: _maxMlsResponseBytes,
     );
     return _decode(() => MlsMessage.fromJson(_object(json, 'mls_message')));
   }
@@ -2426,7 +2438,7 @@ class ApiClient {
       'GET',
       '/api/v1/mls/messages/${Uri.encodeComponent(messageId)}',
       token: token,
-      maxResponseBytes: _maxCiphertextResponseBytes,
+      maxResponseBytes: _maxMlsResponseBytes,
     );
     return _decode(() => MlsMessage.fromJson(_object(json, 'mls_message')));
   }
@@ -2476,18 +2488,20 @@ class ApiClient {
     String conversationId,
     List<String> deviceIds,
   ) async {
-    final json = await _jsonRequest(
-      'POST',
-      '/api/v1/conversations/${Uri.encodeComponent(conversationId)}'
-          '/key-packages/claim',
-      token: token,
-      body: <String, Object?>{'device_ids': deviceIds},
-    );
-    return _rows(
-      json,
-      'key_packages',
-      DeviceKeyPackage.fromJson,
-    ).toList(growable: false);
+    final claimed = <DeviceKeyPackage>[];
+    for (var start = 0; start < deviceIds.length; start += _maxClaimDevices) {
+      final end = min(start + _maxClaimDevices, deviceIds.length);
+      final json = await _jsonRequest(
+        'POST',
+        '/api/v1/conversations/${Uri.encodeComponent(conversationId)}'
+            '/key-packages/claim',
+        token: token,
+        body: <String, Object?>{'device_ids': deviceIds.sublist(start, end)},
+        maxResponseBytes: _maxCiphertextResponseBytes,
+      );
+      claimed.addAll(_rows(json, 'key_packages', DeviceKeyPackage.fromJson));
+    }
+    return claimed.toList(growable: false);
   }
 
   Future<List<MlsMessage>> mlsMessages(
@@ -2507,7 +2521,7 @@ class ApiClient {
           },
         ).toString(),
         token: token,
-        maxResponseBytes: _maxCiphertextResponseBytes,
+        maxResponseBytes: _maxMlsResponseBytes,
       ),
     );
     return _rows(

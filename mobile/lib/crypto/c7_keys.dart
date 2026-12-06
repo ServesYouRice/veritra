@@ -5,6 +5,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'mls_limits.dart';
 import 'native_crypto_bindings.dart';
 
 /// `lp(x)`: a u16 big-endian length, then the bytes. Empty is allowed here
@@ -98,7 +99,9 @@ final class C7Keys {
     required List<int> signature,
     required List<int> paddedVap1,
   }) {
-    if (signature.length != 64) throw ArgumentError('signature must be 64');
+    if (signature.length != deviceSignatureBytes) {
+      throw ArgumentError('signature must be $deviceSignatureBytes bytes');
+    }
     return _bindings.c7Seal(
       key: bodyKey,
       aad: aad,
@@ -116,12 +119,12 @@ final class C7Keys {
   }) {
     final opened = _bindings.c7Open(key: bodyKey, aad: aad, sealed: sealed);
     if (opened == null) return null;
-    if (opened.length <= 64) {
+    if (opened.length <= deviceSignatureBytes) {
       throw const FormatException('C7 body is shorter than its signature');
     }
     return (
-      signature: Uint8List.sublistView(opened, 0, 64),
-      paddedVap1: Uint8List.sublistView(opened, 64),
+      signature: Uint8List.sublistView(opened, 0, deviceSignatureBytes),
+      paddedVap1: Uint8List.sublistView(opened, deviceSignatureBytes),
     );
   }
 }

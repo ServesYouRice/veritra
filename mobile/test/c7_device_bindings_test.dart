@@ -137,7 +137,9 @@ void main() {
           'acct_alice',
           'dev_alice',
         );
-        expect(key, hasLength(32));
+        // ML-DSA-87 (D145): a 2592-byte key and a 4627-byte signature.
+        expect(key, hasLength(2592));
+        expect(signature, hasLength(4627));
         expect(
           bindings.c7Verify(
             domain: 'veritra-c7-post-sig-v1',

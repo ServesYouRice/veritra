@@ -1172,7 +1172,7 @@ class _Api extends ApiClient with LegacySyncPageFake {
         deviceId: _bob.deviceId,
         accountId: _bob.accountId,
         keyPackage: const <int>[1],
-        ciphersuite: 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519',
+        ciphersuite: 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
         expiresAt: DateTime.now().toUtc().add(const Duration(days: 1)),
       ),
     ];

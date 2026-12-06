@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/api_client.dart';
 import 'package:private_messenger/core/membership_invite_link.dart';
 import 'package:private_messenger/core/membership_models.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 class _Call {
   _Call(this.method, this.path, this.body);
@@ -50,7 +51,8 @@ final Map<String, Object?> _bindingJson = <String, Object?>{
   'anchor_group_id': 'conv_1',
   'inviter_account_id': 'acct_alice',
   'inviter_device_id': 'dev_alice',
-  'inviter_signing_key': base64.encode(List<int>.generate(32, (i) => i)),
+  'inviter_signing_key':
+      base64.encode(List<int>.generate(deviceSigningKeyBytes, (i) => i & 0xff)),
   'tag': 'cd' * 32,
   'signature': base64.encode(List<int>.filled(64, 7)),
 };
@@ -58,7 +60,8 @@ final Map<String, Object?> _bindingJson = <String, Object?>{
 void main() {
   final link = MembershipInviteLink.generate(
     origin: 'https://chat.example.org',
-    inviterSigningKey: List<int>.generate(32, (i) => i),
+    inviterSigningKey:
+        List<int>.generate(deviceSigningKeyBytes, (i) => i & 0xff),
   );
 
   test(
@@ -81,7 +84,7 @@ void main() {
         'comm_1',
         locator: link.locator,
         anchorGroupId: 'conv_s1',
-        signingKey: List<int>.generate(32, (i) => i),
+        signingKey: List<int>.generate(deviceSigningKeyBytes, (i) => i & 0xff),
         bindingTag: 'ab' * 32,
         bindingSignature: List<int>.filled(64, 9),
       );
@@ -104,7 +107,7 @@ void main() {
       // The device key goes as standard base64, as the server's JSON bytes do.
       expect(
         base64.decode(_bodyOf(call)['signing_key']! as String),
-        List<int>.generate(32, (i) => i),
+        List<int>.generate(deviceSigningKeyBytes, (i) => i & 0xff),
       );
       expect(_bodyOf(call)['binding_tag'], 'ab' * 32);
       expect(
@@ -174,7 +177,7 @@ void main() {
       expect(preview.binding.inviterDeviceId, 'dev_alice');
       expect(
         preview.binding.inviterSigningKey,
-        List<int>.generate(32, (i) => i),
+        List<int>.generate(deviceSigningKeyBytes, (i) => i & 0xff),
       );
       expect(preview.binding.tag, 'cd' * 32);
       expect(preview.binding.signature, List<int>.filled(64, 7));

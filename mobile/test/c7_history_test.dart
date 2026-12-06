@@ -74,9 +74,14 @@ void main() {
     test('malformed records are refused', () {
       final full = hex(outputs['record_full_hex']);
       expect(() => C7Record.decode(full.sublist(1)), throwsFormatException);
-      final badVersion = Uint8List.fromList(full)..[0] = 2;
-      expect(() => C7Record.decode(badVersion), throwsFormatException);
-      final dirtyPadding = Uint8List.fromList(full)..[511] = 1;
+      // Record v2 (D145): v1, the Ed25519 record, and v3 are refused.
+      expect(full, hasLength(5120));
+      expect(full[0], 2);
+      for (final version in [1, 3]) {
+        final badVersion = Uint8List.fromList(full)..[0] = version;
+        expect(() => C7Record.decode(badVersion), throwsFormatException);
+      }
+      final dirtyPadding = Uint8List.fromList(full)..[5119] = 1;
       expect(() => C7Record.decode(dirtyPadding), throwsFormatException);
       final compact = hex(outputs['record_compact_hex']);
       expect(
@@ -294,7 +299,10 @@ void main() {
       });
     }
 
-    test('the real compact record message stays in the smallest bucket', () {
+    test('the real compact record message fills one 6656-byte bucket', () {
+      // Before D145 it fit the smallest bucket (512). The 4627-byte ML-DSA-87
+      // signature makes the compact record 4706 bytes, 6276 as base64, so
+      // the message now pads to 13 buckets of 512.
       final inner = c7HistoryChangeInnerJson(
         conversationId: 'conv_${'a' * 32}',
         senderDeviceId: 'dev_${'b' * 32}',
@@ -302,7 +310,8 @@ void main() {
         channelId: 'chan_${'d' * 32}',
         compactRecord: hex(outputs['record_compact_hex']),
       );
-      expect(AppPayloadCodec.framedLength(inner.length), 512);
+      expect(hex(outputs['record_compact_hex']), hasLength(4706));
+      expect(AppPayloadCodec.framedLength(inner.length), 6656);
     });
   });
 }

@@ -6,9 +6,13 @@ import 'package:private_messenger/core/api_client.dart';
 import 'package:private_messenger/core/device_link_v3_models.dart';
 import 'package:private_messenger/core/models.dart';
 import 'package:private_messenger/core/transport_policy.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 String hash(String c) => List.filled(64, c).join();
 String binary(int n, [int size = 32]) => base64Encode(List.filled(size, n));
+
+/// A device signing key: ML-DSA-87, [deviceSigningKeyBytes] since D145.
+String signingKey(int n) => binary(n, deviceSigningKeyBytes);
 final claimToken = base64Url.encode(List.filled(32, 11)).replaceAll('=', '');
 
 Map<String, Object?> context(
@@ -24,7 +28,7 @@ Map<String, Object?> context(
       'created_by_device_id': 'dev_old',
       'server_origin': origin,
       'link_nonce': binary(1),
-      'existing_signing_key': binary(2),
+      'existing_signing_key': signingKey(2),
       'source_commitment': binary(12),
       'created_at': '2026-10-28T10:00:00Z',
       'expires_at': '2026-10-28T10:10:00Z',
@@ -32,7 +36,7 @@ Map<String, Object?> context(
       if (state != 'pending') ...{
         'claimed_device_id': 'dev_new',
         'claimed_device_name': 'New phone',
-        'claimed_signing_key': binary(3),
+        'claimed_signing_key': signingKey(3),
         'transfer_public_key': binary(4),
         'recipient_random': binary(13),
         'transcript_hash': binary(5),
@@ -60,7 +64,7 @@ Map<String, Object?> signedClaim(String origin) => {
       'enrollment_reservation_id': 'dlink_test',
       'device_name': 'New phone',
       'device_key_package': binary(8, 64),
-      'signing_key': binary(3),
+      'signing_key': signingKey(3),
       'transfer_public_key': binary(4),
       'recipient_random': binary(13),
       'transcript_hash': binary(5),
@@ -68,7 +72,7 @@ Map<String, Object?> signedClaim(String origin) => {
       'claim_token_hash': hash('1'),
       'device_secret_hash': hash('2'),
       'initial_session_token_hash': hash('3'),
-      'challenge_signature': binary(9, 64),
+      'challenge_signature': binary(9, deviceSignatureBytes),
     };
 
 Map<String, Object?> receipt(String origin) => {
@@ -143,7 +147,7 @@ void main() {
               'protocol_version': deviceLinkV3Protocol,
               'link_nonce': binary(1),
               'existing_device_id': 'dev_old',
-              'existing_signing_key': binary(2),
+              'existing_signing_key': signingKey(2),
               'source_commitment': binary(12),
             };
           case '/api/v1/device-links/v3/claim':
@@ -272,7 +276,7 @@ void main() {
         'protocol_version': deviceLinkV3Protocol,
         'link_nonce': binary(1),
         'existing_device_id': 'dev_old',
-        'existing_signing_key': binary(2),
+        'existing_signing_key': signingKey(2),
         'source_commitment': binary(12),
       });
       for (final key in [
@@ -291,7 +295,7 @@ void main() {
           await r.drain<void>();
           final json = context(origin);
           json[key] = switch (key) {
-            'existing_signing_key' ||
+            'existing_signing_key' => signingKey(19),
             'link_nonce' ||
             'source_commitment' ||
             'recipient_random' =>
@@ -532,7 +536,7 @@ void main() {
       'protocol_version': deviceLinkV3Protocol,
       'link_nonce': binary(1),
       'existing_device_id': 'dev_old',
-      'existing_signing_key': binary(2),
+      'existing_signing_key': signingKey(2),
       'source_commitment': binary(12),
     };
     expect(DeviceLinkV3Reservation.fromJson(reservation).fields, reservation);
@@ -540,6 +544,12 @@ void main() {
       {...reservation}..remove('source_commitment'),
       {...reservation, 'source_commitment': binary(0)},
       {...reservation, 'protocol_version': 'veritra-device-link-v3'},
+      // An Ed25519-sized key (before D145) or one byte short.
+      {...reservation, 'existing_signing_key': binary(2)},
+      {
+        ...reservation,
+        'existing_signing_key': binary(2, deviceSigningKeyBytes - 1),
+      },
     ]) {
       expect(
         () => DeviceLinkV3Reservation.fromJson(json),
@@ -551,6 +561,8 @@ void main() {
     for (final json in <Map<String, Object?>>[
       {...claim}..remove('recipient_random'),
       {...claim, 'recipient_random': binary(0)},
+      {...claim, 'signing_key': binary(3)},
+      {...claim, 'challenge_signature': binary(9, 64)},
     ]) {
       expect(
         () => FrozenDeviceLinkV3Claim.fromJson(json, requestHash: hash('d')),

@@ -12,7 +12,9 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'c7_channel_book.dart' show c7SlotBytes;
 import 'c7_keys.dart';
+import 'mls_limits.dart';
 import 'native_crypto_bindings.dart';
 import 'sha256.dart';
 
@@ -194,9 +196,14 @@ C7SealedMessage c7SealMessage({
 int c7Body0PaddedLength(int channels) =>
     ((512 + 128 * channels + 255) ~/ 256) * 256;
 
-/// `P(N) + 124 + 700 N`: the sealed body of a `history_sync`.
+/// A body's framing around its padded VAP1: the seal's commitment, nonce
+/// and tag (60 bytes) and the sender's ML-DSA-87 signature (4687 since D145;
+/// 124 with Ed25519).
+const int c7BodyFraming = 32 + 12 + 16 + deviceSignatureBytes;
+
+/// `P(N) + 4687 + 5308 N`: the sealed body of a `history_sync`.
 int c7HistorySyncBodyLength(int channels) =>
-    c7Body0PaddedLength(channels) + 124 + 700 * channels;
+    c7Body0PaddedLength(channels) + c7BodyFraming + c7SlotBytes * channels;
 
 /// The `N` a `history_sync` body of [length] bytes names, or null.
 int? c7HistorySyncChannelCount(int length) {
@@ -274,7 +281,7 @@ C7Opened? c7OpenLiveParts({
     }
   }
 
-  if (bytes.length <= 65536 + 124) {
+  if (bytes.length <= 65536 + c7BodyFraming) {
     final whole = tryOpen(bytes);
     if (whole != null) {
       return C7Opened(
@@ -287,7 +294,7 @@ C7Opened? c7OpenLiveParts({
   }
   final n = channelId == null ? c7HistorySyncChannelCount(bytes.length) : null;
   if (n == null) return null;
-  final split = c7Body0PaddedLength(n) + 124;
+  final split = c7Body0PaddedLength(n) + c7BodyFraming;
   final first = tryOpen(Uint8List.sublistView(bytes, 0, split));
   if (first == null) return null;
   return C7Opened(

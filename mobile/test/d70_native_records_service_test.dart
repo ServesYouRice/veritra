@@ -12,7 +12,7 @@ import 'l1_test_lists.dart';
 
 /// D70 S3 through [NativeCryptoService] and the real library: every
 /// transition stores its change set, a restart restores from the records,
-/// a format-3 blob migrates at activation, a group that is gone behaves
+/// a classical format-3 blob is refused at activation (D145), a group that is gone behaves
 /// like an inactive one did (D54), and a Welcome for a key package this
 /// device lacks becomes a notice (D74).
 void main() {
@@ -77,8 +77,13 @@ void main() {
   }, skip: skip);
 
   test(
-    'a format-3 blob migrates once at activation, dropping leftovers',
+    'a classical format-3 blob is refused at activation and left as it was '
+    '(D145)',
     () async {
+      // The genuine format-3 fixture was sealed by the Ed25519 build. D145
+      // refuses classical state rather than migrating it; the migration of
+      // a format-3 blob of this build is covered in Rust
+      // (crypto/rust/src/mls/records_tests.rs).
       final bindings = NativeCryptoBindings.open(libraryPath!);
       final blob = File(
         '../crypto/rust/tests/fixtures/state-v3/source.bin',
@@ -86,80 +91,37 @@ void main() {
       final key = List<int>.filled(32, 0x73);
       expect(_version(blob), 3);
 
-      // A wrong counter fails closed and leaves the blob as it was.
-      final stale = MemoryLocalStore();
-      await stale.saveCryptoState(
-        StoredCryptoState(counter: 50, stateKey: key, sealedState: blob),
-        7,
-      );
-      final refused = TestNativeCryptoService(
-        bindings: bindings,
-        localStore: stale,
-      );
-      await expectLater(
-        refused.activateSession(_session('acct_fixture3', 'dev_src')),
-        throwsA(anything),
-      );
-      expect((await stale.loadCryptoState())!.sealedState, blob);
-      await refused.dispose();
-
-      final store = MemoryLocalStore();
-      await store.saveCryptoState(
-        StoredCryptoState(counter: 51, stateKey: key, sealedState: blob),
-        7,
-      );
-      // Records left by an older build that opened this database.
-      store.seedCryptoRecordsForTest([
-        StoredCryptoRecord(
+      for (final counter in [50, 51]) {
+        final store = MemoryLocalStore();
+        await store.saveCryptoState(
+          StoredCryptoState(counter: counter, stateKey: key, sealedState: blob),
+          7,
+        );
+        final leftover = StoredCryptoRecord(
           kind: cryptoRecordKindGroup,
           recordId: 'conv_old'.codeUnits,
           generation: 40,
           sealed: const [1, 2, 3],
-        ),
-      ]);
-      final service = TestNativeCryptoService(
-        bindings: bindings,
-        localStore: store,
-      );
-      await service.activateSession(_session('acct_fixture3', 'dev_src'));
-
-      final snapshot = await store.loadCryptoSnapshot();
-      expect(snapshot.state!.counter, 52);
-      expect(_version(snapshot.state!.sealedState), 4);
-      expect(await store.loadSyncCursor(), 7);
-      final groups = snapshot.records
-          .where((r) => r.kind == cryptoRecordKindGroup)
-          .map((r) => String.fromCharCodes(r.recordId))
-          .toList();
-      expect(groups, ['conv_alpha', 'conv_beta']);
-      expect(
-        snapshot.records.where((r) => r.kind == cryptoRecordKindDevice),
-        hasLength(1),
-      );
-      expect(
-        snapshot.records.where((r) => r.kind == cryptoRecordKindKeyPackage),
-        hasLength(2),
-      );
-      expect(snapshot.records.every((r) => r.generation == 52), isTrue);
-
-      expect(await service.groupEpoch('conv_alpha'), isNotNull);
-      expect(await service.groupEpoch('conv_beta'), isNotNull);
-      // The inactive group was dropped by the migration.
-      expect(await service.groupEpoch('conv_gamma'), isNull);
-
-      // The next activation is a plain restore; nothing migrates again.
-      await service.dispose();
-      final again = TestNativeCryptoService(
-        bindings: bindings,
-        localStore: store,
-      );
-      await again.activateExistingSessionBounded(
-        _session('acct_fixture3', 'dev_src'),
-        checkCanCommit: () {},
-      );
-      expect((await store.loadCryptoState())!.counter, 52);
-      expect(await again.groupEpoch('conv_alpha'), isNotNull);
-      await again.dispose();
+        );
+        store.seedCryptoRecordsForTest([leftover]);
+        final service = TestNativeCryptoService(
+          bindings: bindings,
+          localStore: store,
+        );
+        await expectLater(
+          service.activateSession(_session('acct_fixture3', 'dev_src')),
+          throwsA(anything),
+          reason: 'counter $counter',
+        );
+        final snapshot = await store.loadCryptoSnapshot();
+        expect(snapshot.state!.counter, counter);
+        expect(snapshot.state!.sealedState, blob);
+        expect(snapshot.records.map((r) => String.fromCharCodes(r.recordId)), [
+          'conv_old',
+        ]);
+        expect(await store.loadSyncCursor(), 7);
+        await service.dispose();
+      }
     },
     skip: skip,
   );
@@ -443,7 +405,7 @@ class _Client {
         accountId: accountId,
         keyPackage:
             (await service.createReplenishmentKeyPackages(count: 1)).single,
-        ciphersuite: 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519',
+        ciphersuite: 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
         expiresAt: DateTime.now().add(const Duration(days: 1)),
       );
 

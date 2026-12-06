@@ -65,6 +65,7 @@ import 'franking.dart';
 import 'report_key_announcement.dart';
 import 'k2_transfer_crypto.dart';
 import 'mls_commit_bundle.dart';
+import 'mls_limits.dart';
 import 'native_crypto_bindings.dart';
 import 'sha256.dart' show sha256;
 import '../calls/room/native_call_group.dart';
@@ -8033,7 +8034,7 @@ extension _C7Engine on NativeCryptoService {
           closeEpoch: oldEpoch ?? epoch,
           chkCommit: full ? c7ChkCommitOf(key) : Uint8List(32),
           actorDeviceId: utf8.encode(_deviceId!),
-          sig: Uint8List(64),
+          sig: Uint8List(deviceSignatureBytes),
         );
         final sig = device.c7Sign(
           domain: c7HistorySignatureDomain,

@@ -8,7 +8,7 @@
 //            history_sync {for_epoch, channels: [[id, base64(key)], ...]},
 //            ids sorted bytewise, padded to exactly P(N)
 //   slot_i = c7_seal(slot_key(key_i, community, id_i, sender, action),
-//                    body aad, head record (512) | generation entry (128))
+//                    body aad, head record (5120) | generation entry (128))
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -114,7 +114,7 @@ final class C7OpenedSlot {
   final String channelId;
   final Uint8List key;
 
-  /// `head (512) | entry (128)`.
+  /// `head (5120) | entry (128)`.
   final Uint8List plain;
 
   Uint8List get head => Uint8List.sublistView(plain, 0, c7RecordBytes);
@@ -192,7 +192,7 @@ Uint8List? c7TryStoredSlot({
 }) {
   final n = c7HistorySyncChannelCount(sealedBody.length);
   if (n == null) return null;
-  final start = c7Body0PaddedLength(n) + 124;
+  final start = c7Body0PaddedLength(n) + c7BodyFraming;
   final keys = C7Keys(bindings);
   final aad = C7Keys.bodyAad(
     conversationId: conversationId,
