@@ -46,8 +46,8 @@ jobs:
           cache: true
       - name: Install the pinned Rust toolchain and Android targets
         run: |
-          rustup toolchain install 1.91.0 --profile minimal
-          rustup default 1.91.0
+          rustup toolchain install 1.94.0 --profile minimal
+          rustup default 1.94.0
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
       - name: Pin JDK 17 and the NDK
         run: |
@@ -108,8 +108,8 @@ jobs:
           cache: true
       - name: Install the pinned Rust toolchain
         run: |
-          rustup toolchain install 1.91.0 --profile minimal
-          rustup default 1.91.0
+          rustup toolchain install 1.94.0 --profile minimal
+          rustup default 1.94.0
       - name: Build the unsigned app twice and compare
         shell: pwsh
         run: ./scripts/repro/verify.ps1 -KeepDir "$env:RUNNER_TEMP\keep"
@@ -138,8 +138,8 @@ jobs:
           cache: true
       - name: Install the pinned Rust toolchain
         run: |
-          rustup toolchain install 1.91.0 --profile minimal
-          rustup default 1.91.0
+          rustup toolchain install 1.94.0 --profile minimal
+          rustup default 1.94.0
       - name: Make sure Inno Setup 6 is installed
         shell: pwsh
         run: |
@@ -172,8 +172,8 @@ jobs:
           cache: true
       - name: Install the pinned Rust toolchain and macOS targets
         run: |
-          rustup toolchain install 1.91.0 --profile minimal
-          rustup default 1.91.0
+          rustup toolchain install 1.94.0 --profile minimal
+          rustup default 1.94.0
           rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - name: Build the unsigned app twice and compare
         run: sh scripts/repro/verify.sh macos "$RUNNER_TEMP/report.md"
