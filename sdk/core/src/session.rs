@@ -37,7 +37,8 @@ use crate::store::Store;
 use crate::{SdkError, PROTOCOL};
 
 const PAGE: usize = 200;
-const CIPHERSUITE: &str = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519";
+/// The one MLS suite (D145); the server refuses key packages of any other.
+const CIPHERSUITE: &str = "MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87";
 const INITIAL_KEY_PACKAGES: u32 = 5;
 const KEY_PACKAGE_BATCH_MAX: u32 = 10;
 const KEY_PACKAGE_LIFETIME_SECONDS: u64 = 14 * 24 * 3600;
@@ -401,7 +402,7 @@ impl Session {
         let credential = device
             .create_enrollment_credential(&reservation.challenge)
             .map_err(crypto)?;
-        let signing_key: [u8; 32] = credential
+        let signing_key: [u8; l1::SIGNING_KEY_BYTES] = credential
             .signing_public_key
             .as_slice()
             .try_into()
@@ -421,10 +422,9 @@ impl Session {
         };
         let body_bytes = l1::encode_body(&body).map_err(|_| SdkError::Crypto)?;
         let signature = device.l1_sign_device_list(&body_bytes).map_err(crypto)?;
-        let signature: [u8; 64] = signature
-            .as_slice()
-            .try_into()
-            .map_err(|_| SdkError::Crypto)?;
+        if signature.len() != l1::DEVICE_SIGNATURE_BYTES {
+            return Err(SdkError::Crypto);
+        }
         let statement = l1::assemble_statement(
             &body_bytes,
             &l1::Signer::Device(reservation.device_id.as_bytes().to_vec()),
@@ -1342,9 +1342,9 @@ fn merge(into: &mut Value, from: Value) {
 mod tests {
     use super::*;
 
-    /// A real Ed25519 public key for test device `d` (the L1 parser refuses
-    /// arbitrary bytes).
-    fn device_key(d: u8) -> [u8; 32] {
+    /// A real ML-DSA-87 public key for test device `d` (D145), distinct per
+    /// device as the L1 parser requires.
+    fn device_key(d: u8) -> [u8; l1::SIGNING_KEY_BYTES] {
         let id = format!("dev_{d}");
         let device = MlsDevice::new(b"acct_1", id.as_bytes()).unwrap();
         let credential = device.create_enrollment_credential(&[7u8; 32]).unwrap();
@@ -1372,9 +1372,12 @@ mod tests {
             frank_keys: Vec::new(),
         };
         let bytes = l1::encode_body(&body).unwrap();
-        let raw =
-            l1::assemble_statement(&bytes, &l1::Signer::Device(b"dev_1".to_vec()), &[0u8; 64])
-                .unwrap();
+        let raw = l1::assemble_statement(
+            &bytes,
+            &l1::Signer::Device(b"dev_1".to_vec()),
+            &[0u8; l1::DEVICE_SIGNATURE_BYTES],
+        )
+        .unwrap();
         l1::parse_statement(&raw).unwrap()
     }
 

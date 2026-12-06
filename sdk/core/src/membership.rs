@@ -1,22 +1,32 @@
 //! The membership change list of `pm_crypto_group_stage_commit`, as
-//! `encodeMembershipChanges` (version 1) and `stageCommitKeyed` (version 2,
-//! L1, ABI 14) write it in `mobile/lib/crypto/native_crypto_bindings.dart`,
-//! and as `parse_membership_changes` in `crypto/rust/src/ffi.rs` reads it:
+//! `encodeMembershipChanges` (version 1, in
+//! `mobile/lib/crypto/native_crypto_bindings.dart`) and
+//! `encodeKeyedMembershipChanges` (keyed, L1, ABI 14; version 3 since D145,
+//! in `mobile/lib/crypto/l1_device_list.dart`) write it, and as
+//! `parse_membership_changes` in `crypto/rust/src/ffi.rs` reads it:
 //!
 //! ```text
-//! version:u8 (=1 or 2) add_count:u16 { kp_len:u32 kp account_len:u16 account
-//!   device_len:u16 device [signing_key:32, version 2 only] }*
+//! version:u8 (=1 or 3) add_count:u16 { kp_len:u32 kp account_len:u16 account
+//!   device_len:u16 device [signing_key:2592, version 3 only] }*
 //!   remove_count:u16 { account_len:u16 account device_len:u16 device }*
 //! ```
 //!
-//! All integers big-endian. The SDK links the core as a library and calls
+//! All integers big-endian. The keyed list names the ML-DSA-87 key each
+//! added leaf must hold (D145); version 2, which named a 32-byte Ed25519 key,
+//! is refused by the core and never written here. The SDK links the core as a library and calls
 //! `MlsDevice` directly, so it does not need these bytes to stage a commit;
 //! the encoder exists so the shared vectors pin one format for every client.
+
+use private_messenger_crypto::device_sig::PUBLIC_KEY_BYTES;
 
 use crate::SdkError;
 
 /// The self-update change list: version 1, no adds, no removes.
 pub const EMPTY_CHANGES: [u8; 5] = [1, 0, 0, 0, 0];
+/// Version byte of a list without signing keys.
+pub const VERSION: u8 = 1;
+/// Version byte of a keyed list (D145: 2592-byte ML-DSA-87 keys).
+pub const VERSION_KEYED: u8 = 3;
 
 const MAX_CHANGES: usize = 256;
 const MAX_KEY_PACKAGE_BYTES: usize = 48 * 1024;
@@ -28,8 +38,9 @@ pub struct Add {
     pub key_package: Vec<u8>,
     pub account_id: String,
     pub device_id: String,
-    /// The leaf signature key the key package must hold (version 2 only).
-    pub signing_key: Option<[u8; 32]>,
+    /// The leaf's ML-DSA-87 signature key the key package must hold (keyed
+    /// lists only).
+    pub signing_key: Option<[u8; PUBLIC_KEY_BYTES]>,
 }
 
 /// One device to remove.
@@ -48,11 +59,12 @@ pub fn encode(adds: &[Add], removes: &[Remove]) -> Result<Vec<u8>, SdkError> {
             "a version 1 change list names no signing key",
         ));
     }
-    write(1, adds, removes, false)
+    write(VERSION, adds, removes, false)
 }
 
-/// Encodes a version 2 list (L1, ABI 14), as `encodeKeyedMembershipChanges`:
-/// every add names its signing key. The version is 2 even with no adds.
+/// Encodes a keyed list (L1, ABI 14; version 3 since D145), as
+/// `encodeKeyedMembershipChanges`: every add names its signing key. The
+/// version is 3 even with no adds.
 /// `allow_empty` is for a commit that carries a role record (C4) only.
 pub fn encode_keyed(
     adds: &[Add],
@@ -61,10 +73,10 @@ pub fn encode_keyed(
 ) -> Result<Vec<u8>, SdkError> {
     if adds.iter().any(|add| add.signing_key.is_none()) {
         return Err(SdkError::InvalidArgument(
-            "an expected signing key is 32 bytes",
+            "an expected signing key is 2592 bytes",
         ));
     }
-    write(2, adds, removes, allow_empty)
+    write(VERSION_KEYED, adds, removes, allow_empty)
 }
 
 fn write(
@@ -127,7 +139,7 @@ mod tests {
             key_package: vec![7; 3],
             account_id: "a".into(),
             device_id: "d".into(),
-            signing_key: keyed.then_some([9; 32]),
+            signing_key: keyed.then_some([9; PUBLIC_KEY_BYTES]),
         }
     }
 
@@ -156,12 +168,12 @@ mod tests {
     #[test]
     fn version_is_explicit() {
         assert_eq!(encode(&[add(false)], &[]).unwrap()[0], 1);
-        assert_eq!(encode_keyed(&[add(true)], &[], false).unwrap()[0], 2);
+        assert_eq!(encode_keyed(&[add(true)], &[], false).unwrap()[0], 3);
         let only_remove = [Remove {
             account_id: "a".into(),
             device_id: "d".into(),
         }];
-        assert_eq!(encode_keyed(&[], &only_remove, false).unwrap()[0], 2);
-        assert_eq!(encode_keyed(&[], &[], true).unwrap(), vec![2, 0, 0, 0, 0]);
+        assert_eq!(encode_keyed(&[], &only_remove, false).unwrap()[0], 3);
+        assert_eq!(encode_keyed(&[], &[], true).unwrap(), vec![3, 0, 0, 0, 0]);
     }
 }

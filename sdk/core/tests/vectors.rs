@@ -395,7 +395,7 @@ fn commit_bundle_vectors() {
 
 #[test]
 fn membership_change_vectors() {
-    let add = |kp: &[u8], account: &str, device: &str, key: Option<[u8; 32]>| Add {
+    let add = |kp: &[u8], account: &str, device: &str, key: Option<[u8; 2592]>| Add {
         key_package: kp.to_vec(),
         account_id: account.into(),
         device_id: device.into(),
@@ -423,14 +423,14 @@ fn membership_change_vectors() {
             vec![remove("acct-a", "dev-a")],
         ),
         (
-            "keyed_add_v2",
-            2,
-            vec![add(&[1, 2, 3], "acct-b", "dev-b", Some([0x11; 32]))],
+            "keyed_add_v3",
+            3,
+            vec![add(&[1, 2, 3], "acct-b", "dev-b", Some([0x11; 2592]))],
             vec![remove("acct-a", "dev-a")],
         ),
         (
-            "remove_only_v2",
-            2,
+            "remove_only_v3",
+            3,
             vec![],
             vec![remove("acct-a", "dev-a"), remove("acct-c", "dev-c")],
         ),
@@ -457,9 +457,9 @@ fn membership_change_vectors() {
         assert_eq!(unhex(&hex(&bytes)), bytes);
     }
     check_or_write(
-        "membership-changes-v1.json",
+        "membership-changes-v2.json",
         json!({
-            "description": "Membership change lists of pm_crypto_group_stage_commit (docs/sdk.md M1): version 1 without signing keys, version 2 (L1, ABI 14) with one per add. empty_hex is the self-update list.",
+            "description": "Membership change lists of pm_crypto_group_stage_commit (docs/sdk.md M1): version 1 without signing keys, version 3 (L1 keyed list, D145) with a 2592-byte ML-DSA-87 key per add. empty_hex is the self-update list.",
             "empty_hex": hex(&membership::EMPTY_CHANGES),
             "cases": out,
         }),

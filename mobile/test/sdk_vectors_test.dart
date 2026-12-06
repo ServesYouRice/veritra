@@ -126,7 +126,7 @@ void main() {
   });
 
   group('membership changes', () {
-    final vector = load('membership-changes-v1.json');
+    final vector = load('membership-changes-v2.json');
     test('the self-update list', () {
       expect(emptyMembershipChanges, unhex(vector['empty_hex'] as String));
     });
