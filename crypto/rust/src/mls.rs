@@ -1052,7 +1052,8 @@ impl MlsDevice {
     }
 
     /// M6 (D139): signs the server's service sign-in `challenge` with this
-    /// device's credential key, over the domain-separated message of
+    /// device's credential key (ML-DSA-87 since D145, so a 4627-byte
+    /// signature), over the domain-separated v2 message of
     /// [`crate::service_auth::message`], which binds this device's account
     /// and device IDs. Not exported through the C ABI: only the SDK, which
     /// links this crate as a library, calls it.
