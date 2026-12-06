@@ -46,8 +46,9 @@ fn shared_vector_matches_the_rule() {
 
 #[test]
 fn key_package_size_formula_reaches_every_bucket() {
-    // A bare package of 300..5000 bytes always lands exactly on a bucket.
-    for bare in 64..6000 {
+    // A bare package always lands exactly on a bucket: small ones, and the
+    // ML-DSA-87 packages of D145 (about 15 KB bare), across the 16 KiB edge.
+    for bare in (64..6000).chain(14_000..16_600) {
         let pad = key_package_pad(bare).unwrap();
         let size = key_package_size(bare, pad);
         assert_eq!(bucket(size), Some(size), "bare {bare}");
@@ -261,11 +262,11 @@ fn sealed_decrypt_returns_the_mls_sender_whatever_the_transport_says() {
 /// outside `MlsDevice` the way another client could.
 fn foreign_key_package(account: &str, device_id: &str, pad: Option<Extension>) -> Vec<u8> {
     use openmls::prelude::{
-        BasicCredential, Ciphersuite, CredentialWithKey, ExtensionType, Extensions, KeyPackage,
+        BasicCredential, CredentialWithKey, ExtensionType, Extensions, KeyPackage,
     };
     use openmls_basic_credential::SignatureKeyPair;
     use tls_codec::Serialize as _;
-    let suite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;
+    let suite = crate::mls::CIPHERSUITE;
     let mut identity = vec![1u8];
     identity.extend_from_slice(&(account.len() as u16).to_be_bytes());
     identity.extend_from_slice(account.as_bytes());
@@ -354,11 +355,15 @@ fn vector_key_package_is_padded_and_valid() {
     // validated here (fresh packages are, above). The pad sits right after
     // the leaf node: type 0xF0A2, then its zero data, then the signature.
     KeyPackageIn::tls_deserialize_exact(&bytes).unwrap();
-    let marker = bytes
+    // The signature (ML-DSA-87, D145) follows with a two-byte varint length;
+    // the marker is searched for only before it, where nothing follows it
+    // but its length and zeros.
+    let signature = 2 + crate::device_sig::SIGNATURE_BYTES;
+    let marker = bytes[..bytes.len() - signature]
         .windows(2)
         .rposition(|pair| pair == PAD_EXTENSION_TYPE.to_be_bytes())
         .unwrap();
-    assert!(bytes[marker + 4..bytes.len() - 66]
+    assert!(bytes[marker + 4..bytes.len() - signature]
         .iter()
         .all(|&byte| byte == 0));
 }

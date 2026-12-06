@@ -142,7 +142,11 @@ fn by_device(body: &Body, actor: &Actor) -> Vec<u8> {
 fn by_recovery(body: &Body, entropy: &[u8]) -> Vec<u8> {
     let seed = recovery::list_seed(entropy).unwrap();
     let key = SigningKey::from_bytes(seed.as_slice().try_into().unwrap());
-    sign_with(&encode_body(body).unwrap(), &Signer::Recovery, Key::Recovery(&key))
+    sign_with(
+        &encode_body(body).unwrap(),
+        &Signer::Recovery,
+        Key::Recovery(&key),
+    )
 }
 
 fn parsed(bytes: &[u8]) -> Statement {
@@ -1247,8 +1251,7 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
         "recovery statement carrying a device-key signature",
         Some(p5),
         {
-            let body =
-                encode_body(&with(Change::Recovery, 6, &s5, &[&cast.d], Some(rk1))).unwrap();
+            let body = encode_body(&with(Change::Recovery, 6, &s5, &[&cast.d], Some(rk1))).unwrap();
             let message = signed_message(&body, &Signer::Recovery).unwrap();
             raw_statement(&body, 2, b"", &cast.a.sign(&message))
         },

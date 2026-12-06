@@ -50,8 +50,9 @@ fn lp(out: &mut Vec<u8>, field: &[u8]) {
 fn compute(inputs: &Value) -> Value {
     let secret = unhex(&inputs["secret_hex"]);
     // The device's ML-DSA-87 credential key (D145), from a fixed seed.
-    let signing =
-        crate::device_sig::signer_from_seed(&unhex(&inputs["signing_seed_hex"]).try_into().unwrap());
+    let signing = crate::device_sig::signer_from_seed(
+        &unhex(&inputs["signing_seed_hex"]).try_into().unwrap(),
+    );
     let public = signing.public().to_vec();
     let locator = hex(&Sha256::digest([LOCATOR_LABEL, &secret].concat()));
     let commitment = Sha256::digest([KEY_COMMIT_LABEL, &public[..]].concat());

@@ -26,9 +26,10 @@ pub(crate) struct LinkContext {
     pub account_id: Vec<u8>,
     pub nonce: [u8; 32],
     pub source_device_id: Vec<u8>,
-    pub source_signing_key: [u8; 32],
+    /// The ML-DSA-87 MLS signature keys (D145), 2592 bytes each.
+    pub source_signing_key: [u8; crate::device_sig::PUBLIC_KEY_BYTES],
     pub recipient_device_id: Vec<u8>,
-    pub recipient_signing_key: [u8; 32],
+    pub recipient_signing_key: [u8; crate::device_sig::PUBLIC_KEY_BYTES],
     pub transfer_public_key: [u8; 32],
     /// The source's commitment to its random, made before the link existed.
     pub source_commitment: [u8; 32],
@@ -66,7 +67,7 @@ impl LinkContext {
     /// and the revealed source random.
     pub(crate) fn transcript(&self) -> Result<Vec<u8>, MlsError> {
         self.validate()?;
-        let mut bytes = Vec::with_capacity(576);
+        let mut bytes = Vec::with_capacity(576 + 2 * crate::device_sig::PUBLIC_KEY_BYTES);
         for field in [
             super::DEVICE_LINK_TRANSCRIPT_DOMAIN,
             VERSION,
@@ -137,7 +138,7 @@ pub(crate) fn source_commitment(
     origin: &[u8],
     account_id: &[u8],
     source_device_id: &[u8],
-    source_signing_key: &[u8; 32],
+    source_signing_key: &[u8; crate::device_sig::PUBLIC_KEY_BYTES],
     source_random: &[u8; 32],
 ) -> Result<[u8; 32], MlsError> {
     if !valid_origin(origin)
@@ -147,7 +148,7 @@ pub(crate) fn source_commitment(
     {
         return Err(MlsError::InvalidIdentity);
     }
-    let mut bytes = Vec::with_capacity(2048 + 384);
+    let mut bytes = Vec::with_capacity(2048 + 384 + crate::device_sig::PUBLIC_KEY_BYTES);
     for field in [
         COMMITMENT_DOMAIN,
         VERSION,
@@ -289,7 +290,7 @@ impl EnrollmentProof<'_> {
             || self.challenge.is_empty()
             || self.challenge.len() > 4096
             || !(64..=48 * 1024).contains(&self.key_package.len())
-            || signing_key.len() != 32
+            || signing_key.len() != crate::device_sig::PUBLIC_KEY_BYTES
         {
             return Err(MlsError::InvalidIdentity);
         }
@@ -338,15 +339,15 @@ mod tests {
             account_id: b"acct_01".to_vec(),
             nonce: [0x11; 32],
             source_device_id: b"dev_old".to_vec(),
-            source_signing_key: [0x22; 32],
+            source_signing_key: [0x22; crate::device_sig::PUBLIC_KEY_BYTES],
             recipient_device_id: b"dev_new".to_vec(),
-            recipient_signing_key: [0x33; 32],
+            recipient_signing_key: [0x33; crate::device_sig::PUBLIC_KEY_BYTES],
             transfer_public_key: [0x44; 32],
             source_commitment: source_commitment(
                 b"https://example.test",
                 b"acct_01",
                 b"dev_old",
-                &[0x22; 32],
+                &[0x22; crate::device_sig::PUBLIC_KEY_BYTES],
                 &SOURCE_RANDOM,
             )
             .unwrap(),
@@ -450,9 +451,14 @@ mod tests {
         cloned = context();
         cloned.recipient_random = [0; 32];
         assert!(derive(&provider, &cloned, &[0x55; 16]).is_err());
-        assert!(
-            source_commitment(b"https://example.test", b"a", b"d", &[1; 32], &[0; 32]).is_err()
-        );
+        assert!(source_commitment(
+            b"https://example.test",
+            b"a",
+            b"d",
+            &[1; crate::device_sig::PUBLIC_KEY_BYTES],
+            &[0; 32]
+        )
+        .is_err());
         assert!(sas_of(&context(), &[0x55; 16], &[0; 32]).is_err());
     }
 
@@ -489,7 +495,7 @@ mod tests {
         // Until the source reveals, the relay only has the commitment: no
         // guessed random opens it, so it has no SAS to compare against.
         let mut towards_source = context();
-        towards_source.recipient_signing_key = [0x99; 32];
+        towards_source.recipient_signing_key = [0x99; crate::device_sig::PUBLIC_KEY_BYTES];
         let sas_key = derive(&provider, &towards_source, &secret).unwrap().sas_key;
         for guess in 1u32..=5000 {
             let mut random = [0u8; 32];
@@ -507,7 +513,7 @@ mod tests {
         // opening exists; the new device's fresh random then sets the SAS.
         let relay_random = [0xab; 32];
         let mut towards_new = context();
-        towards_new.source_signing_key = [0x98; 32];
+        towards_new.source_signing_key = [0x98; crate::device_sig::PUBLIC_KEY_BYTES];
         towards_new.source_commitment = source_commitment(
             &towards_new.origin,
             &towards_new.account_id,
@@ -555,16 +561,21 @@ mod tests {
 
     #[test]
     fn signed_proof_encoding_matches_shared_server_vector() {
-        let bytes = proof().message(&[0x22; 32]).unwrap();
-        assert_eq!(bytes.len(), 481);
+        let bytes = proof()
+            .message(&[0x22; crate::device_sig::PUBLIC_KEY_BYTES])
+            .unwrap();
+        // testing/vectors/device-link-enrollment.py computes the same bytes.
+        assert_eq!(bytes.len(), 3041);
         assert_eq!(
             hex(&Sha256::digest(bytes)),
-            "70e1a994b2e4e2878cdab80c38c26012177780bd93b2cacaf73c1699389d6f78"
+            "b17c1b4ae798f609e665bfb41c3846a5119ffe2345d40de3c0fa9092bf4ada0d"
         );
         for name in [b"".as_slice(), b" outer", b"outer ", &[0xff], &[b'x'; 65]] {
             let mut invalid = proof();
             invalid.device_name = name;
-            assert!(invalid.message(&[0x22; 32]).is_err());
+            assert!(invalid
+                .message(&[0x22; crate::device_sig::PUBLIC_KEY_BYTES])
+                .is_err());
         }
     }
 
@@ -577,7 +588,7 @@ mod tests {
             .provider
             .crypto()
             .verify_signature(
-                SignatureScheme::ED25519,
+                SignatureScheme::MLDSA87,
                 &message,
                 device.signing_public_key(),
                 &signature,
@@ -614,7 +625,7 @@ mod tests {
                 .provider
                 .crypto()
                 .verify_signature(
-                    SignatureScheme::ED25519,
+                    SignatureScheme::MLDSA87,
                     &changed_message,
                     device.signing_public_key(),
                     &signature

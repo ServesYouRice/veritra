@@ -5,6 +5,11 @@
 #include <stdint.h>
 
 #define PM_CRYPTO_UNAVAILABLE (-1)
+/* ABI 29 (D145): the MLS suite is MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87
+ * (0x0906) and no other; key packages, Welcomes and groups of any other suite
+ * are refused. Every MLS signature key that crosses the ABI is ML-DSA-87,
+ * 2592 bytes, and every signature made with it 4627 bytes (docs/crypto.md,
+ * D145, for each changed format). */
 #define PM_CRYPTO_ABI_VERSION (29u)
 #define PM_CRYPTO_OK (0)
 #define PM_CRYPTO_INVALID_ARGUMENT (-2)
@@ -144,7 +149,8 @@ int32_t pm_crypto_device_link_locator(PmByteSlice secret, PmOwnedBuffer *out);
  * rk_list_pub (32, the public key of the device-list recovery signer,
  * HKDF-Expand(PRK, "veritra-k0 device-list", 32) as an Ed25519 seed); no
  * private key or seed ever crosses the ABI. The proof is an Ed25519 signature (64) by the RK auth key
- * over "veritra-k0-recovery-proof-v1" | lp(challenge) | signing_key (32) |
+ * over "veritra-k0-recovery-proof-v1" | lp(challenge) | signing_key (2592
+ * since ABI 29, the new device's ML-DSA-87 MLS key) |
  * SHA-256(key_package) | lp(origin), lp a u16 big-endian length; the label is
  * fixed, so this key signs nothing else. Vector:
  * testing/vectors/k0-recovery-v1.json. */
@@ -192,7 +198,9 @@ int32_t pm_crypto_frank_commit(PmByteSlice key, PmByteSlice conversation_id,
                                PmByteSlice sender_device_id,
                                PmByteSlice action_id, PmByteSlice payload,
                                PmOwnedBuffer *out_commit);
-/* ABI 8 control frames: PK2Q/PK2R v1, u16-BE operation, bounded64KiB.
+/* ABI 8 control frames: PK2Q/PK2R v2 (ABI 29: 2592-byte signing keys in the
+ * link context, a 4627-byte enrollment signature; v1 is refused), u16-BE
+ * operation, bounded 64 KiB.
  * See docs/designs/K2-abi8-boundary.md for exact fields and persistence rules.
  * Each success returns one owned buffer. Failure resets out to null/zero.
  * source_confirm NEVER returns approval_tag. Persist its intent/state before
@@ -250,7 +258,8 @@ int32_t pm_crypto_device_create_enrollment_credential(
     PmOwnedBuffer *out_challenge_signature);
 /*
  * ABI 10: seals what changed since the last seal or restore at generation,
- * which must be the stored counter + 1. *out (at most 128 MiB) is
+ * which must be the stored counter + 1. *out (at most 256 MiB since ABI 29;
+ * a group record may be 128 MiB) is
  * u32 root_len || root || u32 count || count x (u8 kind || u16 id_len || id
  * || u64 generation || u8 present || [u32 len || sealed if present]),
  * big-endian; present 0 deletes the record. Store all of it with the root
@@ -304,11 +313,13 @@ int32_t pm_crypto_group_add_member(PmCryptoHandle *handle,
  * An empty list (add_count 0, remove_count 0) stages a self-update: a commit
  * with an update path and no proposals that refreshes this device's leaf key
  * (2026-10-31; earlier ABI 9 builds refuse an empty list).
- * ABI 14 (L1): version 2 of the list (version:u8 = 2) puts the 32-byte
- * signature key each key package must hold after each add's device id; a key
- * package with another leaf signature key is refused (PM_CRYPTO_ERROR) and
- * nothing is staged. Version 1 stays accepted until the app sends only
- * version 2.
+ * ABI 14 (L1): a keyed list puts the signature key each key package must
+ * hold after each add's device id; a key package with another leaf signature
+ * key is refused (PM_CRYPTO_ERROR) and nothing is staged. Since ABI 29 the
+ * keyed list is version 3 (version:u8 = 3) with the 2592-byte ML-DSA-87 key;
+ * version 2 (32-byte keys) is PM_CRYPTO_INVALID_ARGUMENT. Version 1 (unkeyed)
+ * stays accepted until the app sends only keyed lists. changes is at most
+ * 16 MiB, like a commit or Welcome (ABI 29; 4 MiB before).
  */
 int32_t pm_crypto_group_stage_commit(PmCryptoHandle *handle,
                                      PmByteSlice group_id, PmByteSlice changes,
@@ -466,7 +477,7 @@ int32_t pm_crypto_group_c7_decrypt(PmCryptoHandle *handle, PmByteSlice group_id,
                                    PmByteSlice sender_device_id,
                                    PmOwnedBuffer *out_plaintext,
                                    uint64_t *out_epoch);
-/* The 32-byte signature public key of the member device with this account
+/* The signature public key (ML-DSA-87, 2592 bytes) of the member device with this account
  * and device id, from the group's current tree. */
 int32_t pm_crypto_group_member_signature_key(PmCryptoHandle *handle,
                                              PmByteSlice group_id,
@@ -521,11 +532,13 @@ int32_t pm_crypto_c7_seal(PmByteSlice key, PmByteSlice aad,
                           PmByteSlice plaintext, PmOwnedBuffer *out_sealed);
 int32_t pm_crypto_c7_open(PmByteSlice key, PmByteSlice aad, PmByteSlice sealed,
                           PmOwnedBuffer *out_plaintext);
-/* Sign and verify with the credential key (Ed25519) over domain | message.
+/* Sign and verify with the credential key (ML-DSA-87 since ABI 29: 4627-byte
+ * signatures, 2592-byte keys) over domain | message.
  * domain is "veritra-c7-post-sig-v1", "veritra-c7-history-v1" or
  * "veritra-invite-binding-v2" (C1 invitation binding; any other
  * is PM_CRYPTO_INVALID_ARGUMENT); Rust prepends it, so no C7 signature is an
- * MLS signature. message 1 to 4096 bytes. Verify is strict and stateless;
+ * MLS signature. message 1 to 4096 bytes (the L1 label: up to the largest
+ * L1 statement). Verify is strict and stateless;
  * it writes 1 or 0 to out_valid and returns PM_CRYPTO_OK for either. */
 int32_t pm_crypto_c7_sign(PmCryptoHandle *handle, PmByteSlice domain,
                           PmByteSlice message, PmOwnedBuffer *out_signature);
@@ -543,14 +556,17 @@ int32_t pm_crypto_c7_verify(PmByteSlice domain, PmByteSlice public_key,
  * PM_CRYPTO_L1_RULE. The L1 label is not a pm_crypto_c7_verify domain.
  *
  * L1 approved-device list (docs/designs/L1-approved-device-list.md, step
- * L1-1; vector testing/vectors/l1-device-list-v1.json). Every integer is big
- * endian and lp(x) a u16 length then x.
- *   body      = "VDL1" | u8 1 | lp(account_id) | u64 version | [32] prev_hash
+ * L1-1; format 3 since ABI 29, vector testing/vectors/l1-device-list-v3.json;
+ * formats 1 and 2 are malformed). Every integer is big endian and lp(x) a u16
+ * length then x.
+ *   body      = "VDL1" | u8 3 | lp(account_id) | u64 version | [32] prev_hash
  *               | u64 created_at_ms | u8 change | u8 count (1..16) | count x
- *               (lp(device_id) | [32] signing_key) sorted by id | u8
- *               has_recovery | [32] recovery_key (when 1)
+ *               (lp(device_id) | [2592] signing_key) sorted by id | u8
+ *               has_recovery | [32] recovery_key (when 1) | u8 n | n x
+ *               (lp(device_id) | [32] frank_key) sorted by id
  *   statement = body | u8 signer_kind (1 device, 2 recovery key) | lp(signer
- *               device id, empty for kind 2) | [64] signature
+ *               device id, empty for kind 2) | signature ([4627] ML-DSA-87
+ *               for kind 1, [64] Ed25519 for kind 2)
  *   change    = 1 genesis, 2 add, 3 remove, 4 recovery, 5 recovery key,
  *               6 migration genesis
  * Both check calls take a required expected_account_id (1 to 128 bytes, the
@@ -635,20 +651,20 @@ int32_t pm_crypto_group_l1_merge_pending_commit(
  *
  * stage_commit_with_roles: pm_crypto_group_stage_commit plus one
  * GroupContextExtensions proposal rewriting the record (every other context
- * extension unchanged). changes must be version 2 (keyed adds, L1; version 1
+ * extension unchanged). changes must be keyed (version 3, L1; version 1
  * is PM_CRYPTO_INVALID_ARGUMENT) and may hold no adds and no removes: then the
  * commit is the role change alone. The record must differ from the current
  * one and the group must already carry one (PM_CRYPTO_ERROR, nothing staged).
  *
  * stage_incoming_commit: processes a remote commit to its staged form,
  * checks it (one record proposal allowed), holds it in memory without
- * merging, and writes the review: u8 format=2 | u8 flags (1 removed, 2 added,
+ * merging, and writes the review: u8 format=3 | u8 flags (1 removed, 2 added,
  * 4 removed self, 8 record proposal, 16 record before present, 32 record
- * after present) | u64 new_epoch | committer lp(account) lp(device) [32] key
- * | u16 n_added {lp(account) lp(device) [32] key}* | u16 n {lp(account)}*
+ * after present) | u64 new_epoch | committer lp(account) lp(device) [2592]
+ * key | u16 n_added {lp(account) lp(device) [2592] key}* | u16 n {lp(account)}*
  * roster before | u16 n {lp(account)}* roster after (both sorted by bytes,
  * distinct) | u32 len record_before | u32 len record_after (len 0 when
- * absent) | u16 n_proven {lp(account) lp(device) [32] key}* (ABI 24: the
+ * absent) | u16 n_proven {lp(account) lp(device) [2592] key}* (ABI 24: the
  * removed leaves whose own leave statement in the commit's authenticated
  * data verified). lp = u16 length prefix, big-endian. Staging uses up the commit's
  * handshake ratchet step: after a discard the app restores its committed
@@ -688,14 +704,15 @@ int32_t pm_crypto_group_role_state(PmCryptoHandle *handle,
 
 /* ABI 24 (C4 leave proof in the commit, docs/crypto.md).
  *
- * c4_sign_leave: this device's leave statement for group_id, 70 bytes:
- * u32 leaf_index | u16 64 | Ed25519 signature, RFC 9420 SignWithLabel with
- * the leaf signature key, label "VeritraC4Leave1", over LeaveTBS = VL(group
+ * c4_sign_leave: this device's leave statement for group_id, 4633 bytes
+ * (ABI 29): u32 leaf_index | u16 4627 | ML-DSA-87 signature, RFC 9420
+ * SignWithLabel with the leaf signature key, label "VeritraC4Leave2", over
+ * LeaveTBS = VL(group
  * id) | u32 leaf_index | the leaf's EncryptionKey (opaque<V>). Valid until
  * this leaf changes.
  *
  * stage_commit_proven: stage_commit_with_roles with record optional (len 0:
- * no record proposal) and leave_proofs, a list "VCL1" | u8 count (1..16) |
+ * no record proposal) and leave_proofs, a list "VCL2" | u8 count (1..16) |
  * statements (distinct leaves; malformed: PM_CRYPTO_INVALID_ARGUMENT). The
  * statements whose leaf the commit removes and that verify against the tree
  * go into the commit's authenticated data in the same encoding; none left:

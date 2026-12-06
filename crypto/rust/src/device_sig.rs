@@ -70,12 +70,24 @@ mod tests {
         assert!(verify(signer.public(), b"veritra-test message", &signature));
         // Deterministic: the same key and message give the same signature.
         assert_eq!(signer.sign(b"veritra-test message").unwrap(), signature);
-        assert!(!verify(signer.public(), b"veritra-test messagf", &signature));
+        assert!(!verify(
+            signer.public(),
+            b"veritra-test messagf",
+            &signature
+        ));
         let mut flipped = signature.clone();
         flipped[100] ^= 1;
         assert!(!verify(signer.public(), b"veritra-test message", &flipped));
-        assert!(!verify(&signer.public()[1..], b"veritra-test message", &signature));
-        assert!(!verify(signer.public(), b"veritra-test message", &signature[1..]));
+        assert!(!verify(
+            &signer.public()[1..],
+            b"veritra-test message",
+            &signature
+        ));
+        assert!(!verify(
+            signer.public(),
+            b"veritra-test message",
+            &signature[1..]
+        ));
         let other = SignatureKeyPair::new(SignatureScheme::MLDSA87).unwrap();
         assert!(!verify(other.public(), b"veritra-test message", &signature));
     }

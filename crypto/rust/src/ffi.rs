@@ -65,20 +65,26 @@ const STATE_KEY_BYTES: usize = 32;
 /// Largest format 2/3 blob the migration reads (the ABI-9 restore bound).
 const MAX_LEGACY_STATE_BYTES: usize = 32 * 1024 * 1024;
 /// Largest change set pm_crypto_device_seal_changes returns. A full set
-/// after migration holds every record, so it is above one record's cap.
-const MAX_CHANGE_SET_BYTES: usize = 128 * 1024 * 1024;
+/// after migration holds every record, so it is above one record's cap
+/// (twice the 128 MiB group cap since D145; it was 128 MiB).
+const MAX_CHANGE_SET_BYTES: usize = 256 * 1024 * 1024;
 const MAX_CHALLENGE_BYTES: usize = 4096;
 const MAX_KEY_PACKAGE_BYTES: usize = 48 * 1024;
-const MAX_HANDSHAKE_BYTES: usize = 4 * 1024 * 1024;
+/// Largest commit or Welcome (D145; 4 MiB with the Ed25519 suite): a
+/// 1,000-leaf group's Welcome is about 8.9 MB and a 256-change commit about
+/// 4.2 MB (`tests/d145_pq_sizes.rs`). The server takes the same
+/// (`server/internal/storage/mls_group_store.go`).
+const MAX_HANDSHAKE_BYTES: usize = 16 * 1024 * 1024;
 /// Largest application plaintext pm_crypto_group_encrypt accepts.
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 /// Largest MLS application ciphertext pm_crypto_group_decrypt accepts. The
 /// margin covers padding to 256 bytes, the framing (group id of at most 128
 /// bytes, epoch, encrypted sender data), the AEAD tag, the ML-DSA-87
-/// signature (4627 bytes since D145) and the length prefixes; a
-/// MAX_MESSAGE_BYTES plaintext needs 4875 bytes of it with an 8-byte group id
-/// (tested; 312 with the Ed25519 suite). Encrypt refuses output above it, so
-/// every successful encrypt can be decrypted.
+/// signature (4627 bytes since D145) and the length prefixes. Measured
+/// overhead: 4924 to 4927 bytes for 1 byte to 16 KiB of plaintext
+/// (`tests/d145_pq_sizes.rs`; 312 with the Ed25519 suite), so 8 KiB leaves
+/// about 3 KiB spare. Encrypt refuses output above it, so every successful
+/// encrypt can be decrypted.
 const MAX_CIPHERTEXT_BYTES: usize = MAX_MESSAGE_BYTES + 8192;
 const ATTACHMENT_KEY_BYTES: usize = 32;
 const MEMBERSHIP_CHANGES_VERSION: u8 = 1;
@@ -2820,7 +2826,10 @@ mod tests {
         // Beyond the signature, the overhead stays what it was (312 bytes
         // with the 64-byte Ed25519 signature).
         let overhead = ciphertext.len() - MAX_MESSAGE_BYTES;
-        assert!(overhead <= crate::device_sig::SIGNATURE_BYTES + 1024, "{overhead}");
+        assert!(
+            overhead <= crate::device_sig::SIGNATURE_BYTES + 1024,
+            "{overhead}"
+        );
         assert!(ciphertext.len() <= MAX_CIPHERTEXT_BYTES);
         let mut decrypted = PmOwnedBuffer::default();
         assert_eq!(
@@ -2905,7 +2914,10 @@ mod tests {
             unsafe { pm_crypto_device_signing_public_key(handle, &mut public_key) },
             PM_CRYPTO_OK
         );
-        assert_eq!(unsafe { take(public_key) }.len(), crate::device_sig::PUBLIC_KEY_BYTES);
+        assert_eq!(
+            unsafe { take(public_key) }.len(),
+            crate::device_sig::PUBLIC_KEY_BYTES
+        );
 
         let mut enrollment_package = PmOwnedBuffer::default();
         let mut enrollment_key = PmOwnedBuffer::default();
@@ -2923,8 +2935,14 @@ mod tests {
             PM_CRYPTO_OK
         );
         assert!(unsafe { take(enrollment_package) }.len() >= crate::MIN_KEY_PACKAGE_BYTES);
-        assert_eq!(unsafe { take(enrollment_key) }.len(), crate::device_sig::PUBLIC_KEY_BYTES);
-        assert_eq!(unsafe { take(enrollment_signature) }.len(), crate::device_sig::SIGNATURE_BYTES);
+        assert_eq!(
+            unsafe { take(enrollment_key) }.len(),
+            crate::device_sig::PUBLIC_KEY_BYTES
+        );
+        assert_eq!(
+            unsafe { take(enrollment_signature) }.len(),
+            crate::device_sig::SIGNATURE_BYTES
+        );
 
         let mut package = PmOwnedBuffer::default();
         assert_eq!(

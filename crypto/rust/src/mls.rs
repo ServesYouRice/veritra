@@ -63,7 +63,7 @@ pub(crate) mod transfer;
 /// SHA-512 and ML-DSA-87 (`draft-ietf-mls-pq-ciphersuites`, code point
 /// 0x0906). There is no classical suite and no switch: a key package,
 /// Welcome or group of any other suite is refused ([`check_suite`]).
-const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87;
+pub(crate) const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87;
 const MAX_ID_BYTES: usize = 128;
 const PADDING_BYTES: usize = 256;
 const CREDENTIAL_FORMAT_VERSION: u8 = 1;
@@ -428,7 +428,7 @@ impl MlsDevice {
     /// [`Self::stage_commit_with_record`] that also carries the leave
     /// statements the app holds for the devices it removes (C4 leave proof
     /// in the commit, ABI 24) in the commit's authenticated data.
-    /// `leave_proofs` is a `VCL1` list ([`leave_proof::encode_aad`]); a
+    /// `leave_proofs` is a `VCL2` list ([`leave_proof::encode_aad`]); a
     /// malformed one is refused. Statements whose leaf this commit keeps or
     /// that no longer verify against the tree (the leaf changed since it
     /// signed) are dropped, and with none left the commit has no AAD.
@@ -1770,6 +1770,133 @@ fn ensure_added_identities_unique(
 mod tests {
     use super::*;
 
+    /// D145: one suite, no switch. A key package, a Welcome or a stored group
+    /// of any other suite the provider knows is refused, each before it is
+    /// used, even when it is otherwise valid.
+    #[test]
+    fn every_other_suite_is_refused() {
+        use openmls_rust_crypto::OpenMlsRustCrypto;
+        let others: Vec<Ciphersuite> = OpenMlsRustCrypto::default()
+            .crypto()
+            .supported_ciphersuites()
+            .into_iter()
+            .filter(|suite| *suite != CIPHERSUITE)
+            .collect();
+        assert!(others.contains(&Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519));
+        let alice = MlsDevice::new(b"acct_alice", b"dev_alice").unwrap();
+        let mut pq_group = alice.create_group(b"conv_pq").unwrap();
+        let ours = c4::leaf_capabilities();
+        for suite in others {
+            let capabilities = Capabilities::new(
+                Some(&[ProtocolVersion::Mls10]),
+                Some(&[suite]),
+                Some(ours.extensions()),
+                None,
+                Some(&[CredentialType::Basic]),
+            );
+            let member = |account: &[u8], device: &[u8]| {
+                let provider = OpenMlsRustCrypto::default();
+                let signer = SignatureKeyPair::new(suite.signature_algorithm()).unwrap();
+                let credential = CredentialWithKey {
+                    credential: BasicCredential::new(
+                        encode_device_identity(account, device).unwrap(),
+                    )
+                    .into(),
+                    signature_key: signer.public().into(),
+                };
+                (provider, signer, credential)
+            };
+            // A valid key package of that suite is never added.
+            let (bob_provider, bob_signer, bob_credential) = member(b"acct_bob", b"dev_bob");
+            let package = KeyPackage::builder()
+                .leaf_node_capabilities(capabilities.clone())
+                .build(suite, &bob_provider, &bob_signer, bob_credential)
+                .unwrap()
+                .key_package()
+                .tls_serialize_detached()
+                .unwrap();
+            KeyPackageIn::tls_deserialize_exact(&package)
+                .unwrap()
+                .validate(bob_provider.crypto(), ProtocolVersion::Mls10)
+                .unwrap();
+            assert_eq!(
+                alice
+                    .add_member(&mut pq_group, &package, b"acct_bob", b"dev_bob")
+                    .err(),
+                Some(MlsError::InvalidKeyPackage),
+                "{suite:?}"
+            );
+            assert!(!alice.has_pending_commit(&pq_group));
+            // A Welcome of that suite is refused before any key package is
+            // looked up (a Welcome of this suite that is not for the device
+            // gives KeyPackageUnavailable instead).
+            let (carol_provider, carol_signer, carol_credential) =
+                member(b"acct_carol", b"dev_carol");
+            let config = MlsGroupCreateConfig::builder()
+                .capabilities(capabilities.clone())
+                .use_ratchet_tree_extension(true)
+                .ciphersuite(suite)
+                .build();
+            let mut foreign = MlsGroup::new_with_group_id(
+                &carol_provider,
+                &carol_signer,
+                &config,
+                GroupId::from_slice(b"conv_foreign"),
+                carol_credential,
+            )
+            .unwrap();
+            let bob_package = KeyPackageIn::tls_deserialize_exact(&package)
+                .unwrap()
+                .validate(carol_provider.crypto(), ProtocolVersion::Mls10)
+                .unwrap();
+            let (_, welcome, _) = foreign
+                .add_members(&carol_provider, &carol_signer, &[bob_package])
+                .unwrap();
+            let welcome = welcome.tls_serialize_detached().unwrap();
+            assert_eq!(
+                alice.join_group(b"conv_foreign", &welcome).err(),
+                Some(MlsError::InvalidMessage),
+                "{suite:?}"
+            );
+            // A group of that suite in the device's own storage is never
+            // loaded.
+            let (_, signer, credential) = member(b"acct_alice", b"dev_alice");
+            let id = format!("conv_stored_{}", u16::from(suite));
+            alice
+                .in_group(id.as_bytes(), || {
+                    MlsGroup::new_with_group_id(
+                        &alice.provider,
+                        &signer,
+                        &config,
+                        GroupId::from_slice(id.as_bytes()),
+                        credential,
+                    )
+                    .map_err(|_| MlsError::GroupOperation)
+                })
+                .unwrap();
+            assert_eq!(
+                alice.load_group(id.as_bytes()).err(),
+                Some(MlsError::InvalidState),
+                "{suite:?}"
+            );
+        }
+        // The contrast: a Welcome of this suite that names another device.
+        let bob = MlsDevice::new(b"acct_bob", b"dev_bob").unwrap();
+        let add = alice
+            .add_member(
+                &mut pq_group,
+                &bob.create_key_package().unwrap(),
+                b"acct_bob",
+                b"dev_bob",
+            )
+            .unwrap();
+        let zed = MlsDevice::new(b"acct_zed", b"dev_zed").unwrap();
+        assert_eq!(
+            zed.join_group(b"conv_pq", &add.welcome).err(),
+            Some(MlsError::KeyPackageUnavailable)
+        );
+    }
+
     #[test]
     fn two_devices_exchange_authenticated_application_messages() {
         let alice = MlsDevice::new(b"acct_alice", b"dev_alice").unwrap();
@@ -2813,7 +2940,10 @@ mod tests {
         let enrollment = device.create_enrollment_credential(challenge).unwrap();
         assert!(enrollment.key_package.len() >= crate::MIN_KEY_PACKAGE_BYTES);
         assert_eq!(enrollment.signing_public_key, device.signing_public_key());
-        assert_eq!(enrollment.challenge_signature.len(), 64);
+        assert_eq!(
+            enrollment.challenge_signature.len(),
+            crate::device_sig::SIGNATURE_BYTES
+        );
         assert_eq!(
             device.create_enrollment_credential(b""),
             Err(MlsError::InvalidIdentity)
@@ -2826,7 +2956,7 @@ mod tests {
         proof.extend_from_slice(&Sha256::digest(&enrollment.key_package));
         let verify = |message: &[u8]| {
             device.provider.crypto().verify_signature(
-                SignatureScheme::ED25519,
+                SignatureScheme::MLDSA87,
                 message,
                 device.signing_public_key(),
                 &enrollment.challenge_signature,
@@ -3410,7 +3540,7 @@ mod tests {
         let message = b"history record fields";
         for domain in c7::SIGN_DOMAINS {
             let signature = bob.c7_sign(domain, message).unwrap();
-            assert_eq!(signature.len(), 64);
+            assert_eq!(signature.len(), c7::SIGNATURE_BYTES);
             assert!(c7::verify(domain, &key, message, &signature).unwrap());
             assert!(!c7::verify(domain, &key, b"other fields", &signature).unwrap());
         }

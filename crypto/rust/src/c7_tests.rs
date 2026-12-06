@@ -762,7 +762,13 @@ fn verify_refuses_unknown_domains_and_bad_lengths_and_rejects_tampering() {
     let mut flipped = signature.clone();
     flipped[10] ^= 1;
     assert!(!verify(SIGN_DOMAIN_POST, &public, message, &flipped).unwrap());
-    assert!(!verify(SIGN_DOMAIN_POST, &[0xFFu8; PUBLIC_KEY_BYTES], message, &signature).unwrap());
+    assert!(!verify(
+        SIGN_DOMAIN_POST,
+        &[0xFFu8; PUBLIC_KEY_BYTES],
+        message,
+        &signature
+    )
+    .unwrap());
     // A Version-1 (Ed25519) length is refused.
     assert_eq!(
         verify(SIGN_DOMAIN_POST, &public[..32], message, &signature[..64]).err(),
@@ -775,11 +781,23 @@ fn verify_refuses_unknown_domains_and_bad_lengths_and_rejects_tampering() {
         Some(C7Error::InvalidInput)
     );
     assert_eq!(
-        verify(SIGN_DOMAIN_POST, &public[..PUBLIC_KEY_BYTES - 1], message, &signature).err(),
+        verify(
+            SIGN_DOMAIN_POST,
+            &public[..PUBLIC_KEY_BYTES - 1],
+            message,
+            &signature
+        )
+        .err(),
         Some(C7Error::InvalidInput)
     );
     assert_eq!(
-        verify(SIGN_DOMAIN_POST, &public, message, &signature[..SIGNATURE_BYTES - 1]).err(),
+        verify(
+            SIGN_DOMAIN_POST,
+            &public,
+            message,
+            &signature[..SIGNATURE_BYTES - 1]
+        )
+        .err(),
         Some(C7Error::InvalidInput)
     );
     assert!(signing_input(b"MLS 1.0 x", message).is_err());
@@ -881,10 +899,15 @@ fn record_message_vap1_size_and_slack_follow_the_record_size() {
     let cases = slack["cases"].as_array().unwrap();
     // The cases are the record this core writes: a compact record, and a
     // move with its group id and wrap.
-    assert_eq!(cases[0]["compact_bytes"].as_u64().unwrap() as usize, COMPACT_BYTES);
+    assert_eq!(
+        cases[0]["compact_bytes"].as_u64().unwrap() as usize,
+        COMPACT_BYTES
+    );
     assert_eq!(
         cases[1]["compact_bytes"].as_u64().unwrap() as usize,
-        COMPACT_BYTES + 2 + cases[1]["close_group_id_bytes"].as_u64().unwrap() as usize
+        COMPACT_BYTES
+            + 2
+            + cases[1]["close_group_id_bytes"].as_u64().unwrap() as usize
             + MOVE_WRAP_BYTES
     );
     for case in cases {

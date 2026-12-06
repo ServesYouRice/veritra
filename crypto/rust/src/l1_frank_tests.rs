@@ -165,7 +165,11 @@ fn by(body: &Body, actor: &Actor) -> Vec<u8> {
 fn by_recovery(body: &Body, entropy: &[u8]) -> Vec<u8> {
     let seed = recovery::list_seed(entropy).unwrap();
     let key = SigningKey::from_bytes(seed.as_slice().try_into().unwrap());
-    sign_raw(&encode_body(body).unwrap(), &Signer::Recovery, Key::Recovery(&key))
+    sign_raw(
+        &encode_body(body).unwrap(),
+        &Signer::Recovery,
+        Key::Recovery(&key),
+    )
 }
 
 fn parsed(bytes: &[u8]) -> Statement {
@@ -371,9 +375,19 @@ fn refused_cases(cast: &Cast, chain: &Chain) -> Vec<Refused> {
     let fa = a.frank().key;
     let fb = b.frank().key;
     // Formats 1 and 2 (Ed25519 device keys) are refused since D145.
-    cases.push(malformed_body("format_2", &genesis, 2, section(&[(a.id, fa)])));
+    cases.push(malformed_body(
+        "format_2",
+        &genesis,
+        2,
+        section(&[(a.id, fa)]),
+    ));
     cases.push(malformed_body("format_1", &genesis, 1, vec![0]));
-    cases.push(malformed_body("format_1_without_a_section", &genesis, 1, vec![]));
+    cases.push(malformed_body(
+        "format_1_without_a_section",
+        &genesis,
+        1,
+        vec![],
+    ));
     cases.push(malformed_body(
         "format_4",
         &genesis,
@@ -429,7 +443,12 @@ fn refused_cases(cast: &Cast, chain: &Chain) -> Vec<Refused> {
     high_bit[31] |= 0x80;
     bad_keys.push(("key_with_bit_255_set".into(), high_bit));
     for (name, key) in bad_keys {
-        cases.push(malformed_body(&name, &genesis, FORMAT, section(&[(a.id, key)])));
+        cases.push(malformed_body(
+            &name,
+            &genesis,
+            FORMAT,
+            section(&[(a.id, key)]),
+        ));
     }
     // change 8 is not a change kind.
     let mut change8 = encode_body(&body(Change::Genesis, None, &[a], None, &[a.frank()])).unwrap();
