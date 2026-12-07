@@ -1,4 +1,4 @@
-//! C4 leave proof in the commit (ABI 24).
+//! C4 leave proof in the commit (ABI 24; format 2 since D145, ABI 29).
 //!
 //! Design and wire rules: `docs/crypto.md`, "C4 leave proof in the commit".
 //! A governing member that leaves signs one statement with its leaf
@@ -9,10 +9,14 @@
 //!
 //! ```text
 //! LeaveTBS    = VL(group_id) || u32 leaf_index || tls(EncryptionKey)
-//! signature   = Ed25519(SignContent("VeritraC4Leave1", LeaveTBS))  (RFC 9420 SignWithLabel)
-//! statement   = u32 leaf_index || u16 len (= 64) || signature       (70 bytes)
-//! commit AAD  = "VCL1" || u8 count (1..16) || statement*            (leaf indices distinct)
+//! signature   = ML-DSA-87(SignContent("VeritraC4Leave2", LeaveTBS))  (RFC 9420 SignWithLabel)
+//! statement   = u32 leaf_index || u16 len (= 4627) || signature      (4633 bytes)
+//! commit AAD  = "VCL2" || u8 count (1..16) || statement*             (leaf indices distinct)
 //! ```
+//!
+//! Format 2 (D145): the leaf key is ML-DSA-87 (`crate::device_sig`), so the
+//! signature is 4627 bytes; the label and the magic moved to `2` with it.
+//! Format 1 (`"VCL1"`, Ed25519) is never produced or accepted.
 //!
 //! The statement binds the leaf's HPKE encryption key, so it verifies only
 //! while that leaf is unchanged: a self-update or a leave and re-add makes
@@ -20,15 +24,14 @@
 //! it proves nothing ([`proven_leaves`]).
 
 use super::*;
-use ed25519_dalek::{Signature, VerifyingKey};
 
 /// The SignWithLabel label (RFC 9420 prefixes "MLS 1.0 ").
-pub const LEAVE_LABEL: &[u8] = b"VeritraC4Leave1";
+pub const LEAVE_LABEL: &[u8] = b"VeritraC4Leave2";
 /// The first bytes of a commit AAD that carries leave statements.
-pub const AAD_MAGIC: &[u8; 4] = b"VCL1";
+pub const AAD_MAGIC: &[u8; 4] = b"VCL2";
 /// Most statements one commit carries.
 pub const MAX_STATEMENTS: usize = 16;
-const SIGNATURE_BYTES: usize = 64;
+const SIGNATURE_BYTES: usize = crate::device_sig::SIGNATURE_BYTES;
 /// Length of one encoded statement.
 pub const STATEMENT_BYTES: usize = 4 + 2 + SIGNATURE_BYTES;
 
@@ -36,7 +39,8 @@ pub const STATEMENT_BYTES: usize = 4 + 2 + SIGNATURE_BYTES;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LeaveStatement {
     pub leaf_index: u32,
-    pub signature: [u8; SIGNATURE_BYTES],
+    /// Exactly [`SIGNATURE_BYTES`] bytes.
+    pub signature: Vec<u8>,
 }
 
 impl LeaveStatement {
@@ -68,7 +72,7 @@ impl LeaveStatement {
         if u16::from_be_bytes(bytes[4..6].try_into().ok()?) as usize != SIGNATURE_BYTES {
             return None;
         }
-        let signature = bytes[6..STATEMENT_BYTES].try_into().ok()?;
+        let signature = bytes[6..STATEMENT_BYTES].to_vec();
         Some((
             Self {
                 leaf_index,
@@ -106,8 +110,8 @@ pub fn leave_tbs(
     Ok(out)
 }
 
-/// The bytes Ed25519 signs: RFC 9420 `SignContent` with label
-/// `"MLS 1.0 VeritraC4Leave1"`. It starts with the varint 0x17, which no
+/// The bytes ML-DSA-87 signs: RFC 9420 `SignContent` with label
+/// `"MLS 1.0 VeritraC4Leave2"`. It starts with the varint 0x17, which no
 /// other raw signing domain of this crate starts with (every one is ASCII
 /// `veritra-...`), and its label is none of RFC 9420's.
 pub fn sign_content(tbs: &[u8]) -> Result<Vec<u8>, MlsError> {
@@ -171,12 +175,12 @@ fn verified_leaf<'a>(group: &'a MlsGroup, statement: &LeaveStatement) -> Option<
     )
     .ok()?;
     let content = sign_content(&tbs).ok()?;
-    let key: [u8; 32] = leaf.signature_key().as_slice().try_into().ok()?;
-    VerifyingKey::from_bytes(&key)
-        .ok()?
-        .verify_strict(&content, &Signature::from_bytes(&statement.signature))
-        .ok()?;
-    Some(leaf)
+    crate::device_sig::verify(
+        leaf.signature_key().as_slice(),
+        &content,
+        &statement.signature,
+    )
+    .then_some(leaf)
 }
 
 /// The statements of `statements` whose leaf is in `removed` and that
@@ -247,12 +251,13 @@ impl MlsDevice {
             .tls_serialize_detached()
             .map_err(|_| MlsError::GroupOperation)?;
         let tbs = leave_tbs(group.group_id().as_slice(), leaf_index, &encryption_key)?;
-        let signature: [u8; SIGNATURE_BYTES] = self
+        let signature = self
             .signer
             .sign(&sign_content(&tbs)?)
-            .map_err(|_| MlsError::GroupOperation)?
-            .try_into()
             .map_err(|_| MlsError::GroupOperation)?;
+        if signature.len() != SIGNATURE_BYTES {
+            return Err(MlsError::GroupOperation);
+        }
         Ok(LeaveStatement {
             leaf_index,
             signature,

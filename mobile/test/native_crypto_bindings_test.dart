@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 void main() {
   final configured = Platform.environment['VERITRA_CRYPTO_LIBRARY'];
@@ -24,10 +25,10 @@ void main() {
       final bindings = NativeCryptoBindings.open(libraryPath!);
       final alice = bindings.createDevice('acct_alice', 'dev_alice');
       final bob = bindings.createDevice('acct_bob', 'dev_bob');
-      expect(alice.signingPublicKey(), hasLength(32));
-      expect(alice.signingPublicKey(), hasLength(32));
+      expect(alice.signingPublicKey(), hasLength(deviceSigningKeyBytes));
+      expect(alice.signingPublicKey(), hasLength(deviceSigningKeyBytes));
       final enrollment = alice.createEnrollmentCredential([7, 8, 9]);
-      expect(enrollment.signingKey, hasLength(32));
+      expect(enrollment.signingKey, hasLength(deviceSigningKeyBytes));
       // ABI 18 (L1-3): the v2 link derivation is gone; links run on the K2
       // controls, whose SAS needs the source's committed random.
       expect(
@@ -408,7 +409,8 @@ void main() {
         'conv_size',
         List<int>.filled(maxSendablePlaintextBytes, 7),
       );
-      expect(ciphertext.length - maxSendablePlaintextBytes, lessThan(4096));
+      // MLS framing and the ML-DSA-87 signature fit the 8 KiB margin.
+      expect(ciphertext.length - maxSendablePlaintextBytes, lessThan(8192));
       final request = jsonEncode(<String, Object?>{
         'conversation_id': 'c' * 128,
         'idempotency_key': 'k' * 128,

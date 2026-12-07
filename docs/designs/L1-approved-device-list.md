@@ -104,7 +104,7 @@ integers are big-endian.
 ```
 body =
   "VDL1"
-  u8   format = 1
+  u8   format = 3              (D145; 1 and 2 are refused)
   lp(account_id)
   u64  version                1 for a genesis
   [32] prev_hash              all zero for version 1
@@ -113,17 +113,18 @@ body =
                               5 recovery key, 6 migration genesis,
                               7 franking key (L2-3)
   u8   count                  1..16
-  count × ( lp(device_id) | [32] signing_key )
+  count × ( lp(device_id) | [2592] signing_key )   ML-DSA-87 (D145)
                               sorted by device_id bytes; ids and keys unique
   u8   has_recovery           0 or 1
   [32] recovery_key           only when has_recovery = 1
-  [ u8 n                      format 2 only (L2-3): 1..count
-    n × ( lp(device_id) | [32] frank_key ) ]
+  u8   n                      0..count (L2-3; always present in format 3)
+  n × ( lp(device_id) | [32] frank_key )
                               sorted by device_id; every id listed above;
                               keys unique, canonical X25519, not low order
 
 statement = body | u8 signer_kind (1 device, 2 recovery key)
-                 | lp(signer device_id, empty for kind 2) | [64] signature
+                 | lp(signer device_id, empty for kind 2) | signature
+                   ([4627] ML-DSA-87 for kind 1, [64] Ed25519 for kind 2)
 
 signed message = "veritra-l1-device-list-sig-v1" | SHA-256(body)
                  | u8 signer_kind | lp(signer device_id or empty)
@@ -131,6 +132,15 @@ signed message = "veritra-l1-device-list-sig-v1" | SHA-256(body)
 list_hash(v)   = SHA-256("veritra-l1-device-list-hash-v1" | body)
 ```
 
+- **Format 3 (D145, crypto ABI 29) is the only format.** Device signing
+  keys are the devices' ML-DSA-87 MLS keys (2592 bytes, 4627-byte
+  signatures); the recovery signer (kind 2) stays Ed25519. The franking
+  section is always present and may be empty. A statement may be up to
+  56 KiB. Formats 1 and 2 (Ed25519 device keys) are refused as malformed;
+  no chain written in them is kept (`docs/demo.md` resets demo data).
+  Vectors: `testing/vectors/l1-device-list-v3.json` and
+  `l1-device-list-frank-v3.json`; server migration 0098. The rest of this
+  section describes formats 1 and 2 as built; their rules hold in format 3.
 - **Format 2 (L2-3, crypto ABI 26).** Adds each device's X25519
   franking key, the key a sealed message's owner-only tags use
   (`docs/crypto.md`, "Franking a sealed message"). `format` is 2 exactly
@@ -155,9 +165,11 @@ list_hash(v)   = SHA-256("veritra-l1-device-list-hash-v1" | body)
 - **Strict parsing.** A body with trailing bytes, an unsorted or repeated
   entry, a count of 0 or above 16, a device id or account id that fails the
   identity format (`encode_device_identity`), or a length over 4 KiB for the
-  whole statement is refused. The server allows at most 10 devices
+  whole statement (56 KiB since D145) is refused. The server allows at most 10 devices
   (`config/limits.go:53`); the format leaves room.
-- **Signatures** are Ed25519. Clients verify strictly
+- **Signatures** are ML-DSA-87 for devices since D145 (`device_sig.rs`,
+  Go `devicesig`); before, and still for the recovery signer, Ed25519.
+  Ed25519: clients verify strictly
   (`ed25519-dalek` `verify_strict`, a direct dependency since D78). The
   server checks with Go's `crypto/ed25519` as defence in depth; the vectors
   include small-order and non-canonical cases, and the server must never

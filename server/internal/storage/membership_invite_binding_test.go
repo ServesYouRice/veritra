@@ -3,7 +3,6 @@ package storage
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"private-messenger/server/internal/config"
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/domain"
 )
 
@@ -58,7 +58,8 @@ func TestInviteBindingMustMatchTheCreatingDevice(t *testing.T) {
 	base := CreateMembershipInviteInput{Target: f.groupTarget(), AnchorGroupID: f.group.ID, CreatedBy: f.admin.Account.ID, CreatedByDeviceID: f.admin.Device.ID, SigningKey: f.admin.Device.SigningKey, BindingTag: testBindingTag, BindingSignature: testBindingSignature, Locator: testLocator(2), MaxUses: 1, ExpiresAt: time.Now().Add(time.Hour)}
 	mutations := map[string]func(*CreateMembershipInviteInput){
 		"another key than the device's": func(in *CreateMembershipInviteInput) { in.SigningKey = otherKey },
-		"a short key":                   func(in *CreateMembershipInviteInput) { in.SigningKey = in.SigningKey[:31] },
+		"a short key":                   func(in *CreateMembershipInviteInput) { in.SigningKey = in.SigningKey[:len(in.SigningKey)-1] },
+		"an Ed25519-size key":           func(in *CreateMembershipInviteInput) { in.SigningKey = in.SigningKey[:32] },
 		"no key":                        func(in *CreateMembershipInviteInput) { in.SigningKey = nil },
 		"another account's device": func(in *CreateMembershipInviteInput) {
 			in.CreatedByDeviceID = f.owner.Device.ID
@@ -67,7 +68,12 @@ func TestInviteBindingMustMatchTheCreatingDevice(t *testing.T) {
 		"an unknown device": func(in *CreateMembershipInviteInput) { in.CreatedByDeviceID = "dev_unknown" },
 		"no device":         func(in *CreateMembershipInviteInput) { in.CreatedByDeviceID = "" },
 		"no signature":      func(in *CreateMembershipInviteInput) { in.BindingSignature = nil },
-		"a short signature": func(in *CreateMembershipInviteInput) { in.BindingSignature = in.BindingSignature[:63] },
+		"a short signature": func(in *CreateMembershipInviteInput) {
+			in.BindingSignature = in.BindingSignature[:len(in.BindingSignature)-1]
+		},
+		"an Ed25519-size signature": func(in *CreateMembershipInviteInput) {
+			in.BindingSignature = in.BindingSignature[:64]
+		},
 		"a long signature": func(in *CreateMembershipInviteInput) {
 			in.BindingSignature = append(append([]byte(nil), in.BindingSignature...), 0)
 		},
@@ -170,12 +176,12 @@ func TestInviteWithoutSignatureIsReturnedEmpty(t *testing.T) {
 	}
 }
 
-// The v2 signature is Ed25519 over a domain label and the lp() fields; the app
-// signs through the ABI 13 call and verifies through the strict one. This
-// rebuilds the bytes with the standard library from
+// The v2 signature is the device's ML-DSA-87 signature (D145) over a domain
+// label and the lp() fields; the app signs through the ABI 13 call and
+// verifies through the strict one. This rebuilds the bytes from
 // testing/vectors/invite-binding-v2.json, which the Rust and Dart tests read
-// as well, so a change to the layout on any side fails a test. Go needs no
-// new dependency: crypto/ed25519 is deterministic for a fixed seed.
+// as well, so a change to the layout on any side fails a test. Signing is
+// deterministic (devicesig), so the signature is rebuilt exactly.
 func TestInviteBindingV2Vector(t *testing.T) {
 	raw, err := os.ReadFile("../../../testing/vectors/invite-binding-v2.json")
 	if err != nil {
@@ -211,8 +217,11 @@ func TestInviteBindingV2Vector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	private := ed25519.NewKeyFromSeed(seed)
-	public := private.Public().(ed25519.PublicKey)
+	if len(seed) != devicesig.SeedSize {
+		t.Fatalf("seed of %d bytes", len(seed))
+	}
+	private := devicesig.NewSigner([devicesig.SeedSize]byte(seed))
+	public := private.PublicKey()
 	if got := hex.EncodeToString(public); got != vector.Outputs.SigningPublicKeyHex {
 		t.Fatalf("public key = %s", got)
 	}
@@ -240,11 +249,11 @@ func TestInviteBindingV2Vector(t *testing.T) {
 		t.Fatalf("message = %s", got)
 	}
 	signed := append([]byte("veritra-invite-binding-v2"), message...)
-	signature := ed25519.Sign(private, signed)
+	signature := private.Sign(signed)
 	if got := hex.EncodeToString(signature); got != vector.Outputs.SignatureHex {
 		t.Fatalf("signature = %s", got)
 	}
-	if !ed25519.Verify(public, signed, signature) || ed25519.Verify(public, append([]byte("veritra-c7-history-v1"), message...), signature) {
+	if !devicesig.Verify(public, signed, signature) || devicesig.Verify(public, append([]byte("veritra-c7-history-v1"), message...), signature) {
 		t.Fatal("the signature must verify in its own domain only")
 	}
 	if len(signature) != inviteSignatureLength {
@@ -376,8 +385,11 @@ func TestInviteBindingV3Vector(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	private := ed25519.NewKeyFromSeed(seed)
-	public := private.Public().(ed25519.PublicKey)
+	if len(seed) != devicesig.SeedSize {
+		t.Fatalf("seed of %d bytes", len(seed))
+	}
+	private := devicesig.NewSigner([devicesig.SeedSize]byte(seed))
+	public := private.PublicKey()
 	if got := hex.EncodeToString(public); got != out.SigningPublicKeyHex {
 		t.Fatalf("public key = %s", got)
 	}
@@ -411,7 +423,7 @@ func TestInviteBindingV3Vector(t *testing.T) {
 		t.Fatalf("message = %s", got)
 	}
 	signed := append([]byte("veritra-invite-binding-v2"), message...)
-	signature := ed25519.Sign(private, signed)
+	signature := private.Sign(signed)
 	if got := hex.EncodeToString(signature); got != out.SignatureHex {
 		t.Fatalf("signature = %s", got)
 	}
@@ -422,8 +434,8 @@ func TestInviteBindingV3Vector(t *testing.T) {
 	for _, field := range [][]byte{[]byte(in.Origin), []byte(in.TargetKind), []byte(in.TargetID), []byte(in.InviterAccountID), []byte(in.InviterDeviceID), public, []byte(locator)} {
 		v2 = append(v2, lp(field)...)
 	}
-	v2Signature := ed25519.Sign(private, append([]byte("veritra-invite-binding-v2"), v2...))
-	if ed25519.Verify(public, signed, v2Signature) || ed25519.Verify(public, append([]byte("veritra-invite-binding-v2"), v2...), signature) {
+	v2Signature := private.Sign(append([]byte("veritra-invite-binding-v2"), v2...))
+	if !devicesig.Verify(public, signed, signature) || devicesig.Verify(public, signed, v2Signature) || devicesig.Verify(public, append([]byte("veritra-invite-binding-v2"), v2...), signature) {
 		t.Fatal("a v2 and a v3 signature stand for each other")
 	}
 	// Another anchor (a replay into another group) is another message.
@@ -431,7 +443,7 @@ func TestInviteBindingV3Vector(t *testing.T) {
 	for _, field := range [][]byte{[]byte(in.VersionField), []byte(in.Origin), []byte(in.TargetKind), []byte(in.TargetID), []byte("conv_other"), []byte(in.InviterAccountID), []byte(in.InviterDeviceID), public, []byte(locator)} {
 		other = append(other, lp(field)...)
 	}
-	if ed25519.Verify(public, append([]byte("veritra-invite-binding-v2"), other...), signature) {
+	if devicesig.Verify(public, append([]byte("veritra-invite-binding-v2"), other...), signature) {
 		t.Fatal("the signature verifies for another anchor")
 	}
 }

@@ -41,7 +41,8 @@ pub const RK_LIST_PUB_BYTES: usize = 32;
 pub const LIST_SEED_BYTES: usize = 32;
 pub const PROOF_SIGNATURE_BYTES: usize = 64;
 pub const MAX_CHALLENGE_BYTES: usize = 4096;
-pub const SIGNING_KEY_BYTES: usize = 32;
+/// The new device's MLS signature key: ML-DSA-87 since D145 (was 32).
+pub const SIGNING_KEY_BYTES: usize = crate::device_sig::PUBLIC_KEY_BYTES;
 pub const MAX_KEY_PACKAGE_BYTES: usize = 48 * 1024;
 pub const MAX_ORIGIN_BYTES: usize = 2048;
 

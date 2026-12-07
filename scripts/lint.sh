@@ -4,6 +4,7 @@ set -eu
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 sh "$ROOT/scripts/check-go-toolchain.sh"
 GO_VERSION="$(tr -d '[:space:]' < "$ROOT/.go-version")"
+sh "$ROOT/scripts/check-conflict-markers.sh"
 
 # Keep gofmt and go vet as distinct checks so a formatting failure does not mask
 # vet output (and vice versa); each reports its own result. The child shell has
@@ -13,7 +14,7 @@ go_lint='unformatted="$(gofmt -l .)" || { echo "gofmt failed" >&2; exit 1; }; if
 if command -v go >/dev/null 2>&1; then
   (cd "$ROOT/server" && sh -c "$go_lint")
 else
-  docker run --rm -v "$ROOT:/workspace" -w /workspace/server "golang:${GO_VERSION}@sha256:7af425da11f4fc1a9308eb704369e3f6d1c44e35bac0f874a59ade3f20fdc07e" sh -c "$go_lint"
+  docker run --rm -v "$ROOT:/workspace" -w /workspace/server "golang:${GO_VERSION}@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5" sh -c "$go_lint"
 fi
 
 if command -v cargo >/dev/null 2>&1; then

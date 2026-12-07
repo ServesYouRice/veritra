@@ -51,7 +51,7 @@ func claimTestRecovery(t *testing.T, ctx context.Context, store *Store, account 
 	claimTokenHash := auth.HashToken("claim-" + reservation.ID)
 	claimed, err := store.ClaimRecovery(ctx, RecoveryClaimInput{
 		ReservationID: reservation.ID, AccountID: reservation.AccountID, DeviceName: "recovered phone",
-		KeyPackage: bytes.Repeat([]byte{3}, 64), SigningKey: bytes.Repeat([]byte{4}, 32),
+		KeyPackage: bytes.Repeat([]byte{3}, 64), SigningKey: testDeviceKey(4),
 		DeviceAuthHash: auth.HashToken("device-secret-" + reservation.ID), ClaimTokenHash: claimTokenHash,
 		VerifiedPasswordHash: record.PasswordHash, VerifiedAuthKey: record.AuthPublicKey,
 		ActiveWindow: 7 * 24 * time.Hour, Wait: wait,

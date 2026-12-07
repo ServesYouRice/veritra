@@ -35,6 +35,7 @@ if grep -Eq '^openmls[[:space:]]*=' "$ROOT/crypto/rust/Cargo.toml"; then
   check_notice "rand_core"
   check_notice "getrandom"
   check_notice "x25519-dalek"
+  check_notice "ml-dsa"
 fi
 
 # Phase-3 SDK crates (D139): every direct dependency of an sdk/ crate that is

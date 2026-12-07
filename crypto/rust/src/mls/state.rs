@@ -335,71 +335,55 @@ mod tests {
 
     const KEY: [u8; KEY_BYTES] = [7; KEY_BYTES];
 
+    /// A sealed fixture: (blob, format, account, device, key, counter).
+    type Fixture = (
+        &'static [u8],
+        u16,
+        &'static [u8],
+        &'static [u8],
+        [u8; 32],
+        u64,
+    );
+
+    /// D145: the genuine format-2 and format-3 fixtures were sealed by the
+    /// classical (Ed25519) build. They still authenticate under their keys,
+    /// but a state whose signer is not ML-DSA-87 is refused, so nothing in
+    /// them (signer, groups, key packages, transfers) is ever used again.
     #[test]
-    fn genuine_v2_fixture_upgrades_without_losing_signer_or_live_group() {
-        let sealed = include_bytes!("../../tests/fixtures/state-v2/source.bin");
-        assert_eq!(&sealed[8..10], &2u16.to_be_bytes());
-        let (source, count) =
-            MlsDevice::restore_state(b"acct_fixture", b"dev_old", &[0x71; 32], 41, sealed).unwrap();
-        assert_eq!(count, 41);
-        assert_eq!(
-            source.signing_public_key(),
-            include_bytes!("../../tests/fixtures/state-v2/source-public.bin")
-        );
-        assert!(source.pending_transfers.is_empty());
-        let mut group = source.load_group(b"conv_fixture").unwrap();
-        assert_eq!(
-            source
-                .decrypt(
-                    &mut group,
-                    include_bytes!("../../tests/fixtures/state-v2/peer-next.bin"),
-                    b"acct_peer",
-                    b"dev_peer"
-                )
-                .unwrap(),
-            b"synthetic-after-upgrade"
-        );
-        let upgraded = source.seal_state(&[0x71; 32], 42).unwrap();
-        assert_eq!(&upgraded[8..10], &3u16.to_be_bytes());
-        let (source, count) =
-            MlsDevice::restore_state(b"acct_fixture", b"dev_old", &[0x71; 32], 42, &upgraded)
-                .unwrap();
-        assert_eq!(count, 42);
-        assert_eq!(
-            source.signing_public_key(),
-            include_bytes!("../../tests/fixtures/state-v2/source-public.bin")
-        );
-        let mut group = source.load_group(b"conv_fixture").unwrap();
-        let (peer, _) = MlsDevice::restore_state(
-            b"acct_peer",
-            b"dev_peer",
-            &[0x72; 32],
-            42,
-            include_bytes!("../../tests/fixtures/state-v2/peer.bin"),
-        )
-        .unwrap();
-        let mut peer_group = peer.load_group(b"conv_fixture").unwrap();
-        let message = source
-            .encrypt(&mut group, b"synthetic-upgraded-source")
-            .unwrap();
-        assert_eq!(
-            peer.decrypt(&mut peer_group, &message, b"acct_fixture", b"dev_old")
-                .unwrap(),
-            b"synthetic-upgraded-source"
-        );
-        let reply = peer
-            .encrypt(&mut peer_group, b"synthetic-peer-reply")
-            .unwrap();
-        assert_eq!(
-            source
-                .decrypt(&mut group, &reply, b"acct_peer", b"dev_peer")
-                .unwrap(),
-            b"synthetic-peer-reply"
-        );
-        assert!(matches!(
-            MlsDevice::restore_state(b"acct_fixture", b"dev_old", &[0x71; 32], 43, &upgraded),
-            Err(MlsError::Rollback)
-        ));
+    fn genuine_classical_fixtures_authenticate_but_are_refused() {
+        let fixtures: [Fixture; 2] = [
+            (
+                include_bytes!("../../tests/fixtures/state-v2/source.bin"),
+                2,
+                b"acct_fixture",
+                b"dev_old",
+                [0x71; 32],
+                41,
+            ),
+            (
+                include_bytes!("../../tests/fixtures/state-v3/source.bin"),
+                3,
+                b"acct_fixture3",
+                b"dev_src",
+                [0x73; 32],
+                51,
+            ),
+        ];
+        for (sealed, version, account, device, key, counter) in fixtures {
+            assert_eq!(&sealed[8..10], &version.to_be_bytes());
+            // Genuine and intact: the envelope opens under its key, and its
+            // signer is a 32-byte Ed25519 key.
+            assert!(!open_plaintext(sealed, &key).is_empty());
+            let mut reader = Reader::new(sealed);
+            reader.take(18).unwrap();
+            reader.u16_bytes().unwrap();
+            reader.u16_bytes().unwrap();
+            assert_eq!(reader.u16_bytes().unwrap().len(), 32);
+            assert_eq!(
+                MlsDevice::restore_state(account, device, &key, counter, sealed).err(),
+                Some(MlsError::InvalidState)
+            );
+        }
     }
 
     /// The authenticated plaintext of a sealed format-2/3 blob.
@@ -425,165 +409,6 @@ mod tests {
                 },
             )
             .unwrap()
-    }
-
-    /// D70 S1: the genuine v3 fixture (sealed before the storage split)
-    /// splits by owner, re-seals to the same plaintext byte for byte, and
-    /// every part of it still works: the staged commit merges, the peer
-    /// interoperates, the inactive group stays inactive, the unclaimed key
-    /// packages open a Welcome. Its two K2 transfers are protocol v3 and
-    /// are dropped on load (L1-3); the rest of the state is unaffected.
-    #[test]
-    fn genuine_v3_fixture_splits_by_owner_and_reseals_byte_identically() {
-        use super::super::storage::hex;
-        use openmls::prelude::{KeyPackageIn, ProtocolVersion};
-        use tls_codec::Deserialize as _;
-        const SOURCE_KEY: [u8; 32] = [0x73; 32];
-        let sealed = include_bytes!("../../tests/fixtures/state-v3/source.bin");
-        assert_eq!(&sealed[8..10], &3u16.to_be_bytes());
-        let original = open_plaintext(sealed, &SOURCE_KEY);
-        let (source, counter) =
-            MlsDevice::restore_state(b"acct_fixture3", b"dev_src", &SOURCE_KEY, 51, sealed)
-                .unwrap();
-        assert_eq!(counter, 51);
-        assert_eq!(
-            source.signing_public_key(),
-            include_bytes!("../../tests/fixtures/state-v3/source-public.bin")
-        );
-        assert_eq!(source.pending_transfers.len(), 0);
-
-        let unclaimed = [
-            &include_bytes!("../../tests/fixtures/state-v3/unclaimed-1.bin")[..],
-            include_bytes!("../../tests/fixtures/state-v3/unclaimed-2.bin"),
-        ];
-        let package_owner = |bytes: &[u8]| {
-            let package = KeyPackageIn::tls_deserialize_exact(bytes)
-                .unwrap()
-                .validate(source.provider.crypto(), ProtocolVersion::Mls10)
-                .unwrap();
-            let id = package.hash_ref(source.provider.crypto()).unwrap();
-            format!("kp:{}", hex(id.as_slice()))
-        };
-        let snapshot = source.provider.storage().snapshot();
-        let mut expected: Vec<String> = [
-            "device",
-            "group:conv_alpha",
-            "group:conv_beta",
-            "group:conv_gamma",
-        ]
-        .map(str::to_owned)
-        .to_vec();
-        expected.extend(unclaimed.iter().map(|bytes| package_owner(bytes)));
-        expected.sort();
-        assert_eq!(snapshot.keys().cloned().collect::<Vec<_>>(), expected);
-        assert_eq!(snapshot["device"].len(), 1);
-        assert_eq!(source.provider.storage().unowned_count(), 0);
-
-        // Restore -> classify -> re-seal reproduces the exact plaintext,
-        // except the transfer section: the dropped v3 records leave none.
-        let resealed = source.seal_state(&SOURCE_KEY, 51).unwrap();
-        assert_ne!(&resealed[..], &sealed[..]);
-        let records_end = 12 + u32::from_be_bytes(original[8..12].try_into().unwrap()) as usize;
-        assert_eq!(&original[records_end..records_end + 2], &2u16.to_be_bytes());
-        let mut expected_plaintext = original[..records_end].to_vec();
-        expected_plaintext.extend_from_slice(&0u16.to_be_bytes());
-        assert_eq!(open_plaintext(&resealed, &SOURCE_KEY), expected_plaintext);
-        let (again, _) =
-            MlsDevice::restore_state(b"acct_fixture3", b"dev_src", &SOURCE_KEY, 51, &resealed)
-                .unwrap();
-        assert_eq!(again.provider.storage().snapshot(), snapshot);
-        drop(again);
-
-        // The staged self-update merges and the peer follows it.
-        let (peer, _) = MlsDevice::restore_state(
-            b"acct_peer3",
-            b"dev_peer",
-            &[0x74; 32],
-            52,
-            include_bytes!("../../tests/fixtures/state-v3/peer.bin"),
-        )
-        .unwrap();
-        let mut alpha = source.load_group(b"conv_alpha").unwrap();
-        assert!(source.has_pending_commit(&alpha));
-        let epoch = source.group_epoch(&alpha);
-        source.merge_pending_commit(&mut alpha).unwrap();
-        let mut peer_alpha = peer.load_group(b"conv_alpha").unwrap();
-        peer.process_commit(
-            &mut peer_alpha,
-            include_bytes!("../../tests/fixtures/state-v3/staged-update.bin"),
-        )
-        .unwrap();
-        assert_eq!(peer.group_epoch(&peer_alpha), epoch + 1);
-        let message = source.encrypt(&mut alpha, b"synthetic-alpha-3").unwrap();
-        assert_eq!(
-            peer.decrypt(&mut peer_alpha, &message, b"acct_fixture3", b"dev_src")
-                .unwrap(),
-            b"synthetic-alpha-3"
-        );
-        let reply = peer.encrypt(&mut peer_alpha, b"synthetic-alpha-4").unwrap();
-        assert_eq!(
-            source
-                .decrypt(&mut alpha, &reply, b"acct_peer3", b"dev_peer")
-                .unwrap(),
-            b"synthetic-alpha-4"
-        );
-
-        // The peer's continuation in conv_beta decrypts.
-        let mut beta = source.load_group(b"conv_beta").unwrap();
-        assert_eq!(
-            source
-                .decrypt(
-                    &mut beta,
-                    include_bytes!("../../tests/fixtures/state-v3/peer-next.bin"),
-                    b"acct_peer3",
-                    b"dev_peer"
-                )
-                .unwrap(),
-            b"synthetic-beta-after-upgrade"
-        );
-
-        // The inactive group is kept as it was (S1 prunes nothing).
-        assert!(!source.load_group(b"conv_gamma").unwrap().is_active());
-
-        // An unclaimed key package still opens a Welcome; its store goes.
-        let mut fresh = peer.create_group(b"conv_delta").unwrap();
-        let add = peer
-            .add_member(&mut fresh, unclaimed[0], b"acct_fixture3", b"dev_src")
-            .unwrap();
-        peer.merge_pending_commit(&mut fresh).unwrap();
-        source.join_group(b"conv_delta", &add.welcome).unwrap();
-        let owners = source.provider.storage().snapshot();
-        assert!(!owners.contains_key(&package_owner(unclaimed[0])));
-        assert!(owners.contains_key(&package_owner(unclaimed[1])));
-        assert!(owners.contains_key("group:conv_delta"));
-    }
-
-    #[test]
-    fn genuine_v2_fixture_splits_by_owner_and_reseals_its_records_unchanged() {
-        let sealed = include_bytes!("../../tests/fixtures/state-v2/source.bin");
-        let original = open_plaintext(sealed, &[0x71; 32]);
-        let (source, _) =
-            MlsDevice::restore_state(b"acct_fixture", b"dev_old", &[0x71; 32], 41, sealed).unwrap();
-        assert_eq!(
-            source
-                .provider
-                .storage()
-                .snapshot()
-                .into_keys()
-                .collect::<Vec<_>>(),
-            ["device", "group:conv_fixture"]
-        );
-        // v2 plaintext is the bare record map (its writer did not sort it);
-        // v3 wraps the same records, sorted, and an empty transfer list.
-        let resealed = open_plaintext(&source.seal_state(&[0x71; 32], 41).unwrap(), &[0x71; 32]);
-        let mut reader = Reader::new(&resealed);
-        assert_eq!(reader.take(8).unwrap(), PLAINTEXT_MAGIC);
-        let length = reader.u32().unwrap() as usize;
-        let records = reader.take(length).unwrap();
-        assert_eq!(records.len(), original.len());
-        assert!(decode_records(records).unwrap() == decode_records(&original).unwrap());
-        assert_eq!(reader.take(2).unwrap(), [0, 0]);
-        assert!(reader.finished());
     }
 
     #[test]

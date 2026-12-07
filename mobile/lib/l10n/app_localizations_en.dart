@@ -2812,6 +2812,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get apiErrorConversationMemberLimit => 'This conversation is full.';
 
   @override
+  String get apiErrorChannelLimit =>
+      'This community already has the most channels it can hold (128).';
+
+  @override
   String get apiErrorConflict =>
       'This changed on the server in the meantime. Refresh and try again.';
 

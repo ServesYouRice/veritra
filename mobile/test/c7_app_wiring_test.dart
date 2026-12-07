@@ -17,6 +17,7 @@ import 'package:private_messenger/storage/encrypted_database.dart'
         MessageEffect;
 import 'package:private_messenger/storage/local_store.dart';
 import 'package:private_messenger/sync/sync_service.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 // C7 in the app (docs/designs/C7-channel-history.md): a channel creation
 // sends a create record, the work pass after sync sends what is due and
@@ -93,7 +94,7 @@ class _Api extends ApiClient {
       <String, Object?>{
         'device_id': 'dev_gone',
         'account_id': 'gone',
-        'signing_key': base64Encode(List<int>.filled(32, 7)),
+        'signing_key': base64Encode(List<int>.filled(deviceSigningKeyBytes, 7)),
         'revoked': false,
       },
       // Malformed: skipped.

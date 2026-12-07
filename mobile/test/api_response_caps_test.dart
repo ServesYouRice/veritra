@@ -5,9 +5,18 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/api_client.dart';
+import 'package:private_messenger/crypto/mls_commit_bundle.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
-/// The 16 MiB cap on replies that carry ciphertext.
+/// The 16 MiB cap on replies that carry ciphertext other than MLS
+/// handshakes.
 const _cap = 16 * 1024 * 1024;
+
+/// The 24 MiB cap on replies that carry an MLS commit or Welcome (D145).
+const _mlsCap = 24 * 1024 * 1024;
+
+/// The largest MLS handshake the server stores (D145).
+const _maxHandshake = 16 * 1024 * 1024;
 
 /// Answers every request with the JSON [build] makes for it and records the
 /// request URIs.
@@ -126,8 +135,22 @@ void main() {
       expect(message.payload, hasLength(4 * 1024 * 1024));
     });
 
-    test('a reply above the ciphertext cap still fails', () async {
-      final (client, _) = await _client((_) => _mlsMessage(_cap));
+    test('decodes the echoed largest handshake, 16 MiB', () async {
+      // 22,369,624 bytes as base64: above the 16 MiB ciphertext cap.
+      final (client, _) = await _client((_) => _mlsMessage(_maxHandshake));
+      final message = await client.sendMlsMessage(
+        'token',
+        'conv_1',
+        kind: 'commit',
+        payload: const <int>[1, 2, 3],
+        idempotencyKey: 'idem_1',
+      );
+      expect(message.payload, hasLength(_maxHandshake));
+    });
+
+    test('a reply above the MLS cap still fails', () async {
+      // Base64 of this payload alone is exactly the cap.
+      final (client, _) = await _client((_) => _mlsMessage(_mlsCap * 3 ~/ 4));
       await expectLater(
         client.sendMlsMessage(
           'token',
@@ -138,6 +161,161 @@ void main() {
         ),
         throwsA(isA<ApiResponseTooLargeException>()),
       );
+    });
+  });
+
+  group('sendMlsCommitBundle', () {
+    test('decodes a reply that echoes the largest commit, 16 MiB', () async {
+      // D145: the reply carries the stored commit; 16 MiB is 22,369,624
+      // bytes as base64, far above the 2 MiB JSON cap.
+      final (client, _) = await _client(
+        (_) => <String, Object?>{'epoch': 7, ..._mlsMessage(_maxHandshake)},
+      );
+      final epoch = await client.sendMlsCommitBundle(
+        'token',
+        'conv_1',
+        idempotencyKey: 'idem_1',
+        bundle: const MlsCommitBundle(epoch: 6, commit: <int>[1, 2, 3]),
+      );
+      expect(epoch, 7);
+    });
+
+    test('a reply above the MLS cap still fails', () async {
+      final (client, _) = await _client(
+        (_) => <String, Object?>{'epoch': 7, ..._mlsMessage(_mlsCap * 3 ~/ 4)},
+      );
+      await expectLater(
+        client.sendMlsCommitBundle(
+          'token',
+          'conv_1',
+          idempotencyKey: 'idem_1',
+          bundle: const MlsCommitBundle(epoch: 6, commit: <int>[1, 2, 3]),
+        ),
+        throwsA(isA<ApiResponseTooLargeException>()),
+      );
+    });
+  });
+
+  group('fetchDeviceList', () {
+    Map<String, Object?> page(int statementBytes) => <String, Object?>{
+          'head_version': 64,
+          'more': false,
+          'statements': <Object?>[
+            for (var version = 1; version <= 64; version++)
+              <String, Object?>{
+                'version': version,
+                'statement':
+                    base64Encode(List<int>.filled(statementBytes, version)),
+              },
+          ],
+        };
+
+    test('a full page of the largest statements fits', () async {
+      // 64 statements of 56 KiB: about 4.8 MB as base64 (D145).
+      final (client, _) =
+          await _client((_) => page(deviceListMaxStatementBytes));
+      final result = await client.fetchDeviceList('token', 'acct_1', after: 0);
+      expect(result!.statements, hasLength(64));
+      expect(
+        result.statements.last.statement,
+        hasLength(deviceListMaxStatementBytes),
+      );
+    });
+
+    test('a reply above the ciphertext cap still fails', () async {
+      final (client, _) = await _client((_) => page(_cap ~/ 64));
+      await expectLater(
+        client.fetchDeviceList('token', 'acct_1', after: 0),
+        throwsA(isA<ApiResponseTooLargeException>()),
+      );
+    });
+  });
+
+  group('formerMemberKeys', () {
+    Map<String, Object?> keys(int count, int keyBytes) => <String, Object?>{
+          'devices': <Object?>[
+            for (var i = 0; i < count; i++)
+              <String, Object?>{
+                'device_id': 'dev_${'0' * 26}${i.toString().padLeft(4, '0')}',
+                'account_id': 'acct_${'0' * 25}${i.toString().padLeft(4, '0')}',
+                'signing_key': base64Encode(List<int>.filled(keyBytes, 7)),
+                'revoked': false,
+              },
+          ],
+        };
+
+    test('the server maximum of 5000 post-quantum keys fits', () async {
+      // About 18 MB: far above the 2 MiB JSON cap (D145).
+      final (client, _) =
+          await _client((_) => keys(5000, deviceSigningKeyBytes));
+      final rows = await client.formerMemberKeys('token', 'conv_1');
+      expect(rows, hasLength(5000));
+    });
+
+    test('a reply above its cap still fails', () async {
+      final (client, _) = await _client((_) => keys(5000, 6 * 1024));
+      await expectLater(
+        client.formerMemberKeys('token', 'conv_1'),
+        throwsA(isA<ApiResponseTooLargeException>()),
+      );
+    });
+  });
+
+  group('claimDeviceKeyPackages', () {
+    /// Answers each claim with one [packageBytes] key package per named
+    /// device and records the device ids of each request.
+    Future<(ApiClient, List<List<String>>)> claimServer(
+        int packageBytes) async {
+      final claims = <List<String>>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      server.listen((request) async {
+        final body = jsonDecode(await utf8.decodeStream(request)) as Map;
+        final ids = (body['device_ids'] as List).cast<String>();
+        claims.add(ids);
+        final reply = utf8.encode(jsonEncode(<String, Object?>{
+          'key_packages': <Object?>[
+            for (final id in ids)
+              <String, Object?>{
+                'id': 'kp_$id',
+                'device_id': id,
+                'account_id': 'acct_$id',
+                'key_package': base64Encode(List<int>.filled(packageBytes, 1)),
+                'ciphersuite': 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
+                'expires_at': '2027-01-01T00:00:00Z',
+              },
+          ],
+        }));
+        request.response
+          ..headers.contentType = ContentType.json
+          ..add(reply);
+        await request.response.close();
+      });
+      addTearDown(() => server.close(force: true));
+      final client = ApiClient(baseUrl: 'http://127.0.0.1:${server.port}');
+      addTearDown(client.close);
+      return (client, claims);
+    }
+
+    test('200 packages at the server maximum of 48 KiB fit one reply',
+        () async {
+      // 200 x 65,536 bytes of base64 is 13.1 MB, above the 2 MiB JSON cap.
+      final (client, claims) = await claimServer(48 * 1024);
+      final ids = [for (var i = 0; i < 200; i++) 'dev_$i'];
+      final packages =
+          await client.claimDeviceKeyPackages('token', 'conv_1', ids);
+      expect(packages.map((p) => p.deviceId), ids);
+      expect(packages.first.keyPackage, hasLength(48 * 1024));
+      expect(claims, [ids]);
+    });
+
+    test('a longer list is claimed in chunks of 200, in order', () async {
+      final (client, claims) = await claimServer(16 * 1024);
+      final ids = [for (var i = 0; i < 450; i++) 'dev_$i'];
+      final packages =
+          await client.claimDeviceKeyPackages('token', 'conv_1', ids);
+      expect(packages.map((p) => p.deviceId), ids);
+      expect(claims.map((c) => c.length), [200, 200, 50]);
+      expect(claims.expand((c) => c), ids);
     });
   });
 }

@@ -778,11 +778,11 @@ func TestDeviceLinkRequiresApprovalBeforeSession(t *testing.T) {
 	}
 	transcriptHash := bytes.Repeat([]byte{3}, 32)
 	for _, tag := range [][]byte{nil, make([]byte, 31), make([]byte, 33)} {
-		if _, err := store.ClaimDeviceLink(ctx, link.Code, "Tablet", []byte("kp"), bytes.Repeat([]byte{2}, 32), transcriptHash, tag, claimTokenHash, auth.HashToken("secret")); !errors.Is(err, ErrDeviceLinkInvalid) {
+		if _, err := store.ClaimDeviceLink(ctx, link.Code, "Tablet", []byte("kp"), testDeviceKey(2), transcriptHash, tag, claimTokenHash, auth.HashToken("secret")); !errors.Is(err, ErrDeviceLinkInvalid) {
 			t.Fatalf("malformed claim tag: %v", err)
 		}
 	}
-	claimed, err := store.ClaimDeviceLink(ctx, link.Code, "Tablet", []byte("tablet-key-package"), bytes.Repeat([]byte{2}, 32), transcriptHash, bytes.Repeat([]byte{8}, 32), claimTokenHash, auth.HashToken("tablet-device-secret"))
+	claimed, err := store.ClaimDeviceLink(ctx, link.Code, "Tablet", []byte("tablet-key-package"), testDeviceKey(2), transcriptHash, bytes.Repeat([]byte{8}, 32), claimTokenHash, auth.HashToken("tablet-device-secret"))
 	if err != nil {
 		t.Fatalf("claim device link: %v", err)
 	}
@@ -1291,7 +1291,7 @@ func createTestOwner(t *testing.T, ctx context.Context, store *Store) AccountDev
 		PasswordHash:            hash,
 		DeviceName:              "Owner phone",
 		KeyPackage:              []byte("owner-key-package"),
-		SigningKey:              bytes.Repeat([]byte{1}, 32),
+		SigningKey:              testDeviceKey(1),
 	})
 	if err != nil {
 		t.Fatalf("create owner: %v", err)
@@ -1316,7 +1316,7 @@ func registerTestMember(t *testing.T, ctx context.Context, store *Store, inviteC
 		PasswordHash:            hash,
 		DeviceName:              username + " phone",
 		KeyPackage:              []byte(username + "-key-package"),
-		SigningKey:              bytes.Repeat([]byte{byte(len(username))}, 32),
+		SigningKey:              testDeviceKey(byte(len(username))),
 	})
 	if err != nil {
 		t.Fatalf("register member %s: %v", username, err)

@@ -305,7 +305,7 @@ fn ffi_matches_the_vector() {
         assert_eq!(take(b), v.rk_id);
         assert_eq!(take(c), v.rk_auth_pub);
         // ABI 14: the device-list recovery key; its answer is pinned in
-        // testing/vectors/l1-device-list-v1.json.
+        // testing/vectors/l1-device-list-v3.json.
         assert_eq!(take(d).len(), RK_LIST_PUB_BYTES);
 
         let mut out = PmOwnedBuffer::default();

@@ -23,8 +23,8 @@ part of 'native_crypto_bindings.dart';
 const int roleRecordMaxBytes = 256 * 1024;
 
 /// Largest review or role-state buffer the binding accepts: two records plus
-/// rosters and pairs.
-const int _roleOutputMaxBytes = 4 * 1024 * 1024;
+/// rosters and pairs (2592-byte keys since D145).
+const int _roleOutputMaxBytes = maxLeafPairBytes + 2 * roleRecordMaxBytes;
 
 /// What a staged remote commit would do, read from MLS before it is merged
 /// (ABI 20). Rust holds the staged commit until
@@ -139,7 +139,7 @@ class _RoleReader {
 
   Uint8List lp() => _inner.lpBytes();
 
-  LeafPair pair() => LeafPair(lp(), lp(), _inner.take(32));
+  LeafPair pair() => LeafPair(lp(), lp(), _inner.take(deviceSigningKeyBytes));
 
   /// A roster: distinct ids sorted by bytes, each 1 to 128 bytes.
   List<Uint8List> accounts() {
@@ -170,8 +170,9 @@ class _RoleReader {
 
 IncomingCommitReview _readReview(List<int> bytes) {
   final reader = _RoleReader(bytes);
-  // Format 2 (ABI 24) appends the proven leaves.
-  if (reader.byte() != 2) {
+  // Format 2 (ABI 24) appended the proven leaves; format 3 (D145, ABI 29)
+  // carries 2592-byte ML-DSA-87 leaf keys.
+  if (reader.byte() != 3) {
     throw const NativeCryptoException(NativeCryptoError.invalidOutput);
   }
   final flags = reader.byte();
@@ -214,35 +215,39 @@ IncomingCommitReview _readReview(List<int> bytes) {
   );
 }
 
-// C4 leave proof in the commit (ABI 24; docs/crypto.md). A statement is
-// `u32 leaf_index || u16 64 || Ed25519 signature` (70 bytes), signed in Rust
-// with the leaver's leaf key over the group id, its leaf index and its leaf
-// encryption key; the commit's authenticated data is `"VCL1" || u8 count
-// (1..16) || statements` with distinct leaves. Dart never verifies one: it
-// only frames what it stores and hands it to Rust.
+// C4 leave proof in the commit (ABI 24; format 2 since D145, ABI 29;
+// docs/crypto.md). A statement is `u32 leaf_index || u16 4627 || ML-DSA-87
+// signature` (4633 bytes), signed in Rust with the leaver's leaf key over the
+// group id, its leaf index and its leaf encryption key; the commit's
+// authenticated data is `"VCL2" || u8 count (1..16) || statements` with
+// distinct leaves. Format 1 (70-byte Ed25519 statements, "VCL1") is never
+// read. Dart never verifies one: it only frames what it stores and hands it
+// to Rust.
 
 /// Length of one leave statement.
-const int leaveStatementBytes = 70;
+const int leaveStatementBytes = 4 + 2 + deviceSignatureBytes;
 
 /// Most statements one commit carries.
 const int leaveStatementsMax = 16;
 
 /// Whether [bytes] is framed as one leave statement.
 bool isLeaveStatement(List<int> bytes) =>
-    bytes.length == leaveStatementBytes && bytes[4] == 0 && bytes[5] == 64;
+    bytes.length == leaveStatementBytes &&
+    bytes[4] == deviceSignatureBytes >> 8 &&
+    bytes[5] == deviceSignatureBytes & 0xff;
 
 /// The leaf index a framed statement names.
 int leaveStatementLeaf(List<int> bytes) =>
     (bytes[0] << 24) | (bytes[1] << 16) | (bytes[2] << 8) | bytes[3];
 
-/// The `VCL1` list of [statements]: each framed, 1 to 16, distinct leaves.
+/// The `VCL2` list of [statements]: each framed, 1 to 16, distinct leaves.
 Uint8List encodeLeaveProofs(List<List<int>> statements) {
   final leaves = <int>{};
   if (statements.isEmpty || statements.length > leaveStatementsMax) {
     throw ArgumentError('1 to $leaveStatementsMax statements');
   }
   final out = BytesBuilder(copy: false)
-    ..add(const <int>[0x56, 0x43, 0x4c, 0x31])
+    ..add(const <int>[0x56, 0x43, 0x4c, 0x32])
     ..addByte(statements.length);
   for (final statement in statements) {
     if (!isLeaveStatement(statement) ||
@@ -469,7 +474,7 @@ extension _RoleStateDevice on NativeCryptoDevice {
     List<int> commit,
   ) {
     _bindings._bounded(groupId.codeUnits, 128);
-    _bindings._bounded(commit, 4 * 1024 * 1024);
+    _bindings._bounded(commit, maxMlsHandshakeBytes);
     final bytes = _bindings._withByteLists(
       <List<int>>[groupId.codeUnits, commit],
       (slices) => _bindings._output(
@@ -499,7 +504,7 @@ extension _RoleStateDevice on NativeCryptoDevice {
   /// [processCommitWithPairs], nothing here throws after that.
   CommitPairs _mergeIncomingCommitImpl(String groupId, List<int> commit) {
     _bindings._bounded(groupId.codeUnits, 128);
-    _bindings._bounded(commit, 4 * 1024 * 1024);
+    _bindings._bounded(commit, maxMlsHandshakeBytes);
     return _bindings._withByteLists(
       <List<int>>[groupId.codeUnits, commit],
       (slices) => _commitPairs(

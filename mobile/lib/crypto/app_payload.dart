@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'community_info_payload.dart';
 import 'franking.dart';
+import 'mls_limits.dart';
 import 'poll.dart';
 import 'report_key_announcement.dart';
 
@@ -120,11 +121,15 @@ const Set<AppPayloadType> leaveNoticePayloadTypes = <AppPayloadType>{
 };
 
 /// A `member_leave_signed` body: exactly `statement`, the canonical base64
-/// of one 70-byte statement (`u32 leaf || u16 64 || signature`). Rust
-/// verifies the signature when a commit carries it; nothing here does.
+/// of one 4633-byte statement (`u32 leaf || u16 4627 || signature`, the
+/// ML-DSA-87 format 2 of D145; the 70-byte Ed25519 format 1 is refused).
+/// Rust verifies the signature when a commit carries it; nothing here does.
 bool isValidLeaveSignedBody(Map<String, Object?> body) {
+  const statementBytes = 4 + 2 + deviceSignatureBytes;
   final statement = body['statement'];
-  if (body.length != 1 || statement is! String || statement.length != 96) {
+  if (body.length != 1 ||
+      statement is! String ||
+      statement.length != (statementBytes + 2) ~/ 3 * 4) {
     return false;
   }
   final List<int> bytes;
@@ -133,9 +138,9 @@ bool isValidLeaveSignedBody(Map<String, Object?> body) {
   } on FormatException {
     return false;
   }
-  return bytes.length == 70 &&
-      bytes[4] == 0 &&
-      bytes[5] == 64 &&
+  return bytes.length == statementBytes &&
+      bytes[4] == deviceSignatureBytes >> 8 &&
+      bytes[5] == deviceSignatureBytes & 0xff &&
       base64.encode(bytes) == statement;
 }
 
@@ -779,14 +784,18 @@ extension _FirstOrNull<T> on Iterable<T> {
   }
 }
 
-/// `{"r": base64}`: a compact record, 143 bytes, or a move's 143 plus
+/// `{"r": base64}`: a compact record, 4706 bytes, or a move's 4706 plus
 /// `lp(close_group_id)` (at most 64 bytes) and the 128-byte wrap.
 bool isValidC7ChangeBody(Map<String, Object?> body) {
   final r = body['r'];
   if (body.length != 1 || r is! String) return false;
   try {
     final n = base64Decode(r).length;
-    return n == 143 || (n >= 143 + 2 + 1 + 128 && n <= 143 + 2 + 64 + 128);
+    // A compact record version 2 (D145): 4706 bytes, a move adds
+    // lp(close_group_id) and the 128-byte wrap.
+    const compact = 1 + 4 + 32 + 1 + 1 + 8 + 32 + deviceSignatureBytes;
+    return n == compact ||
+        (n >= compact + 2 + 1 + 128 && n <= compact + 2 + 64 + 128);
   } on FormatException {
     return false;
   }

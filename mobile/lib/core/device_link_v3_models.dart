@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import '../crypto/mls_limits.dart'
+    show deviceSignatureBytes, deviceSigningKeyBytes;
 import 'server_origin.dart' show canonicalizeServerOrigin;
 import 'transport_policy.dart' show TransportPolicy;
 
@@ -43,12 +45,25 @@ String deviceLinkV3ClaimToken(String value) {
   }
 }
 
+/// Fields that hold a device signing key: an ML-DSA-87 public key of
+/// [deviceSigningKeyBytes] since D145 (it was a 32-byte Ed25519 key).
+const _signingKeyFields = {
+  'existing_signing_key',
+  'claimed_signing_key',
+  'signing_key',
+};
+
+/// A binary field: [min] to [max] bytes, by default the field's one size (a
+/// signing key, or 32 bytes for every other field).
 List<int> _binary(
   Map<String, Object?> json,
   String key, {
-  int min = 32,
-  int max = 32,
+  int? min,
+  int? max,
 }) {
+  final size = _signingKeyFields.contains(key) ? deviceSigningKeyBytes : 32;
+  min ??= size;
+  max ??= size;
   final value = _string(json, key, (max + 2) ~/ 3 * 4);
   try {
     final bytes = base64Decode(value);
@@ -310,7 +325,12 @@ class FrozenDeviceLinkV3Claim {
     ]) {
       _binary(fields, key);
     }
-    _binary(fields, 'challenge_signature', min: 64, max: 64);
+    _binary(
+      fields,
+      'challenge_signature',
+      min: deviceSignatureBytes,
+      max: deviceSignatureBytes,
+    );
     _random(fields, 'recipient_random');
   }
 

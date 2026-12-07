@@ -14,6 +14,7 @@ import '../core/server_origin.dart' show canonicalizeServerOrigin;
 import '../crypto/message_format.dart' show pinLimitPerChat;
 import '../sync/conversation_pause.dart';
 import '../crypto/app_payload.dart' show effectiveExpiryMillis;
+import '../crypto/mls_limits.dart';
 import '../crypto/poll.dart' show applyPollClose, applyPollVote;
 import '../sync/sync_recovery.dart';
 import 'backup_exclusion.dart';
@@ -178,9 +179,9 @@ const int cryptoRecordKindDevice = 1;
 const int cryptoRecordKindGroup = 2;
 const int cryptoRecordKindKeyPackage = 3;
 
-/// The largest sealed record the native library writes or reads: a 32 MiB
-/// group plus the record overhead (D70 caps).
-const int maxSealedCryptoRecordBytes = 32 * 1024 * 1024 + 4096;
+/// The largest sealed record the native library writes or reads: a 128 MiB
+/// group (D145; 32 MiB before) plus the record overhead (D70 caps).
+const int maxSealedCryptoRecordBytes = 128 * 1024 * 1024 + 4096;
 const int _maxCryptoRecordIdBytes = 255;
 
 /// One change to a sealed MLS record: an upsert of [sealed], or a delete
@@ -6151,7 +6152,7 @@ void _validateOutgoingMlsTransition(
         (message.kind == 'welcome' &&
             (message.recipientDeviceId?.isEmpty ?? true)) ||
         message.payload.isEmpty ||
-        message.payload.length > 4 * 1024 * 1024) {
+        message.payload.length > maxMlsHandshakeBytes) {
       throw const FormatException('invalid MLS outbox transition');
     }
   }

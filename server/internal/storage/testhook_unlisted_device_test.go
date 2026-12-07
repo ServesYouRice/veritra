@@ -23,7 +23,7 @@ func TestInsertUnlistedDeviceForTestOffersTheGhost(t *testing.T) {
 	if err := f.store.db.QueryRowContext(ctx, `SELECT statement FROM device_list_versions WHERE account_id = ?`, f.guest).Scan(&before); err != nil {
 		t.Fatal(err)
 	}
-	ghostKey := bytes.Repeat([]byte{0x77}, 32)
+	ghostKey := bytes.Repeat([]byte{0x77}, mlswiretest.SignatureKeyBytes)
 	if err := f.store.InsertUnlistedDeviceForTest(ctx, f.guest, "dev_ghost", mlswiretest.KeyPackageWithSignatureKey(ghostKey)); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestInsertUnlistedDeviceForTestOffersTheGhost(t *testing.T) {
 		t.Fatal("the hook changed the signed statement")
 	}
 	// No signed list: nothing to lie about.
-	if err := f.store.InsertUnlistedDeviceForTest(ctx, f.owner.Account.ID, "dev_ghost2", mlswiretest.KeyPackageWithSignatureKey(bytes.Repeat([]byte{0x78}, 32))); err == nil {
+	if err := f.store.InsertUnlistedDeviceForTest(ctx, f.owner.Account.ID, "dev_ghost2", mlswiretest.KeyPackageWithSignatureKey(bytes.Repeat([]byte{0x78}, mlswiretest.SignatureKeyBytes))); err == nil {
 		t.Fatal("inserted a ghost for an account with no list")
 	}
 }

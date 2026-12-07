@@ -114,7 +114,7 @@ func claimLegacyLink(t *testing.T, ctx context.Context, store *Store, account Ac
 		t.Fatal(err)
 	}
 	transcript = bytes.Repeat([]byte{3}, 32)
-	if _, err := store.ClaimDeviceLink(ctx, link.Code, "Tablet", []byte("tablet-key-package"), bytes.Repeat([]byte{2}, 32), transcript, bytes.Repeat([]byte{8}, 32), claimTokenHash, auth.HashToken("tablet-device-secret")); err != nil {
+	if _, err := store.ClaimDeviceLink(ctx, link.Code, "Tablet", []byte("tablet-key-package"), testDeviceKey(2), transcript, bytes.Repeat([]byte{8}, 32), claimTokenHash, auth.HashToken("tablet-device-secret")); err != nil {
 		t.Fatal(err)
 	}
 	return link.ID, transcript

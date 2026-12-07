@@ -8,6 +8,7 @@ import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:private_messenger/storage/encrypted_database.dart';
 import 'package:private_messenger/storage/local_store.dart';
 
+import 'l1_test_lists.dart';
 import 'native_test_env.dart';
 
 /// L1: clearing a contact's sticky list conflict
@@ -115,7 +116,9 @@ void main() {
         createdAtMs: 2,
         change: DeviceListChange.recoveryKey,
         entries: [DeviceListPair(idBytes('dev_alice'), aliceKey)],
-        recoveryKey: server.signingPublicKey(),
+        // A valid Ed25519 key: the recovery key stays classical under D145
+        // (a device key is ML-DSA-87), and nothing here signs with it.
+        recoveryKey: rfc8032PublicKey(0),
       ),
       idBytes('dev_alice'),
     );

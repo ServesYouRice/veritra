@@ -2,22 +2,27 @@
 // challenge (M6, docs/sdk.md §5, docs/crypto.md "M6 service sign-in
 // signer"). The device signs
 //
-//	"veritra-service-auth-v1" || u16be len(challenge) || challenge
+//	"veritra-service-auth-v2" || u16be len(challenge) || challenge
 //	  || u16be len(account_id) || account_id || u16be len(device_id) || device_id
 //
-// with the Ed25519 key of its MLS credential: the signing key the server
-// stored for the device at enrollment. crypto/rust/src/service_auth.rs builds
-// the same bytes; testing/vectors/service-auth-v1.json pins both.
+// with the ML-DSA-87 key of its MLS credential (D145): the signing key the
+// server stored for the device at enrollment. The rule is devicesig's, the
+// one every other device signature outside MLS follows.
+// crypto/rust/src/service_auth.rs builds the same bytes;
+// testing/vectors/service-auth-v2.json pins both. Version 1 (the same layout
+// under "veritra-service-auth-v1", signed with Ed25519) is never built or
+// accepted.
 package serviceauth
 
 import (
-	"crypto/ed25519"
 	"encoding/binary"
 	"errors"
+
+	"private-messenger/server/internal/devicesig"
 )
 
 // Label is the domain label every signed message starts with.
-const Label = "veritra-service-auth-v1"
+const Label = "veritra-service-auth-v2"
 
 const (
 	// MinChallengeBytes and MaxChallengeBytes bound a challenge, as the
@@ -55,17 +60,19 @@ func Message(challenge []byte, accountID, deviceID string) ([]byte, error) {
 }
 
 // Verify checks signature over Message(challenge, accountID, deviceID) with
-// publicKey. A key that is not 32 bytes or a signature that is not 64 bytes
-// is refused before any verification.
+// publicKey. A key that is not devicesig.PublicKeySize (2592) bytes or a
+// signature that is not devicesig.SignatureSize (4627) bytes is refused
+// before any verification, so an Ed25519-era key or signature never
+// reaches it.
 func Verify(publicKey, challenge []byte, accountID, deviceID string, signature []byte) error {
-	if len(publicKey) != ed25519.PublicKeySize || len(signature) != ed25519.SignatureSize {
+	if len(publicKey) != devicesig.PublicKeySize || len(signature) != devicesig.SignatureSize {
 		return ErrBadSignature
 	}
 	message, err := Message(challenge, accountID, deviceID)
 	if err != nil {
 		return err
 	}
-	if !ed25519.Verify(ed25519.PublicKey(publicKey), message, signature) {
+	if !devicesig.Verify(publicKey, message, signature) {
 		return ErrBadSignature
 	}
 	return nil

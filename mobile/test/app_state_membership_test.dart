@@ -9,6 +9,7 @@ import 'package:private_messenger/core/models.dart';
 import 'package:private_messenger/crypto/crypto_service.dart';
 import 'package:private_messenger/storage/local_store.dart';
 import 'package:private_messenger/sync/sync_service.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 import 'invite_binding_fixtures.dart';
 import 'test_crypto_service.dart';
@@ -172,7 +173,7 @@ void main() {
       ),
       'a signature that fits no message': tampered(
         honest,
-        signature: List<int>.filled(64, 3),
+        signature: List<int>.filled(deviceSignatureBytes, 3),
       ),
       'a signature over another target': tampered(
         honest,
@@ -1046,7 +1047,8 @@ void main() {
   });
 }
 
-final List<int> _otherKey = List<int>.generate(32, (i) => 0x70 + i);
+final List<int> _otherKey =
+    List<int>.generate(deviceSigningKeyBytes, (i) => (0x70 + i) & 0xff);
 
 MembershipInviteLink _newLink() => newInviteLink();
 

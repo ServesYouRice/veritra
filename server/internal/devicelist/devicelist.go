@@ -19,11 +19,16 @@ import (
 	"crypto/sha256"
 	"errors"
 	"sort"
+
+	"private-messenger/server/internal/devicesig"
 )
 
 const (
-	// MaxStatementBytes is the size limit for one whole statement.
-	MaxStatementBytes = 4096
+	// MaxStatementBytes is the size limit for one whole statement, the crypto
+	// core's (crypto/rust/src/l1.rs MAX_STATEMENT_BYTES). The largest valid
+	// format-3 statement (128-byte ids, 16 devices with their ML-DSA-87 and
+	// franking keys, a recovery key, a device signer) is 51,121 bytes.
+	MaxStatementBytes = 56 * 1024
 	// MaxEntries is the most devices one version may list. The server allows
 	// fewer devices per account (config/limits.go); the format leaves room.
 	MaxEntries = 16
@@ -32,15 +37,19 @@ const (
 	// MAX_DEVICE_ID_BYTES). Server-made ids are shorter; the format leaves room.
 	MaxIDBytes = 128
 
-	keySize  = 32
-	hashSize = 32
-	sigSize  = 64
-
-	formatVersion = 1
-	// formatFrank is a body that lists at least one franking key (L2-3). A
-	// body with none is written as format 1, byte for byte.
-	formatFrank = 2
-	bodyMagic   = "VDL1"
+	// A listed device's signing key is its MLS credential key, ML-DSA-87
+	// since D145, and signs with ML-DSA-87. The recovery key (signer kind
+	// 2) and the franking keys stay 32-byte Ed25519 and X25519 keys.
+	signingKeySize  = devicesig.PublicKeySize
+	deviceSigSize   = devicesig.SignatureSize
+	keySize         = 32
+	hashSize        = 32
+	recoverySigSize = ed25519.SignatureSize
+	// formatVersion is the one format (D145, crypto ABI 29): ML-DSA-87
+	// device keys, the franking section always present (n may be 0).
+	// Formats 1 and 2 (Ed25519 device keys) are refused.
+	formatVersion = 3
+	bodyMagic     = "VDL1"
 	// signLabel and hashLabel are the domain labels of the signed message and
 	// of list_hash. Every Veritra label starts with "veritra-".
 	signLabel = "veritra-l1-device-list-sig-v1"
@@ -107,8 +116,8 @@ type Body struct {
 	// RecoveryKey is the 32-byte key derived from the user's recovery key,
 	// or nil when the list has none.
 	RecoveryKey []byte
-	// FrankKeys are the listed devices' X25519 franking keys (format 2),
-	// sorted by device id; every id is listed in Entries. Empty in format 1.
+	// FrankKeys are the listed devices' X25519 franking keys, sorted by
+	// device id; every id is listed in Entries. May be empty.
 	FrankKeys []FrankKey
 }
 
@@ -202,9 +211,9 @@ func (r *reader) id() string {
 // Parse reads exactly one statement. It refuses a statement over
 // MaxStatementBytes, a wrong magic or format, a trailing byte, a count of 0 or
 // above MaxEntries, entries that are not strictly ascending by device id bytes,
-// a repeated signing key, a signing key or recovery key that is not a canonical,
-// valid, non-small-order Ed25519 point (a key the clients' strict verifier
-// would refuse), a recovery flag other than 0 or 1, a version 0, a genesis
+// a repeated signing key, a recovery key that is not a canonical, valid,
+// non-small-order Ed25519 point (a key the clients' strict verifier would
+// refuse), a recovery flag other than 0 or 1, a version 0, a genesis
 // (change 1 or 6) that is not version 1 or a version 1 that is not a genesis,
 // a prev_hash that is not all zero on version 1, and a signer that does not fit
 // its kind. Whether the chain rules hold is CheckStep's business.
@@ -216,8 +225,7 @@ func Parse(statement []byte) (Statement, error) {
 	if string(r.take(len(bodyMagic))) != bodyMagic {
 		return Statement{}, ErrMalformed
 	}
-	format := r.u8()
-	if format != formatVersion && format != formatFrank {
+	if r.u8() != formatVersion {
 		return Statement{}, ErrMalformed
 	}
 	var body Body
@@ -239,8 +247,9 @@ func Parse(statement []byte) (Statement, error) {
 	keys := make(map[string]bool, count)
 	for i := 0; i < count; i++ {
 		deviceID := r.id()
-		key := r.take(keySize)
-		if !r.ok || !ValidPublicKey(key) {
+		// Any 2592-byte string is an ML-DSA-87 public key encoding.
+		key := r.take(signingKeySize)
+		if !r.ok {
 			return Statement{}, ErrMalformed
 		}
 		if i > 0 && deviceID <= body.Entries[i-1].DeviceID {
@@ -262,29 +271,27 @@ func Parse(statement []byte) (Statement, error) {
 	default:
 		return Statement{}, ErrMalformed
 	}
-	if format == formatFrank {
-		// At least one key (a body with none is format 1), at most one per
-		// listed device; ids ascending and listed, keys unique and valid.
-		n := int(r.u8())
-		if !r.ok || n < 1 || n > len(body.Entries) {
+	// At most one franking key per listed device; ids ascending and
+	// listed, keys unique and valid.
+	n := int(r.u8())
+	if !r.ok || n > len(body.Entries) {
+		return Statement{}, ErrMalformed
+	}
+	frankKeys := make(map[string]bool, n)
+	for i := 0; i < n; i++ {
+		deviceID := r.id()
+		key := r.take(keySize)
+		if !r.ok || !ValidFrankKey(key) || frankKeys[string(key)] {
 			return Statement{}, ErrMalformed
 		}
-		frankKeys := make(map[string]bool, n)
-		for i := 0; i < n; i++ {
-			deviceID := r.id()
-			key := r.take(keySize)
-			if !r.ok || !ValidFrankKey(key) || frankKeys[string(key)] {
-				return Statement{}, ErrMalformed
-			}
-			if i > 0 && deviceID <= body.FrankKeys[i-1].DeviceID {
-				return Statement{}, ErrMalformed
-			}
-			if _, listed := body.Find(deviceID); !listed {
-				return Statement{}, ErrMalformed
-			}
-			frankKeys[string(key)] = true
-			body.FrankKeys = append(body.FrankKeys, FrankKey{DeviceID: deviceID, Key: append([]byte(nil), key...)})
+		if i > 0 && deviceID <= body.FrankKeys[i-1].DeviceID {
+			return Statement{}, ErrMalformed
 		}
+		if _, listed := body.Find(deviceID); !listed {
+			return Statement{}, ErrMalformed
+		}
+		frankKeys[string(key)] = true
+		body.FrankKeys = append(body.FrankKeys, FrankKey{DeviceID: deviceID, Key: append([]byte(nil), key...)})
 	}
 	if !r.ok {
 		return Statement{}, ErrMalformed
@@ -292,13 +299,16 @@ func Parse(statement []byte) (Statement, error) {
 	bodyEnd := r.pos
 	out := Statement{Body: body, BodyBytes: statement[:bodyEnd:bodyEnd]}
 	out.SignerKind = SignerKind(r.u8())
+	sigSize := 0
 	switch out.SignerKind {
 	case SignerDevice:
 		out.SignerDeviceID = r.id()
+		sigSize = deviceSigSize
 	case SignerRecoveryKey:
 		if r.u16() != 0 {
 			return Statement{}, ErrMalformed
 		}
+		sigSize = recoverySigSize
 	default:
 		return Statement{}, ErrMalformed
 	}
@@ -334,11 +344,21 @@ func (s Statement) signedMessage() []byte {
 	return msg
 }
 
-// VerifySignature checks the signature under key. Go's crypto/ed25519 is the
-// check here; clients verify strictly. An honest signer's signature passes
-// both.
+// VerifySignature checks the signature under key: a device's ML-DSA-87 key
+// for a device signer (internal/devicesig, the crypto core's rule), the
+// recovery key for signer kind 2. For the recovery key Go's crypto/ed25519 is
+// the check here; clients verify strictly. An honest signer's signature
+// passes both.
 func (s Statement) VerifySignature(key []byte) bool {
-	return len(key) == ed25519.PublicKeySize && ed25519.Verify(ed25519.PublicKey(key), s.signedMessage(), s.Signature)
+	switch s.SignerKind {
+	case SignerDevice:
+		return devicesig.Verify(key, s.signedMessage(), s.Signature)
+	case SignerRecoveryKey:
+		return len(key) == ed25519.PublicKeySize && len(s.Signature) == ed25519.SignatureSize &&
+			ed25519.Verify(ed25519.PublicKey(key), s.signedMessage(), s.Signature)
+	default:
+		return false
+	}
 }
 
 // Find returns the entry of deviceID.
@@ -629,11 +649,7 @@ func Added(prev, next Body) []Entry {
 func Encode(body Body, kind SignerKind, signerDeviceID string, signature []byte) []byte {
 	var out []byte
 	out = append(out, bodyMagic...)
-	if len(body.FrankKeys) == 0 {
-		out = append(out, formatVersion)
-	} else {
-		out = append(out, formatFrank)
-	}
+	out = append(out, formatVersion)
 	out = appendLP(out, body.AccountID)
 	out = appendU64(out, body.Version)
 	out = append(out, body.PrevHash...)
@@ -649,12 +665,10 @@ func Encode(body Body, kind SignerKind, signerDeviceID string, signature []byte)
 		out = append(out, 1)
 		out = append(out, body.RecoveryKey...)
 	}
-	if len(body.FrankKeys) > 0 {
-		out = append(out, byte(len(body.FrankKeys)))
-		for _, frank := range body.FrankKeys {
-			out = appendLP(out, frank.DeviceID)
-			out = append(out, frank.Key...)
-		}
+	out = append(out, byte(len(body.FrankKeys)))
+	for _, frank := range body.FrankKeys {
+		out = appendLP(out, frank.DeviceID)
+		out = append(out, frank.Key...)
 	}
 	if signature == nil {
 		return out
@@ -664,12 +678,23 @@ func Encode(body Body, kind SignerKind, signerDeviceID string, signature []byte)
 	return append(out, signature...)
 }
 
-// Sign builds a signed statement with key. For SignerRecoveryKey,
-// signerDeviceID must be empty. It is for tests and tools.
-func Sign(body Body, kind SignerKind, signerDeviceID string, key ed25519.PrivateKey) []byte {
+// Sign builds a signed statement; sign signs the exact signed message. For
+// SignerRecoveryKey, signerDeviceID must be empty. It is for tests and
+// tools.
+func Sign(body Body, kind SignerKind, signerDeviceID string, sign func(message []byte) []byte) []byte {
 	unsigned := Encode(body, kind, signerDeviceID, nil)
 	probe := Statement{BodyBytes: unsigned, SignerKind: kind, SignerDeviceID: signerDeviceID}
-	return Encode(body, kind, signerDeviceID, ed25519.Sign(key, probe.signedMessage()))
+	return Encode(body, kind, signerDeviceID, sign(probe.signedMessage()))
+}
+
+// SignDevice signs as a listed device with its ML-DSA-87 key.
+func SignDevice(body Body, signerDeviceID string, key devicesig.Signer) []byte {
+	return Sign(body, SignerDevice, signerDeviceID, key.Sign)
+}
+
+// SignRecovery signs as the recovery key (signer kind 2, Ed25519).
+func SignRecovery(body Body, key ed25519.PrivateKey) []byte {
+	return Sign(body, SignerRecoveryKey, "", func(message []byte) []byte { return ed25519.Sign(key, message) })
 }
 
 func appendLP(out []byte, s string) []byte {

@@ -28,7 +28,7 @@ func (a *API) createMLSMessage(w http.ResponseWriter, r *http.Request, principal
 		Payload            []byte `json:"payload"`
 		IdempotencyKey     string `json:"idempotency_key"`
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 6<<20))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMLSMessageBody))
 	if err != nil || !decodeRawJSON(w, raw, &request) {
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_body")
@@ -153,13 +153,16 @@ func (a *API) listMLSMessages(w http.ResponseWriter, r *http.Request, principal 
 		writeError(w, http.StatusBadRequest, "invalid_cursor")
 		return
 	}
-	messages, err := a.Store.ListMLSMessages(r.Context(), principal.AccountID, principal.DeviceID, after, limit)
+	messages, more, err := a.Store.ListMLSMessagesPage(r.Context(), principal.AccountID, principal.DeviceID, after, limit)
 	if err != nil {
 		handleStorageError(w, err)
 		return
 	}
+	// more: the page stopped at storage.MLSMessagePageBytes before limit;
+	// ask again after its last sync_event_id (D146).
 	writeJSON(w, http.StatusOK, map[string]any{
 		"mls_messages": messages,
+		"more":         more,
 		"server_time":  time.Now().UTC(),
 	})
 }
@@ -182,7 +185,7 @@ func (a *API) createMLSCommitBundle(w http.ResponseWriter, r *http.Request, prin
 		RevocationDeviceID string                 `json:"revocation_device_id,omitempty"`
 		RoleChange         bool                   `json:"role_change,omitempty"`
 	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 12<<20))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxMLSCommitBundleBody))
 	if err != nil || !decodeRawJSON(w, raw, &request) {
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_body")

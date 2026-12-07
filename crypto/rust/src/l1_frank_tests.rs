@@ -1,19 +1,21 @@
-//! L1 format 2 (L2-3, ABI 26): franking keys in the device list.
+//! Franking keys in the device list (L2-3), format 3 (D145, ABI 29).
 //!
-//! `testing/vectors/l1-device-list-v2.json` is the shared vector: Rust checks
-//! all of it here and the Go server checks it with its own parser
-//! (`server/internal/devicelist/vector_v2_test.go`). The format-1 vector is
-//! unchanged and still checked by `l1_tests.rs`. Every seed is a fixed test
-//! value, so the file regenerates byte for byte:
-//! `cargo test --lib l1::v2_tests::print_vector -- --ignored --nocapture`.
+//! `testing/vectors/l1-device-list-frank-v3.json` is the shared vector: Rust
+//! checks all of it here and the Go server checks it with its own parser
+//! (`server/internal/devicelist/vector_frank_test.go`). It replaces the
+//! format-2 vector `l1-device-list-v2.json`: device keys are ML-DSA-87 and
+//! the franking section is always present. Every seed is a fixed test value
+//! (ML-DSA-87 signing is deterministic), so the file regenerates byte for
+//! byte: `cargo test --lib l1::frank_tests::print_vector -- --ignored --nocapture`.
 
 use super::*;
 use crate::recovery;
 use ed25519_dalek::{Signer as _, SigningKey};
+use openmls_traits::signatures::Signer as _;
 use serde_json::{json, Value};
 use x25519_dalek::StaticSecret;
 
-const VECTOR: &str = include_str!("../../../testing/vectors/l1-device-list-v2.json");
+const VECTOR: &str = include_str!("../../../testing/vectors/l1-device-list-frank-v3.json");
 const ACCOUNT: &[u8] = b"acct_frank_00112233445566778899aabb";
 const ENTROPY: [u8; 30] = [0x5a; 30];
 const NEW_ENTROPY: [u8; 30] = [0x6b; 30];
@@ -33,8 +35,8 @@ fn unhex(value: &Value) -> Vec<u8> {
 #[derive(Clone)]
 struct Actor {
     id: &'static [u8],
+    /// The device's ML-DSA-87 seed (`[seed; 32]`).
     seed: u8,
-    key: SigningKey,
     frank_seed: u8,
 }
 
@@ -43,7 +45,6 @@ impl Actor {
         Self {
             id,
             seed,
-            key: SigningKey::from_bytes(&[seed; 32]),
             frank_seed,
         }
     }
@@ -51,8 +52,17 @@ impl Actor {
     fn pair(&self) -> Pair {
         Pair {
             device_id: self.id.to_vec(),
-            signing_key: self.key.verifying_key().to_bytes(),
+            signing_key: crate::device_sig::signer_from_seed(&[self.seed; 32])
+                .public()
+                .try_into()
+                .unwrap(),
         }
+    }
+
+    fn sign(&self, message: &[u8]) -> Vec<u8> {
+        crate::device_sig::signer_from_seed(&[self.seed; 32])
+            .sign(message)
+            .unwrap()
     }
 
     fn frank(&self) -> FrankKey {
@@ -118,7 +128,13 @@ fn list_public(entropy: &[u8]) -> [u8; 32] {
 
 /// Signs raw body bytes with no encoder checks (refusal cases need bodies
 /// the encoder would refuse).
-fn sign_raw(body_bytes: &[u8], signer: &Signer, key: &SigningKey) -> Vec<u8> {
+/// The key that signs: a device's ML-DSA-87 key or a recovery Ed25519 key.
+enum Key<'a> {
+    Device(&'a Actor),
+    Recovery(&'a SigningKey),
+}
+
+fn sign_raw(body_bytes: &[u8], signer: &Signer, key: Key<'_>) -> Vec<u8> {
     let message = signed_message(body_bytes, signer).unwrap();
     let mut out = body_bytes.to_vec();
     out.push(match signer {
@@ -131,7 +147,10 @@ fn sign_raw(body_bytes: &[u8], signer: &Signer, key: &SigningKey) -> Vec<u8> {
     };
     out.extend_from_slice(&(id.len() as u16).to_be_bytes());
     out.extend_from_slice(id);
-    out.extend_from_slice(&key.sign(&message).to_bytes());
+    match key {
+        Key::Device(actor) => out.extend_from_slice(&actor.sign(&message)),
+        Key::Recovery(key) => out.extend_from_slice(&key.sign(&message).to_bytes()),
+    }
     out
 }
 
@@ -139,14 +158,18 @@ fn by(body: &Body, actor: &Actor) -> Vec<u8> {
     sign_raw(
         &encode_body(body).unwrap(),
         &Signer::Device(actor.id.to_vec()),
-        &actor.key,
+        Key::Device(actor),
     )
 }
 
 fn by_recovery(body: &Body, entropy: &[u8]) -> Vec<u8> {
     let seed = recovery::list_seed(entropy).unwrap();
     let key = SigningKey::from_bytes(seed.as_slice().try_into().unwrap());
-    sign_raw(&encode_body(body).unwrap(), &Signer::Recovery, &key)
+    sign_raw(
+        &encode_body(body).unwrap(),
+        &Signer::Recovery,
+        Key::Recovery(&key),
+    )
 }
 
 fn parsed(bytes: &[u8]) -> Statement {
@@ -227,12 +250,12 @@ fn chain_frank(cast: &Cast) -> Chain {
     chain
 }
 
-/// A format-1 chain (an account from before L2-3) whose devices then set
-/// their keys with change 7.
+/// A chain that starts with no franking keys (an empty section) whose
+/// devices then set their keys with change 7.
 fn chain_migrate(cast: &Cast) -> Chain {
     let (a, b) = (&cast.a, &cast.b);
     let mut chain = Chain {
-        name: "format_1_then_change_7",
+        name: "no_keys_then_change_7",
         statements: Vec::new(),
     };
     let v1 = chain.push(by(&body(Change::Genesis, None, &[a], None, &[]), a));
@@ -308,12 +331,14 @@ fn outcome(prev: Option<&[u8]>, next: &[u8], history: &[Pair]) -> Result<(), L1E
     check_step(ACCOUNT, prev.as_ref(), &next, history)
 }
 
-/// A body of `base` written as format `format` with `section` appended by
-/// hand (no encoder checks).
+/// A body of `base` written as format `format` with its franking section
+/// replaced by `section` by hand (no encoder checks).
 fn raw_with_section(base: &Body, format: u8, section: &[u8]) -> Vec<u8> {
     let mut plain = base.clone();
     plain.frank_keys.clear();
     let mut bytes = encode_body(&plain).unwrap();
+    // The empty section the encoder wrote.
+    assert_eq!(bytes.pop(), Some(0));
     bytes[4] = format;
     bytes.extend_from_slice(section);
     bytes
@@ -342,57 +367,65 @@ fn refused_cases(cast: &Cast, chain: &Chain) -> Vec<Refused> {
             sign_raw(
                 &raw_with_section(base, format, &sect),
                 &Signer::Device(a.id.to_vec()),
-                &a.key,
+                Key::Device(a),
             ),
             L1Error::Malformed,
         )
     };
     let fa = a.frank().key;
     let fb = b.frank().key;
-    cases.push(malformed_body("format_2_with_no_key", &genesis, 2, vec![0]));
+    // Formats 1 and 2 (Ed25519 device keys) are refused since D145.
     cases.push(malformed_body(
-        "format_1_with_a_key_section",
+        "format_2",
+        &genesis,
+        2,
+        section(&[(a.id, fa)]),
+    ));
+    cases.push(malformed_body("format_1", &genesis, 1, vec![0]));
+    cases.push(malformed_body(
+        "format_1_without_a_section",
         &genesis,
         1,
-        section(&[(a.id, fa)]),
+        vec![],
     ));
     cases.push(malformed_body(
-        "format_3",
+        "format_4",
         &genesis,
-        3,
+        4,
         section(&[(a.id, fa)]),
     ));
+    cases.push(malformed_body("no_frank_section", &genesis, FORMAT, vec![]));
     cases.push(malformed_body(
         "key_for_an_unlisted_device",
         &genesis,
-        2,
+        FORMAT,
         section(&[(cast.outsider.id, fa)]),
     ));
     cases.push(malformed_body(
         "more_keys_than_devices",
         &genesis,
-        2,
+        FORMAT,
         section(&[(a.id, fa), (b.id, fb)]),
     ));
     cases.push(malformed_body(
         "keys_not_sorted",
         &mg,
-        2,
+        FORMAT,
         section(&[(b.id, fb), (a.id, fa)]),
     ));
     cases.push(malformed_body(
         "a_device_twice",
         &mg,
-        2,
+        FORMAT,
         section(&[(a.id, fa), (a.id, fb)]),
     ));
     cases.push(malformed_body(
         "one_key_for_two_devices",
         &mg,
-        2,
+        FORMAT,
         section(&[(a.id, fa), (b.id, fa)]),
     ));
-    cases.push(malformed_body("truncated_key", &genesis, 2, {
+    cases.push(malformed_body("truncated_key", &genesis, FORMAT, {
         let mut s = section(&[(a.id, fa)]);
         s.pop();
         s
@@ -410,7 +443,12 @@ fn refused_cases(cast: &Cast, chain: &Chain) -> Vec<Refused> {
     high_bit[31] |= 0x80;
     bad_keys.push(("key_with_bit_255_set".into(), high_bit));
     for (name, key) in bad_keys {
-        cases.push(malformed_body(&name, &genesis, 2, section(&[(a.id, key)])));
+        cases.push(malformed_body(
+            &name,
+            &genesis,
+            FORMAT,
+            section(&[(a.id, key)]),
+        ));
     }
     // change 8 is not a change kind.
     let mut change8 = encode_body(&body(Change::Genesis, None, &[a], None, &[a.frank()])).unwrap();
@@ -419,7 +457,7 @@ fn refused_cases(cast: &Cast, chain: &Chain) -> Vec<Refused> {
     cases.push((
         "change_8".into(),
         None,
-        sign_raw(&change8, &Signer::Device(a.id.to_vec()), &a.key),
+        sign_raw(&change8, &Signer::Device(a.id.to_vec()), Key::Device(a)),
         L1Error::Malformed,
     ));
 
@@ -640,9 +678,9 @@ fn refused_cases(cast: &Cast, chain: &Chain) -> Vec<Refused> {
     );
     let body_bytes = parsed(&forged).body_bytes().to_vec();
     let message = signed_message(&body_bytes, &Signer::Device(c.id.to_vec())).unwrap();
-    let signature = b.key.sign(&message).to_bytes();
+    let signature = b.sign(&message);
     let len = forged.len();
-    forged[len - 64..].copy_from_slice(&signature);
+    forged[len - DEVICE_SIGNATURE_BYTES..].copy_from_slice(&signature);
     cases.push((
         "change_7_bad_signature".into(),
         Some(5),
@@ -741,7 +779,7 @@ fn compute() -> Value {
     );
     let actors = [&cast.a, &cast.b, &cast.c, &cast.d, &cast.outsider];
     json!({
-        "description": "L1 format 2 (L2-3, ABI 26): franking keys in the approved-device list (docs/crypto.md, \"Franking a sealed message\"; docs/designs/L1-approved-device-list.md, format 2). Valid chains with keys set by genesis, change 7 and recovery and kept by every other change, a format-1 chain moved to format 2, single-fault refusals and a chain that reuses a removed device's key. Every seed is a fixed test value. Checked by crypto/rust/src/l1_v2_tests.rs and server/internal/devicelist/vector_v2_test.go. Changing any value is a protocol change. Regenerate: cargo test --lib l1::v2_tests::print_vector -- --ignored --nocapture.",
+        "description": "L1 format 3 (D145, ABI 29; franking keys from L2-3): franking keys in the approved-device list (docs/crypto.md, \"Franking a sealed message\"; docs/designs/L1-approved-device-list.md). Device keys are ML-DSA-87. Valid chains with keys set by genesis, change 7 and recovery and kept by every other change, a chain that starts with no keys, single-fault refusals (formats 1, 2 and 4 among them) and a chain that reuses a removed device's key. Every seed is a fixed test value. Checked by crypto/rust/src/l1_frank_tests.rs and server/internal/devicelist/vector_frank_test.go. Changing any value is a protocol change. Regenerate: cargo test --lib l1::frank_tests::print_vector -- --ignored --nocapture.",
         "inputs": {
             "account_id": String::from_utf8(ACCOUNT.to_vec()).unwrap(),
             "recovery_entropy": hex(&ENTROPY),
@@ -837,19 +875,19 @@ fn the_vector_cases_hold_from_the_file_alone() {
 }
 
 #[test]
-fn a_body_without_keys_is_format_1_byte_for_byte() {
+fn a_body_without_keys_has_an_empty_section() {
     let cast = cast();
     let plain = body(Change::Genesis, None, &[&cast.a], None, &[]);
     let bytes = encode_body(&plain).unwrap();
     assert_eq!(bytes[4], FORMAT);
+    assert_eq!(bytes.last(), Some(&0));
     let with_key = body(Change::Genesis, None, &[&cast.a], None, &[cast.a.frank()]);
     let frank_bytes = encode_body(&with_key).unwrap();
-    assert_eq!(frank_bytes[4], FORMAT_FRANK);
-    // Format 2 is format 1 with the byte changed and the section appended.
-    assert_eq!(&frank_bytes[..4], &bytes[..4]);
-    assert_eq!(&frank_bytes[5..bytes.len()], &bytes[5..]);
+    assert_eq!(frank_bytes[4], FORMAT);
+    // The same body but for the section: n = 1 and the key in place of n = 0.
+    assert_eq!(&frank_bytes[..bytes.len() - 1], &bytes[..bytes.len() - 1]);
     assert_eq!(
-        &frank_bytes[bytes.len()..],
+        &frank_bytes[bytes.len() - 1..],
         section(&[(cast.a.id, cast.a.frank().key)]).as_slice()
     );
 }
@@ -893,11 +931,7 @@ fn the_franking_key_is_the_one_the_list_names() {
         frank_keys: vec![frank.clone()],
     };
     let bytes = encode_body(&genesis).unwrap();
-    let signature: [u8; 64] = device
-        .l1_sign_device_list(&bytes)
-        .unwrap()
-        .try_into()
-        .unwrap();
+    let signature = device.l1_sign_device_list(&bytes).unwrap();
     let statement = parse_statement(
         &assemble_statement(&bytes, &Signer::Device(b"dev_real".to_vec()), &signature).unwrap(),
     )
@@ -932,8 +966,6 @@ fn the_franking_key_is_the_one_the_list_names() {
             &Signer::Device(b"dev_real".to_vec()),
             &device
                 .l1_sign_device_list(&encode_body(&no_key).unwrap())
-                .unwrap()
-                .try_into()
                 .unwrap(),
         )
         .unwrap(),

@@ -411,7 +411,7 @@ fn decrypt_with_epoch_member_key_and_signatures_through_the_abi() {
             PM_CRYPTO_OK
         );
         let signature = take(signature);
-        assert_eq!(signature.len(), 64);
+        assert_eq!(signature.len(), crate::c7::SIGNATURE_BYTES);
         let mut valid = 9u8;
         for (domain, message, expected) in [
             (crate::c7::SIGN_DOMAIN_HISTORY, &fields[..], 1u8),

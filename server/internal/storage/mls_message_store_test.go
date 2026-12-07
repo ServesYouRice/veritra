@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 )
 
@@ -73,6 +74,33 @@ func TestMLSMessagesAreScopedIdempotentAndAtomic(t *testing.T) {
 	listed, err := store.ListMLSMessages(ctx, member.Account.ID, member.Device.ID, welcome.SyncEventID, 10)
 	if err != nil || len(listed) != 1 || listed[0].ID != commit.ID {
 		t.Fatalf("list messages=%#v err=%v", listed, err)
+	}
+
+	// D146: a page stops at MLSMessagePageBytes of payload and says so;
+	// a page always holds at least one message.
+	big := MLSMessagePageBytes * 3 / 8
+	var bigIDs []string
+	for i := 0; i < 3; i++ {
+		message, _, err := store.CreateMLSMessage(ctx, CreateMLSMessageInput{
+			ConversationID: conversation.ID, SenderAccountID: owner.Account.ID,
+			SenderDeviceID: owner.Device.ID, Kind: "commit",
+			Payload: bytes.Repeat([]byte{byte(i)}, big), IdempotencyKey: fmt.Sprintf("commit-big-%d", i),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		bigIDs = append(bigIDs, message.ID)
+	}
+	page, more, err := store.ListMLSMessagesPage(ctx, member.Account.ID, member.Device.ID, commit.SyncEventID, 10)
+	if err != nil || !more || len(page) != 2 || page[0].ID != bigIDs[0] || page[1].ID != bigIDs[1] {
+		t.Fatalf("first byte-bounded page: %d messages, more=%v, err=%v", len(page), more, err)
+	}
+	page, more, err = store.ListMLSMessagesPage(ctx, member.Account.ID, member.Device.ID, page[1].SyncEventID, 10)
+	if err != nil || more || len(page) != 1 || page[0].ID != bigIDs[2] {
+		t.Fatalf("last byte-bounded page: %d messages, more=%v, err=%v", len(page), more, err)
+	}
+	if page, more, err := store.ListMLSMessagesPage(ctx, member.Account.ID, member.Device.ID, commit.SyncEventID, 1); err != nil || more || len(page) != 1 {
+		t.Fatalf("a page full by count is not more: %d messages, more=%v, err=%v", len(page), more, err)
 	}
 
 	if _, err := store.db.ExecContext(ctx, `CREATE TRIGGER fail_mls_sync BEFORE INSERT ON sync_events BEGIN SELECT RAISE(FAIL, 'forced'); END`); err != nil {

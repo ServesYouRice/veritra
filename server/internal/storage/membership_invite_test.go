@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"private-messenger/server/internal/config"
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/domain"
 )
 
@@ -21,9 +22,10 @@ func testLocator(n int) string {
 // check it (it needs the link secret), only its shape.
 var testBindingTag = strings.Repeat("ab", 32)
 
-// testBindingSignature stands in for the device's v2 signature: the store
-// cannot verify it (that needs the origin the link names), only its length.
-var testBindingSignature = bytes.Repeat([]byte{0xcd}, 64)
+// testBindingSignature stands in for the device's v2 signature (ML-DSA-87,
+// D145): the store cannot verify it (that needs the origin the link names),
+// only its length.
+var testBindingSignature = bytes.Repeat([]byte{0xcd}, devicesig.SignatureSize)
 
 type inviteFixture struct {
 	store  *Store

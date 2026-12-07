@@ -23,7 +23,7 @@ enum InviteTargetKind {
 /// What the creating device bound an invitation to (D90): the target, the
 /// inviting account and device, and that device's signing key. [tag] is the
 /// HMAC the creating app derived from the link secret over these fields and
-/// the server's origin; [signature] (v2) is the device's Ed25519 signature
+/// the server's origin; [signature] (v2) is the device's ML-DSA-87 signature
 /// over the same fields and the link's locator. The server can make and check
 /// neither; the joiner checks the tag and the key commitment against the link
 /// (`MembershipInviteLink.matches`) and the signature through the engine, and
@@ -56,7 +56,7 @@ class InviteBinding {
   /// 64 lowercase hex characters.
   final String tag;
 
-  /// The creating device's 64-byte signature (v2); empty when the server has
+  /// The creating device's ML-DSA-87 signature (v2, 4627 bytes since D145); empty when the server has
   /// none (an invitation made before v2).
   final Uint8List signature;
 

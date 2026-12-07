@@ -3,8 +3,6 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
@@ -86,10 +84,8 @@ func newV3APIFixtureOn(t *testing.T, application *app.App, handler http.Handler,
 	if !bytes.Equal(reservation.SourceCommitment, v3Commitment) {
 		t.Fatalf("reservation lacks the commitment: %s", response)
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	private := newTestDeviceSigner(t)
+	public := private.PublicKey()
 	f.recipientDeviceID = reservation.DeviceID
 	f.claimToken, _, err = auth.NewToken()
 	if err != nil {
@@ -121,7 +117,7 @@ func newV3APIFixtureOn(t *testing.T, application *app.App, handler http.Handler,
 		decoded, _ := hex.DecodeString(value)
 		proof = append(proof, decoded...)
 	}
-	f.claim.ChallengeSignature = ed25519.Sign(private, proof)
+	f.claim.ChallengeSignature = private.Sign(proof)
 	status, response = doJSON(t, handler, http.MethodPost, v3Base+"/claim", "", f.claim)
 	if status != http.StatusAccepted {
 		t.Fatalf("claim v3: %d %s", status, response)

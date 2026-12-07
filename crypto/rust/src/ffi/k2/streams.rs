@@ -98,14 +98,14 @@ pub(crate) fn invalidate(handle: &PmCryptoHandle) {
 }
 fn header(bytes: &[u8], op: u16) -> Result<Reader<'_>, i32> {
     let mut r = Reader { bytes, at: 0 };
-    if r.take(5)? != b"PK2Q\x01" || r.u16()? != op {
+    if r.take(5)? != b"PK2Q\x02" || r.u16()? != op {
         return Err(BAD);
     }
     Ok(r)
 }
 fn result(op: u16, size: usize) -> Vec<u8> {
     let mut b = Vec::with_capacity(size);
-    b.extend_from_slice(b"PK2R\x01");
+    b.extend_from_slice(b"PK2R\x02");
     b.extend_from_slice(&op.to_be_bytes());
     b
 }
@@ -687,7 +687,7 @@ mod tests {
         value
     }
     fn frame(op: u16) -> Vec<u8> {
-        let mut b = b"PK2Q\x01".to_vec();
+        let mut b = b"PK2Q\x02".to_vec();
         b.extend_from_slice(&op.to_be_bytes());
         b
     }

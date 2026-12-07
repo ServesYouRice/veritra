@@ -11,10 +11,12 @@ import 'package:private_messenger/storage/local_store.dart';
 import 'native_test_env.dart';
 
 /// Round 8 integration: C7's review M2 ("a former member is named only when
-/// a signed list of the named account has the device") with L1 format-2
-/// device lists (L2-3: each listed device's franking key). The import's
-/// proof step (`_c7FormerProven`) judges through the real [DeviceListPins]
-/// and the native verifier, over chains whose every statement is format 2.
+/// a signed list of the named account has the device") with L1 device
+/// lists that carry each listed device's franking key (L2-3; format 3 since
+/// D145, ML-DSA-87 keys and the franking section always present). The
+/// import's proof step (`_c7FormerProven`) judges through the real
+/// [DeviceListPins] and the native verifier, over chains whose every
+/// statement is format 3.
 void main() {
   final skip = nativeCryptoSkip();
   late NativeCryptoBindings bindings;
@@ -24,7 +26,7 @@ void main() {
   });
 
   test(
-      'a named former member is proven from a format-2 list, and the '
+      'a named former member is proven from a format-3 list, and the '
       'server naming another account proves nothing', () async {
     final dave = await _Device.enroll(bindings, 'acct_dave', 'dev_dave');
     final carol = await _Device.enroll(bindings, 'acct_carol', 'dev_carol');
@@ -115,10 +117,10 @@ void main() {
       'acct_erin': [erinGenesis],
       'acct_alice': const <Uint8List>[],
     };
-    // Every statement is format 2: "VDL1" then the format byte.
+    // Every statement is format 3: "VDL1" then the format byte.
     for (final statement in chains.values.expand((chain) => chain)) {
       expect(String.fromCharCodes(statement.sublist(0, 4)), 'VDL1');
-      expect(statement[4], 2);
+      expect(statement[4], 3);
     }
 
     final pins = _RecordingPins(

@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
 
+import '../crypto/mls_limits.dart';
+
 import 'membership_models.dart';
 import 'server_origin.dart';
 import 'sha256.dart';
@@ -41,8 +43,10 @@ class MembershipInviteLink {
 
   /// Bytes of SHA-256 kept as the key commitment (128 bits).
   static const int keyCommitmentLength = 16;
-  static const int signingKeyLength = 32;
-  static const int signatureLength = 64;
+
+  /// The inviting device's ML-DSA-87 key and signature (D145).
+  static const int signingKeyLength = deviceSigningKeyBytes;
+  static const int signatureLength = deviceSignatureBytes;
   static const String path = '/join';
   static const String fragmentPrefix = 'v3.';
 
@@ -73,7 +77,7 @@ class MembershipInviteLink {
   );
 
   /// A new link with a random secret for the server at [origin], committed
-  /// to the creating device's [inviterSigningKey] (32 bytes). [random]
+  /// to the creating device's [inviterSigningKey] (2592 bytes). [random]
   /// defaults to a cryptographically secure source.
   factory MembershipInviteLink.generate({
     required String origin,
@@ -81,7 +85,7 @@ class MembershipInviteLink {
     Random? random,
   }) {
     if (inviterSigningKey.length != signingKeyLength) {
-      throw ArgumentError('the signing key is 32 bytes');
+      throw ArgumentError('the signing key is 2592 bytes');
     }
     final source = random ?? Random.secure();
     final secret = Uint8List(secretLength);
@@ -284,7 +288,7 @@ class MembershipInviteLink {
       );
 
   /// Whether [binding] agrees with this link on everything the link itself
-  /// can tell, without the native engine: the key is 32 bytes and hashes to
+  /// can tell, without the native engine: the key is 2592 bytes and hashes to
   /// the commitment in the link, the signature has its length, and the tag is
   /// the one the secret makes (a swapped target, anchor, account, device or
   /// key fails), and the anchor names a group: never empty, and a group's own

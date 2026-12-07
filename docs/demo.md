@@ -25,6 +25,15 @@ It prints the server URL (`http://localhost:8080`) and a setup token.
 The server only listens on `127.0.0.1`. Nothing outside this machine can
 reach it.
 
+**After the post-quantum change (D145, 2026-12-06), reset once.** Groups now
+use only the post-quantum MLS suite (ML-KEM-1024 and ML-DSA-87), and device
+keys made before it cannot be carried over. Start the server once with
+`--reset` (`-Reset`): on old data the server refuses to start (migration
+0098 stops at any classical device key, signature or device list, and
+changes nothing). Each app must also start fresh: uninstall the phone apps,
+or sign out and remove the desktop profile's data, then create the
+accounts again. Chats from before the reset are not kept.
+
 ## 2. Start an app
 
 Every app runs from `mobile/` with the demo entry point:

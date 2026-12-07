@@ -49,11 +49,19 @@ const mib = 1 << 20
 
 // Defaults and bounds. The device bound stops at the realtime hub's ten
 // sockets per account: an eleventh device could never connect.
+//
+// Every device of every member is one MLS leaf, so members times devices
+// bounds a group's leaves. MaxGroupLeaves is the largest tree measured
+// inside the 16 MiB handshake cap at suite 0x0906 (D145: a 1,000-leaf
+// Welcome is 10,593,027 bytes; crypto/rust/tests/d145_pq_sizes.rs). Owner
+// decision D146 keeps groups inside it by capping devices per account, so
+// the default is 4 devices: 250 members of 4 devices is 1,000 leaves.
 const (
+	MaxGroupLeaves              = 1000
 	DefaultAccountStorageMiB    = 512
 	LegacyInstanceStorageMiB    = 10240 // the cap the derived default never exceeds
 	DefaultAccountBlobs         = 10000
-	DefaultDevicesPerAccount    = 10
+	DefaultDevicesPerAccount    = 4
 	DefaultConversationMembers  = 250
 	DefaultConversationsPerAcct = 1000
 	// DefaultKeyPackageClaimsPerTarget is half the 50 packages a device may
@@ -189,6 +197,9 @@ func MaxAttachmentCiphertext(plaintext int64) int64 {
 func (l Limits) Validate() error {
 	if l.DeliveriesPerMinute < 2*(1+l.ConversationMembers) {
 		return fmt.Errorf("PRIVATE_MESSENGER_LIMIT_DELIVERIES_PER_MINUTE must be at least twice (1 + PRIVATE_MESSENGER_LIMIT_CONVERSATION_MEMBERS), %d", 2*(1+l.ConversationMembers))
+	}
+	if l.ConversationMembers*l.DevicesPerAccount > MaxGroupLeaves {
+		return fmt.Errorf("PRIVATE_MESSENGER_LIMIT_CONVERSATION_MEMBERS × PRIVATE_MESSENGER_LIMIT_DEVICES_PER_ACCOUNT must be at most %d (MLS leaves per group), is %d", MaxGroupLeaves, l.ConversationMembers*l.DevicesPerAccount)
 	}
 	if l.InstanceStorageBytes != 0 && l.AccountStorageBytes > l.InstanceStorageBytes {
 		return fmt.Errorf("PRIVATE_MESSENGER_LIMIT_ACCOUNT_STORAGE_MIB must not exceed PRIVATE_MESSENGER_LIMIT_INSTANCE_STORAGE_MIB")

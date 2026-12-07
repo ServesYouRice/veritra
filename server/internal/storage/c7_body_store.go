@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/domain"
 )
 
@@ -25,15 +26,18 @@ import (
 // routes answer 409 there.
 
 const (
-	// c7BodyFraming is the fixed part of every sealed body: the 124 bytes of
-	// key commitment, nonce, tag and framing around the padded VAP1.
-	c7BodyFraming = 124
+	// c7BodyFraming is the fixed part of every sealed body: the 60 bytes of
+	// key commitment, nonce, tag and framing, and the sender's ML-DSA-87
+	// signature (D145), around the padded VAP1: 4,687 bytes.
+	c7BodyFraming = 60 + devicesig.SignatureSize
 	// c7BodyBlock is the padding block of a channel body.
 	c7BodyBlock = 256
 	// c7MaxChannelBody is the 65,536-byte VAP1 cap plus framing.
 	c7MaxChannelBody = c7BodyFraming + 65536
-	// c7SyncSlotBytes is the per-channel slot of a history_sync body.
-	c7SyncSlotBytes = 700
+	// c7SyncSlotBytes is the per-channel slot of a history_sync body: 32 and
+	// 12 bytes of framing and nonce, the 5,120-byte record (C7 record v2,
+	// D145) with its 128-byte entry, and the tag.
+	c7SyncSlotBytes = 32 + 12 + 5120 + 128 + 16
 	// c7MaxSyncChannels bounds N in a history_sync body (the C3 channel cap).
 	c7MaxSyncChannels = 500
 )
@@ -46,13 +50,13 @@ var ErrHistoryRouteOnly = errors.New("history route only")
 // where refused, or of a size outside the C7 rule.
 var ErrInvalidSealedBody = errors.New("invalid sealed body")
 
-// c7ChannelBodySize reports whether n is a channel body size: 124 + 256*k for
-// k >= 1, at most 65,660 bytes.
+// c7ChannelBodySize reports whether n is a channel body size: 4,687 + 256*k
+// for k >= 1, at most 70,223 bytes.
 func c7ChannelBodySize(n int) bool {
 	return n > c7BodyFraming && n <= c7MaxChannelBody && (n-c7BodyFraming)%c7BodyBlock == 0
 }
 
-// c7SyncBodySize reports whether n is exactly P(N) + 124 + 700*N for some
+// c7SyncBodySize reports whether n is exactly P(N) + 4,687 + 5,308*N for some
 // 1 <= N <= 500, with P(N) = 256 * ceil((512 + 128*N) / 256).
 func c7SyncBodySize(n int) bool {
 	return c7SyncChannels(n) > 0
@@ -75,7 +79,7 @@ func c7SyncChannels(n int) int {
 }
 
 // c7SyncBodyShaped reports whether sealed has a history_sync size and none
-// of its parts, the sealed body0 and each 700-byte slot after it, is all
+// of its parts, the sealed body0 and each 5,308-byte slot after it, is all
 // zero bytes. Every part is AEAD output (a nonce or tag in each), which an
 // honest sender never makes all zero; an all-zero part is junk sent to make
 // a newcomer's join look handed over. A slot sealed honestly over a zero

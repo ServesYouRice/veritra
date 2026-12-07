@@ -41,7 +41,7 @@ say "== build HEAD ($(git -C "$ROOT" rev-parse --short HEAD)) and OLD ($(git -C 
 (cd "$ROOT/server" && go build -trimpath -o "$WORK/server-head" ./cmd/messenger-server) || { say "build of HEAD failed"; exit 1; }
 git -C "$ROOT" archive "$OLD_REV" server .go-version | tar -x -C "$WORK/old"
 (cd "$WORK/old/server" && go build -trimpath -o "$WORK/server-old" ./cmd/messenger-server) || { say "build of $OLD_REV failed"; exit 1; }
-(cd "$ROOT/scripts/smoke-deploy" && go build -o "$WORK/smoke-client" smoke-client.go) || { say "smoke client build failed"; exit 1; }
+(cd "$ROOT/scripts/smoke-deploy" && GOTOOLCHAIN="go$(tr -d '[:space:]' < "$ROOT/.go-version")" go build -o "$WORK/smoke-client" smoke-client.go) || { say "smoke client build failed"; exit 1; }
 say "migrations: HEAD $(ls "$ROOT/server/migrations" | grep -c '\.sql$'), OLD $(git -C "$ROOT" ls-tree --name-only "$OLD_REV" server/migrations/ | grep -c '\.sql$')"
 
 "$WORK/server-head" generate-setup-token > "$WORK/secrets/setup_token"

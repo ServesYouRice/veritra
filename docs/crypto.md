@@ -14,14 +14,15 @@ reviewed.
 
 The server now reserves final account/device IDs before key generation and
 atomically verifies and consumes a signed enrollment proof covering the server
-challenge, Ed25519 public key, and SHA-256 key-package commitment. The Flutter
+challenge, the device's MLS signature public key (ML-DSA-87 since D145), and
+SHA-256 key-package commitment. The Flutter
 client models this preflight, and its low-level Dart FFI binding requires ABI
-version 24 exactly (`native_crypto_bindings.dart`) and uses the owned
+version 29 exactly (`native_crypto_bindings.dart`) and uses the owned
 device/buffer calls. Native libraries are packaged for Android/iOS, while the
 production service remains behind the release gate.
 
 The public header is `crypto/rust/include/veritra_crypto.h`, which pins
-`PM_CRYPTO_ABI_VERSION` at 24. Among other things it defines:
+`PM_CRYPTO_ABI_VERSION` at 29. Among other things it defines:
 
 - account/device-bound opaque handles with exactly-once destruction
 - library-owned, zero-on-free output buffers
@@ -45,7 +46,9 @@ Key-package size checks mirror the server transport boundary (64 bytes through
 also parses every uploaded device key package (setup, register, device-link
 v2 and v3 claims, account recovery, key-package publish) as one bare RFC 9420
 KeyPackage, the bytes `MlsDevice::create_key_package` returns: version mls10,
-suite 0x0001 with 32-byte keys and 64-byte signatures, a basic credential with
+suite 0x0906 (`MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87`, the only one since
+D145) with 1568-byte ML-KEM-1024 init and encryption keys, 2592-byte ML-DSA-87
+signature keys and 4627-byte signatures, a basic credential with
 a non-empty identity, a `key_package` leaf with its lifetime, well-formed
 extension lists, minimal vector lengths and nothing after the signature
 (`server/internal/mlswire`, TASK-172). It verifies no signature and does not
@@ -97,12 +100,13 @@ device record. Design: [D70](designs/D70-per-group-sealed-state.md).
   foreign (other account or device), altered or wrong-key record fails the
   whole restore. `finish` and `pm_crypto_restore_abort` spend the token.
 - **Caps (plaintext).** Root 16 MiB and 200,000 entries; device record
-  1 MiB; group record 32 MiB, 4 MiB per value, 10,000 values; key package
+  1 MiB; group record 128 MiB, 64 MiB per value (32 and 4 before D145),
+  10,000 values; key package
   record 256 KiB; at most 1,000 key packages. A sealed record may be up to
   4 KiB larger. A record over its cap fails the seal with
   `PM_CRYPTO_RECORD_LIMIT` (-8), which names its kind and id; nothing is
   sealed and the app restores the committed state. The change-set output
-  is bounded at 128 MiB.
+  is bounded at 256 MiB (128 MiB before D145).
 - **Migration (one way).** At activation only, a format 2 or 3 blob goes
   through `pm_crypto_device_migrate_v3`: every check of the old restore, the
   counter must equal the stored one, inactive groups and key pairs no group
@@ -1340,41 +1344,160 @@ device key, the code-signing certificate or the recovery key).
 The crypto surface (ABI v5, payload semantics, local schema v7) froze after
 Stage 1. Every later change is listed here for the G25 reviewer.
 
-<<<<<<< HEAD
-- **M6 service sign-in signer (2026-12-05, D139; no C ABI change, ABI stays
-  28; no payload, migration or local schema change; one new vector):** the
-  phase-3 SDK needs a service-account device to answer a server sign-in
-  challenge, and the core had no raw-challenge signer (sdk.md §5). Added
-  `crypto/rust/src/service_auth.rs` and `MlsDevice::sign_service_challenge`.
-  - **Message.** `"veritra-service-auth-v1" | u16 len(challenge) | challenge
-    | u16 len(account_id) | account_id | u16 len(device_id) | device_id`
-    (big-endian lengths; challenge 16 to 256 bytes; ids 1 to 128 bytes; the
-    ids are this device's own, taken from the device, never from the caller).
-  - **Key.** The device's MLS credential Ed25519 key, which the server holds
-    from the enrollment proof. The prefix cannot start an RFC 9420
-    SignContent, the enrollment proof, or any C7 or L1 signing input, so the
-    server cannot turn a challenge into any other signature this key makes.
-  - **Surface.** A Rust method only, for `veritra_sdk` which links the core as
-    a library; not in the C ABI, so the app cannot call it. Rust checks use
-    strict Ed25519 (`service_auth::verify`, dalek `verify_strict`); the
-    server uses Go's `crypto/ed25519`, which is not strict (it accepts
-    small-order public keys). Only someone holding a one-time enrolment code
-    chooses a service device's key, so this is listed for G25, not fixed
-    with a new dependency now.
-  - **Vector.** `testing/vectors/service-auth-v1.json` (RFC 8032 test-1
-    secret), checked by `service_auth::tests` and the Go service-auth tests.
-  - **Review.** Listed under "Required review surface" in
-    `docs/security-review.md` with the rest of the SDK (D139).
-  - **Residual (G25): a revoked bot device stays on its L1 list.** Only a
-    bot's own devices can sign its list, and a bot has one device, so
-    revoking it writes no list version. If the device's key was stolen, a
-    malicious server could later re-add a leaf with that key and every L1
-    gate (the app's and the SDK's `check_leaves`) would still accept it.
-    Today's mitigations: re-enrolment always makes a new service account
-    (new list), and the owner removes the old bot from the group. The real
-    fix is a list removal the owner can sign for a service account (an
-    owner-signed tombstone); it needs a design and the independent review.
-=======
+- **Owner decisions on the post-quantum branch (2026-12-07, D146; no ABI,
+  migration or schema change):** the server verifies ML-DSA-87 with Go
+  1.27's standard `crypto/mldsa` (`.go-version` 1.27.4), cross-checked in
+  tests against circl's `mldsa87`; the deploy smoke client signs its owner
+  enrollment with ML-DSA-87. Groups stay inside the measured 1,000-leaf
+  tree (the 16 MiB handshake cap) because the server refuses to start when
+  `CONVERSATION_MEMBERS` × `DEVICES_PER_ACCOUNT` exceeds 1,000; the device
+  default is 4. A C7 `history_sync` names at most 128 channels
+  (`c7::MAX_HISTORY_SYNC_CHANNELS`; 701,007 bytes, 934,676 as base64,
+  inside the 1 MiB envelope request), receivers refuse longer bodies, and
+  the server keeps a community at or under 128 channels (409
+  `channel_limit_reached`). Pages of MLS messages stop at 16 MiB of payload
+  and pages of room commits at 4 MiB, each with a `more` flag. Research
+  notes for the remaining decisions: `docs/designs/PQ-research-*.md` and
+  `docs/designs/codeql-alerts-review.md`.
+
+- **Post-quantum MLS only (2026-12-06, owner decision D145, supersedes
+  D62; crypto ABI 29, server migrations 0098 and 0099, mobile local schema
+  45):** every group uses `MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87`
+  (0x0906, OpenMLS feature `draft-ietf-mls-pq-ciphersuites`) and no other
+  suite; there is no switch. Key packages, Welcomes and groups of any other
+  suite are refused (`mls.rs` refusal tests, server `mlswire`), and so is
+  sealed state that holds them. Nothing classical is migrated: demo and
+  test instances are reset (`docs/demo.md`). Not marketed as
+  "quantum-proof" (D62 stands on that).
+  - **Keys and signatures.** The device's MLS credential key is ML-DSA-87:
+    a 2592-byte public key from a 32-byte seed, 4627-byte signatures, signed
+    deterministically (FIPS 204). Every place that used it outside MLS moves
+    with it: `device_sig.rs` (Rust, crate `ml-dsa` 0.1.2, the one OpenMLS
+    uses), `server/internal/devicesig` (Go 1.27 standard `crypto/mldsa` since
+    D146; tests cross-check it against circl `mldsa87`), and the app's size constants (`mobile/lib/crypto/mls_limits.dart`).
+    HPKE inside MLS is ML-KEM-1024 (1568-byte keys). The K0 recovery key,
+    the L1 recovery signer, franking keys, sealed sender, the W12 update key
+    and K2's transfer HPKE stay classical: they are outside the MLS suite and
+    belong to the PQ-non-MLS design (`docs/designs/PQ-non-MLS.md`).
+  - **Formats changed (old versions refused, not read):**
+    - L1 device list **format 3** (`VDL1` | u8 3): 2592-byte signing keys,
+      the franking section always present (count may be 0), a 4627-byte
+      device signature or a 64-byte recovery-key signature by signer kind;
+      statements up to 56 KiB (`l1::MAX_STATEMENT_BYTES`, was 4 KiB). The
+      summary keeps format byte 1 with 2592-byte keys; a chain result pair
+      is lp(id) | [2592] key | u64 added | u64 removed | u8 has_frank | [32]
+      frank. Formats 1 and 2 are malformed. Vectors
+      `l1-device-list-v3.json` and `l1-device-list-frank-v3.json` replace
+      v1 and v2.
+    - Leaf pairs `u16 n | n × (lp(account) | lp(device) | [2592] key)`;
+      keyed membership changes **version 3** (2592-byte key per add;
+      version 2 is `PM_CRYPTO_INVALID_ARGUMENT`); the C4 commit review
+      **format 3** (2592-byte committer, added and proven keys).
+    - C4 leave statement **format 2**: u32 leaf | u16 4627 | signature,
+      4633 bytes, label `VeritraC4Leave2`; the commit AAD list is `VCL2`.
+      Vector `c4-leave-proof-v2.json` replaces v1.
+    - C7 history record **version 2**: 5120 bytes (compact 4706), slot 5308
+      (60 + 5120 + 128), body framing 4687 (60 + 4627); a history_sync body
+      is P(N) + 4687 + 5308·N bytes. Sign and verify take 2592-byte keys and
+      give 4627-byte signatures; the L1 label message may be as large as an
+      L1 statement, other domains stay at 4096. Vectors
+      `c7-primitives-v2.json`, `c7-move-v2.json`, `c7-sync-v2.json`,
+      `c7-ordering-v2.json` replace v1 (generators renamed with them).
+    - B6 join signature: ML-DSA-87; vector `b6-media-v2.json` (v1 gone).
+    - M6 service sign-in **version 2** (merged from main with the phase-3
+      SDK, D139): label `veritra-service-auth-v2`, a 4627-byte ML-DSA-87
+      signature by the device's credential key, checked by
+      `device_sig::verify` in Rust and `devicesig` in Go; version 1
+      (Ed25519) is refused. Vector `service-auth-v2.json` replaces v1 (M6
+      entry below). The SDK writes keyed membership change lists as
+      version 3 and L1 genesis lists as format 3, and publishes key
+      packages of suite 0x0906; its shared vector
+      `sdk/vectors/membership-changes-v2.json` replaces v1 (cases
+      `keyed_add_v3` and `remove_only_v3`; the version 1 cases, the VAP1
+      and commit-bundle vectors are unchanged), written by its generator
+      (`VERITRA_WRITE_SDK_VECTORS=1 cargo test --locked -p veritra_sdk
+      --test vectors`) and read by `mobile/test/sdk_vectors_test.dart`.
+    - K2 control frames **version 2** (`PK2Q`/`PK2R` 0x02): 2592-byte keys
+      in the link context, a 4627-byte enrollment-proof signature
+      (result 7 + 4627 + 32 bytes). Version 1 is refused.
+    - Device-link v4 enrollment message: 3041 bytes with the 2592-byte key
+      (was 481; SHA-256 b17c1b4a…), computed independently by
+      `testing/vectors/device-link-enrollment.py`; `device-link-v4.json`
+      regenerated by its generator.
+    - K0 recovery proof: the signed `signing_key` is the new device's
+      2592-byte key; the proof itself is still a 64-byte Ed25519 signature
+      by the recovery key. `k0-recovery-v1.json` regenerated by its new
+      generator `k0-recovery-v1.py`.
+    - C1 invitation binding: 4627-byte signatures and 2592-byte keys;
+      `invite-binding-v2.json` and `invite-binding-v3.json` regenerated
+      (`print_vector_v3` is the v3 generator). The signing domain is
+      unchanged (`veritra-invite-binding-v2`).
+    - `l2-padding-v1.json` regenerated (Welcome sizes).
+    - `c7-primitives-v2.json`: the input `body_plaintext_hex` is now 4,659
+      bytes (a 4627-byte signature then 32 bytes of padded VAP1, the
+      pattern 00 01 02 … continued); it was 96 (64 + 32), which the app's
+      body reader refuses once a signature is 4627 bytes. Only
+      `sealed_body_hex` changed, regenerated by `print_vector`.
+  - **Metadata.** A C7 history change message (a 4706-byte compact record
+    as base64) now pads to 6,656 bytes, 13 buckets of 512; before D145 it
+    fit the smallest bucket with ordinary short messages. A C4 signed
+    leave notice (4633 bytes) grows the same way. The server can tell these
+    from short text messages by size; it could not before.
+  - **Caps, each from `crypto/rust/tests/d145_pq_sizes.rs` (release
+    build, groups built as the app builds them):**
+
+    | Members | Key package | Bulk-add commit | Its Welcome | Add-one Welcome | Update commit | Largest sealed group record |
+    | --- | --- | --- | --- | --- | --- | --- |
+    | 2 | 16,384 | 21,311 | 32,768 | 65,536 | 20,287 | 185,006 |
+    | 10 | 16,384 | 152,383 | 131,072 | 131,072 | 36,671 | 717,221 |
+    | 50 | 16,384 | 807,743 | 1,048,576 | 524,288 | 105,791 | 3,223,435 |
+    | 100 | 16,384 | 1,627,199 | 2,097,152 | 1,048,576 | 190,015 | 6,337,227 |
+    | 256 | 16,384 | 4,183,615 | 4,194,304 | 4,194,304 | 450,879 | 16,038,892 |
+    | 1,000 | 16,384 | 16,375,615 | 10,593,027 | 8,883,333 | 1,681,471 | 62,215,092 |
+
+    An application message costs 4,924 to 4,927 bytes over its plaintext
+    (one ML-DSA-87 signature and framing; 312 before). From these:
+    commit and Welcome 16 MiB (`MAX_HANDSHAKE_BYTES`, server
+    `MaxMLSHandshake` and migration 0099's column CHECK; was 4 MiB);
+    keyed changes 16 MiB; MLS ciphertext 1 MiB + 8 KiB (was + 4 KiB);
+    group record 128 MiB with 64 MiB per value (was 32 and 4); change set
+    256 MiB (was 128); the app's largest sendable plaintext 729,088 bytes
+    (was 733,184, the framing margin grows from 4 to 8 KiB); server MLS
+    message bodies 22 MiB and commit bundles 44 MiB; B6 room commits and
+    Welcomes 2 MiB (a 50-device room's Welcome is 1 MiB) read through
+    their own 6 MiB body limit. The app reads replies that carry an MLS
+    commit or Welcome (send echo, one message, message pages) up to 24 MiB
+    (a 16 MiB handshake is 22,369,624 bytes as base64); every other
+    ciphertext reply keeps its 16 MiB cap. A key package claim reply is read
+    up to that 16 MiB (it was the 2 MiB JSON cap, about 95 packages of 16
+    KiB) and a claim names at most 200 devices per request (200 × 48 KiB
+    as base64 is 13.1 MB), longer lists in chunks. Welcomes are padded to a power of two up to
+    8 MiB and sent unpadded above. A 1,000-member bulk add is 2.4% under
+    the 16 MiB cap; stage and merge take 36 s, so groups that large are not
+    a supported shape yet. Key packages stay under the 48 KiB cap (16 KiB
+    bucket). CPU at 100 members: bulk add 2.2 s, join 126 ms, update 45 ms,
+    encrypt 12 ms, decrypt 9 ms.
+  - **Server.** Migration 0098 widens every device signing-key column to
+    2592 bytes and every device-signature column to 4627, follows the L1
+    statement cap, and refuses (rolls back) a database that still holds a
+    classical device key, a signature by one or a device-list statement
+    older than format 3. Migration 0099 rebuilds `conversation_mls_messages`
+    (and the two revocation tables that point at it) for the 16 MiB payload
+    CHECK, keeping rows and the 0096 evidence trigger. (Built as 0097 and
+    0098 on this branch; renumbered when main's 0097, the M6 service
+    accounts, was merged first. They run after it, so 0098's classical-key
+    refusal also covers service devices.)
+  - **App.** Local schema 45 rebuilds the device-list pins, leaf verdicts
+    and invite anchors for 2592-byte keys and 56 KiB statements; their
+    Ed25519-era rows are not copied. A sealed state of format 2 or 3 from
+    the classical build is refused at activation and left as it was (the
+    migration of a format-3 state of this build stays tested in Rust,
+    `records_tests.rs`); an existing install must be reset.
+  - **Crates.** `ml-dsa` 0.1.2 is pinned directly; the feature brings
+    `ml-kem`, `module-lattice`, `x-wing`, `kem`, `sha3`, `keccak`, `shake`
+    and `sponge-cursor` into the build (`THIRD_PARTY_NOTICES.md`, D145
+    update). None has an independent audit. `cargo audit` and the licence
+    check pass with no exception; `scripts/audit-rust.sh` pins the one suite.
 - **OpenMLS 0.10.0-rc.1, voprf 0.6.0-pre.2, Rust 1.94.0 (2026-12-06, owner
   decision D144; no ABI, wire, stored-state, exporter, vector, server,
   migration or local schema change):** removes the second copy of
@@ -1422,7 +1545,55 @@ Stage 1. Every later change is listed here for the G25 reviewer.
   replace `Capabilities::new(None, …)` / `Capabilities::default()` with
   the explicit 0.9 lists, because their meaning changed in OpenMLS.
 
->>>>>>> crypto-openmls-0-10
+- **M6 service sign-in signer (2026-12-05, D139; no C ABI change, ABI stays
+  28; no payload, migration or local schema change; one new vector; moved
+  to ML-DSA-87 and version 2 by D145 on 2026-12-06):** the
+  phase-3 SDK needs a service-account device to answer a server sign-in
+  challenge, and the core had no raw-challenge signer (sdk.md §5). Added
+  `crypto/rust/src/service_auth.rs` and `MlsDevice::sign_service_challenge`.
+  - **Message.** `"veritra-service-auth-v2" | u16 len(challenge) | challenge
+    | u16 len(account_id) | account_id | u16 len(device_id) | device_id`
+    (big-endian lengths; challenge 16 to 256 bytes; ids 1 to 128 bytes; the
+    ids are this device's own, taken from the device, never from the caller).
+    Version 2 since D145 (2026-12-06); version 1 was the same layout under
+    `veritra-service-auth-v1`, signed with Ed25519, and is refused: no code
+    builds it, and its signature has the wrong length and label.
+  - **Key.** The device's MLS credential key, which the server holds from
+    the enrollment proof: ML-DSA-87 since D145 (2592-byte key, 4627-byte
+    deterministic signature, pure, empty context; was Ed25519). The prefix
+    cannot start an RFC 9420 SignContent, the enrollment proof, or any C7 or
+    L1 signing input, so the server cannot turn a challenge into any other
+    signature this key makes.
+  - **Surface.** A Rust method only, for `veritra_sdk` which links the core as
+    a library; not in the C ABI, so the app cannot call it (the ABI stays
+    29). Rust checks with `service_auth::verify`, which is
+    `device_sig::verify` (crate `ml-dsa`) after exact length checks; the
+    server checks with `serviceauth.Verify`, which is `devicesig.Verify`
+    (Go 1.27 `crypto/mldsa` since D146) after the same checks. The Ed25519-era caveat (Go's
+    `crypto/ed25519` is not strict) is gone with Ed25519: ML-DSA-87 has no
+    small-order or non-canonical key class to accept.
+  - **Vector.** `testing/vectors/service-auth-v2.json` (replaces v1):
+    seed 0x40..0x5f, the message, key and signature, and the same key's
+    signature over the v1 message, which both verifiers must refuse.
+    Written by its generator, `service_auth::tests::print_vector` in
+    `crypto/rust` (`cargo test --locked --lib
+    service_auth::tests::print_vector -- --ignored --nocapture`, the
+    printed JSON object kept), on 2026-12-06. Checked by
+    `service_auth::tests` and by the Go service-auth tests, where circl,
+    which shares no code with the Rust `ml-dsa` crate, derives the same
+    key from the seed and makes the same signature byte for byte.
+  - **Review.** Listed under "Required review surface" in
+    `docs/security-review.md` with the rest of the SDK (D139).
+  - **Residual (G25): a revoked bot device stays on its L1 list.** Only a
+    bot's own devices can sign its list, and a bot has one device, so
+    revoking it writes no list version. If the device's key was stolen, a
+    malicious server could later re-add a leaf with that key and every L1
+    gate (the app's and the SDK's `check_leaves`) would still accept it.
+    Today's mitigations: re-enrolment always makes a new service account
+    (new list), and the owner removes the old bot from the group. The real
+    fix is a list removal the owner can sign for a service account (an
+    owner-signed tombstone); it needs a design and the independent review.
+
 - **B6 call-group marker (2026-11-21, crypto ABI 28; no wire format the
   server parses, no server, migration, local schema, vector or dependency
   change):** closes the gap the ABI 22 entry below names. Design:
@@ -2767,10 +2938,10 @@ Stage 1. Every later change is listed here for the G25 reviewer.
   starts with the origin, so the two layouts never share bytes. The joiner
   pins the anchor and the D99 Welcome check applies to community joins.
   Layout and limits: [`C1-invite-format.md`](designs/C1-invite-format.md),
-  last section; vector `testing/vectors/invite-binding-v3.json` (Go builds
-  it; Dart checks it; the native engine verifies its signature). The Rust
-  tests still pin only the v2 vector (the domain); a Rust check of the v3
-  vector is optional. **Needs the independent crypto review before
+  last section; vector `testing/vectors/invite-binding-v3.json` (Go built
+  it until D145; since D145 the Rust generator `print_vector_v3` makes it,
+  because the ML-DSA-87 signature needs the engine's signer, and Rust, Go
+  and Dart check it). **Needs the independent crypto review before
   release.**
 - **C1 invitation binding v2, ABI 21 (ported 2026-11-09):** an
   allowlist entry only; no function, struct or length changed. The current

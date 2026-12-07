@@ -414,11 +414,12 @@ byte fields are standard base64; times are RFC 3339.
 | `PATCH /api/v1/service-accounts/{id}/status` | its owner, or an instance owner or admin; recent auth | `{"status":"suspended"\|"active"}` | 200 `{"account_id","status"}`; suspending ends its tokens; 404 `not_found` to any other person, the same as for an id that is no service account |
 | `DELETE /api/v1/service-accounts/{id}/devices/{device_id}` | its owner, or an instance owner or admin; recent auth | none | 204; revoked exactly as `DELETE /api/v1/devices/{id}` (event, MLS removals queued, sockets closed); 404 `not_found` to any other person, as above |
 
-The signed message is `"veritra-service-auth-v1"`, then the challenge, the
+The signed message is `"veritra-service-auth-v2"`, then the challenge, the
 account id and the device id, each after its length as a big-endian u16
 (docs/crypto.md, "M6 service sign-in signer"; vector
-`testing/vectors/service-auth-v1.json`), signed with the Ed25519 key the
-device enrolled as `signing_key`. A failed try spends the challenge.
+`testing/vectors/service-auth-v2.json`), signed with the ML-DSA-87 key the
+device enrolled as `signing_key` (D145: a 4627-byte signature; a v1 or
+Ed25519 answer is refused). A failed try spends the challenge.
 
 A device is issued at most 30 challenges a minute; past that, the route
 answers with the decoy shape and stores nothing, so asking for challenges
@@ -532,9 +533,19 @@ indexes. Across a non-additive migration there are two ways back, and only
 two: roll forward with a fixed release, or stop the server, restore the
 backup taken before the upgrade, and start the binary that wrote it, together.
 Migrations 0092 (device list table rebuilt), 0094 (invite codes hashed,
-column renamed) and 0097 (service accounts: enrollment reservations
+column renamed), 0097 (service accounts: enrollment reservations
 rebuilt; an older binary would also read a live service token as an
-unscoped session) are such contract steps: going back from a release that
+unscoped session), and 0098 and 0099 (D145: device-key, device-list,
+invite, recovery, device-link and MLS message tables rebuilt for
+post-quantum sizes; 0098 refuses a database with classical device keys)
+are such contract steps. When 0098 refuses (the server does not start and
+names the migration), the database still holds pre-D145 accounts: their
+classical keys cannot be converted, so there is no in-place upgrade. Stop,
+keep the backup, and either restore it with the previous release or start
+over with an empty database; every app must then start fresh too
+(`docs/demo.md`, section 1, describes the same reset for the demo). The
+refusal changes nothing, so retrying it with the same data fails the same
+way. Going back from a release that
 has any of them to one that does not is roll forward or restore, never a
 revert. The `database_schema_newer_than_binary` warning names what the older
 binary does not know; its `/readyz` passes regardless, so health checks do
@@ -847,8 +858,8 @@ Status as read from the code on 2026-10-31:
 
 | Piece | Post-quantum? | Where |
 |---|---|---|
-| Veritra server (Go 1.26) | Does not terminate TLS. `Serve` in `server/internal/app/app.go` runs plain `ListenAndServe` behind the proxy; HSTS is set only for a TLS request, which no shipped profile sends to it | n/a |
-| Server's outbound calls (Web Push, FCM, APNs) | Yes: no `CurvePreferences` set, so Go 1.26's defaults offer X25519MLKEM768 first | `server/internal/push` |
+| Veritra server (Go 1.27) | Does not terminate TLS. `Serve` in `server/internal/app/app.go` runs plain `ListenAndServe` behind the proxy; HSTS is set only for a TLS request, which no shipped profile sends to it | n/a |
+| Server's outbound calls (Web Push, FCM, APNs) | Yes: no `CurvePreferences` set, so Go's defaults (1.26 and 1.27) offer X25519MLKEM768 first | `server/internal/push` |
 | Compose: Caddy `2.11.4` | Yes, by default: X25519MLKEM768, X25519, P-256 when the Caddyfile sets no `curves` (from Caddy v2.10.0, `modules/caddytls/values.go`). The Caddyfile sets none | `deploy/caddy/Caddyfile` |
 | k3s: Traefik (v3.7.13 in k3s v1.34.12) | Yes, set explicitly: TLSOption `veritra` with X25519MLKEM768, X25519, CurveP256 and a TLS 1.2 floor, used by the IngressRoute | The owner's infra repository (`apps/veritra`) |
 | The app (Flutter 3.44 `dart:io`) | Not yet: its BoringSSL offers X25519, P-256, P-384 only (research note, not re-checked here), so app connections negotiate X25519 until a Flutter release with the newer BoringSSL | `mobile` |
@@ -1555,8 +1566,9 @@ write transaction, so concurrent requests cannot both take the last slot.
 | `INSTANCE_STORAGE_MIB` | volume × 0.9 / (backup keep + 3), at most 10,240; 3,686 on the 40 GiB PVC | 64-16,777,216 | encrypted attachments and backups on the instance | 507 `storage_quota_exceeded` |
 | `ACCOUNT_STORAGE_MIB` | 512, never above the instance limit | 16-1,048,576 | the same, per account, including the account's K1 automatic backup copies (migration 0079, owner decision 2026-11-11: backup space is shared per account). A replacement upload counts the copy it replaces for up to 24 hours, so keep room for two copies per device in use | 507 `storage_quota_exceeded` |
 | `ACCOUNT_BLOBS` | 10,000 | 100-1,000,000 | attachments and legacy backups per account (K1 copies are bounded by their two-per-device rule, not counted here) (each takes at least 4 KiB on disk) | 507 `storage_quota_exceeded` |
-| `DEVICES_PER_ACCOUNT` | 10 (the realtime hub allows 10 sockets per account) | 1-10 | active devices; also at most 3 open device links | 409 `device_limit_reached`, `device_link_limit_reached` |
+| `DEVICES_PER_ACCOUNT` | 4 (D146; was 10, the realtime hub's 10 sockets per account) | 1-10, and `CONVERSATION_MEMBERS` × `DEVICES_PER_ACCOUNT` at most 1,000 (the server refuses to start otherwise): each device is one MLS leaf, and 1,000 leaves is the largest group measured inside the 16 MiB commit and Welcome cap at the post-quantum suite | active devices; also at most 3 open device links | 409 `device_limit_reached`, `device_link_limit_reached` |
 | `CONVERSATION_MEMBERS` | 250 (was 100; step 1 of C8) | 2-1,000 | members of a group, a community and each of its channels | 409 `conversation_member_limit_reached` |
+| Channels per community (fixed, not a setting) | 128 (D146) | none | channels in one community, so one C7 `history_sync` naming every channel fits the 1 MiB envelope request | 409 `channel_limit_reached` |
 | `CONVERSATIONS_PER_ACCOUNT` | 1,000 | 10-10,000 | conversations an account belongs to | 409 `conversation_limit_reached` to that account; adding an account that is full answers 403 `forbidden`, as a block does |
 | `KEY_PACKAGE_CLAIMS_PER_TARGET` | 25 (half the 50 single-use key packages a device may hold) | 1-50 | key packages one account claims from one device of another account in 24 hours; claiming from its own devices is not limited | none: a claim skips a device over its limit, as it skips one with no package left (it stays listed, so a later claim or another member adds it); the skip is counted in `veritra_admission_rejections_total` |
 | `MLS_SELF_UPDATE_MINUTES` | 60 | 1-10,080 | update-only MLS commits (a device's periodic key refresh, adding and removing no one) per device and conversation; each moves the group to a new epoch | 429 `mls_self_update_limit` with `Retry-After`; the app drops that update and waits for the `Retry-After` (at least an hour). One update after a C4 leave notice the same device sent in the last hour passes once (it voids a cancelled leave, `docs/crypto.md`) |

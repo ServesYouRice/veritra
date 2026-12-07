@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 
 import 'native_state_round_trip.dart';
@@ -103,7 +104,7 @@ void main() {
               initialSessionHash: List<int>.filled(32, 0x99),
             );
         final originalProof = proof();
-        expect(originalProof.signature, hasLength(64));
+        expect(originalProof.signature, hasLength(deviceSignatureBytes));
         expect(originalProof.requestHash, hasLength(32));
         recipient = reopenFreshDevice(
           bindings,

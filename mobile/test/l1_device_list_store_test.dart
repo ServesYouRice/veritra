@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/storage/encrypted_database.dart';
 import 'package:private_messenger/storage/local_store.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 /// L1-3 local schema 26: pins move only forward, a conflict is sticky, the
 /// leaf verdicts replace a group's rows, and the tables arrive by upgrade.
@@ -20,7 +21,7 @@ DeviceListPin _pin(int version, {bool conflict = false}) => DeviceListPin(
       keys: [
         DeviceListKeyRow(
           deviceId: [1, 2],
-          signingKey: Uint8List(32)..[0] = 7,
+          signingKey: Uint8List(deviceSigningKeyBytes)..[0] = 7,
           addedVersion: 1,
           removedVersion: version > 1 ? version : 0,
         ),
@@ -31,7 +32,7 @@ ApprovalLeaf _leaf(String device, LeafVerdict verdict) => ApprovalLeaf(
       conversationId: 'conv_1',
       accountId: 'acct_b'.codeUnits,
       deviceId: device.codeUnits,
-      signingKey: Uint8List(32)..[0] = device.length,
+      signingKey: Uint8List(deviceSigningKeyBytes)..[0] = device.length,
       verdict: verdict,
       updatedAt: 1,
     );
@@ -179,7 +180,7 @@ void main() {
       keys: [
         DeviceListKeyRow(
           deviceId: [4],
-          signingKey: Uint8List(32)..[0] = 4,
+          signingKey: Uint8List(deviceSigningKeyBytes)..[0] = 4,
           addedVersion: 1,
           removedVersion: 0,
         ),

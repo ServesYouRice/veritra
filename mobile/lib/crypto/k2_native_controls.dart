@@ -12,7 +12,9 @@ class K2TransferId {
   }
 }
 
-/// The link context (protocol `veritra-device-link-v4`, ABI 18, L1-3).
+/// The link context (protocol `veritra-device-link-v4`, ABI 18, L1-3). The
+/// signing keys are the devices' ML-DSA-87 MLS keys, 2592 bytes (frame
+/// version 2, ABI 29).
 /// [sourceCommitment] is the existing device's commitment to its random,
 /// made when it created the link; [recipientRandom] is the new device's
 /// random, a native output of [K2NativeControls.k2ReceiveBegin] (pass zeros
@@ -43,9 +45,9 @@ class K2LinkContext {
     w.text(accountId, 128);
     w.fixed(nonce, 32);
     w.text(sourceDeviceId, 128);
-    w.fixed(sourceSigningKey, 32);
+    w.fixed(sourceSigningKey, deviceSigningKeyBytes);
     w.text(recipientDeviceId, 128);
-    w.fixed(recipientSigningKey, 32);
+    w.fixed(recipientSigningKey, deviceSigningKeyBytes);
     w.fixed(transferPublicKey, 32);
     w.fixed(sourceCommitment, 32);
     w.fixed(recipientRandom, 32);
@@ -132,7 +134,7 @@ class K2Status {
 
 class K2ProofResult {
   K2ProofResult._(_K2Reader r)
-      : signature = r.fixed(64),
+      : signature = r.fixed(deviceSignatureBytes),
         requestHash = r.fixed(32);
   final Uint8List signature, requestHash;
 }
@@ -335,7 +337,8 @@ extension K2NativeControls on NativeCryptoDevice {
 
 class _K2Writer {
   _K2Writer(this.operation) {
-    _out.add(const [80, 75, 50, 81, 1]);
+    // "PK2Q" and frame version 2 (ABI 29, D145).
+    _out.add(const [80, 75, 50, 81, 2]);
     _uint(operation, 2);
   }
   final int operation;
@@ -382,7 +385,7 @@ class _K2Writer {
 class _K2Reader {
   _K2Reader(this._bytes, int operation, {int maximum = 64 * 1024}) {
     if (_bytes.length > maximum ||
-        !_same(fixed(5), const [80, 75, 50, 82, 1]) ||
+        !_same(fixed(5), const [80, 75, 50, 82, 2]) ||
         u16() != operation) invalid();
   }
   final Uint8List _bytes;

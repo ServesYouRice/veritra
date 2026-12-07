@@ -4,6 +4,8 @@
 package main
 
 import (
+	"bytes"
+	"crypto/mldsa"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -116,6 +118,34 @@ func TestWaitReadySucceedsAgainstAHealthyServer(t *testing.T) {
 	}))
 	defer server.Close()
 	if err := waitReady([]string{"-base", server.URL, "-timeout", "5s"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The owner enrollment signs with an ML-DSA-87 key (D145): the proof must
+// verify under the key placed in the key package and sent as signing_key.
+func TestEnrollmentSignatureIsMLDSA87(t *testing.T) {
+	key, err := mldsa.GenerateKey(mldsa.MLDSA87())
+	if err != nil {
+		t.Fatal(err)
+	}
+	public := key.PublicKey().Bytes()
+	if len(public) != 2592 {
+		t.Fatalf("public key is %d bytes", len(public))
+	}
+	keyPackage := syntheticKeyPackage(public)
+	if !bytes.Contains(keyPackage, public) {
+		t.Fatal("key package does not carry the signing key")
+	}
+	proof := enrollmentProof([]byte("challenge"), public, keyPackage)
+	signature, err := key.SignDeterministic(proof, &mldsa.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(signature) != 4627 {
+		t.Fatalf("signature is %d bytes", len(signature))
+	}
+	if err := mldsa.Verify(key.PublicKey(), proof, signature, &mldsa.Options{}); err != nil {
 		t.Fatal(err)
 	}
 }

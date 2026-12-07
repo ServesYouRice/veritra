@@ -5,16 +5,21 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"private-messenger/server/internal/devicesig"
 )
 
 // The C7 body size rule against the step-2 vector's history_sync lengths and
 // the channel-body bounds (docs/designs/C7-channel-history.md, "Server").
 func TestC7BodySizeRule(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testing", "vectors", "c7-primitives-v1.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testing", "vectors", "c7-primitives-v2.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	var vector struct {
+		Inputs struct {
+			BodyPlaintext string `json:"body_plaintext_hex"`
+		} `json:"inputs"`
 		Outputs struct {
 			SealedBody string `json:"sealed_body_hex"`
 			Lengths    []struct {
@@ -51,28 +56,31 @@ func TestC7BodySizeRule(t *testing.T) {
 	if !sawOverCap {
 		t.Fatalf("vector has no entry above the %d-channel cap", c7MaxSyncChannels)
 	}
-	// The vector seals a short 32-byte plaintext (156 bytes): the framing is
-	// 124 bytes, as the rule assumes; real bodies pad VAP1 to 256-byte blocks.
-	if body := len(vector.Outputs.SealedBody) / 2; body-c7BodyFraming != 32 {
-		t.Fatalf("vector sealed body of %d bytes: framing is not %d", body, c7BodyFraming)
+	// The vector seals a short plaintext: the seal adds 60 bytes, and a real
+	// body's plaintext carries the sender's ML-DSA-87 signature beside the
+	// VAP1 padded to 256-byte blocks, so the framing is 60 + 4,627 (D145).
+	plain := len(vector.Inputs.BodyPlaintext) / 2
+	if body := len(vector.Outputs.SealedBody) / 2; plain == 0 || body-plain != 60 || c7BodyFraming != 60+devicesig.SignatureSize {
+		t.Fatalf("vector sealed body of %d bytes over %d: framing is not %d", body, plain, c7BodyFraming)
 	}
-	for _, n := range []int{124 + 256, 124 + 512, 65660} {
+	for _, n := range []int{c7BodyFraming + 256, c7BodyFraming + 512, c7BodyFraming + 65536} {
 		if !C7BodySizeValid(n, false) {
 			t.Fatalf("channel body %d refused", n)
 		}
 	}
-	for _, n := range []int{0, 124, 124 + 255, 124 + 257, 65660 + 256} {
+	for _, n := range []int{0, c7BodyFraming, c7BodyFraming + 255, c7BodyFraming + 257, c7BodyFraming + 65536 + 256, 124 + 256} {
 		if C7BodySizeValid(n, false) {
 			t.Fatalf("channel body %d accepted", n)
 		}
 	}
 	// A private group's history_sync (one channel) is exempt from the posting
 	// checks; a channel-sized body never is.
-	if !c7SyncOnlyBodySize(1592) || c7SyncOnlyBodySize(124+512) {
+	// One channel: P(1) + 4,687 + 5,308 = 10,763 (the vector's first length).
+	if !c7SyncOnlyBodySize(10763) || c7SyncOnlyBodySize(c7BodyFraming+512) || c7SyncOnlyBodySize(1592) {
 		t.Fatal("sync-only size rule")
 	}
-	// P(500) + 124 + 700*500: the largest history_sync body.
-	if !C7BodySizeValid(64512+124+350000, true) || C7BodySizeValid(64512+124+350000, false) {
+	// P(500) + 4,687 + 5,308*500: the largest history_sync body, 2,723,199.
+	if !C7BodySizeValid(64512+4687+5308*500, true) || C7BodySizeValid(64512+4687+5308*500, false) {
 		t.Fatal("largest history_sync body")
 	}
 }

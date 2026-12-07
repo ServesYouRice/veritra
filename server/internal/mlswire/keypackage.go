@@ -15,20 +15,26 @@ const (
 
 const (
 	protocolVersionMLS10 = 0x0001
-	// cipherSuiteX25519AES128Ed25519 is
-	// MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519, the only suite clients
-	// use (crypto/rust/src/mls.rs CIPHERSUITE) and the only one the server
-	// accepts for published key packages.
-	cipherSuiteX25519AES128Ed25519 = 0x0001
-	credentialTypeBasic            = 0x0001
-	leafNodeSourceKeyPackage       = 1
-	// For the suite above: X25519 HPKE keys, Ed25519 keys and signatures.
-	hpkePublicKeyBytes    = 32
-	signaturePublicBytes  = 32
-	signatureBytes        = 64
+	// cipherSuiteMLKEM1024MLDSA87 is
+	// MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87, the only suite clients use
+	// (crypto/rust/src/mls.rs CIPHERSUITE, owner decision D145) and the only
+	// one the server accepts for published key packages. Key packages of
+	// the classical suite 0x0001 that clients used before D145 are refused.
+	cipherSuiteMLKEM1024MLDSA87 = 0x0906
+	credentialTypeBasic         = 0x0001
+	leafNodeSourceKeyPackage    = 1
+	// For the suite above: ML-KEM-1024 HPKE keys (FIPS 203), ML-DSA-87
+	// keys and signatures (FIPS 204).
+	hpkePublicKeyBytes    = 1568
+	signaturePublicBytes  = 2592
+	signatureBytes        = 4627
 	lifetimeBytes         = 16 // not_before and not_after, uint64 each
 	capabilityListsInLeaf = 5  // versions, cipher_suites, extensions, proposals, credentials
 )
+
+// SignaturePublicKeyBytes is the size of a leaf signature key of the one
+// suite (an ML-DSA-87 public key), the key [LeafSignatureKey] returns.
+const SignaturePublicKeyBytes = signaturePublicBytes
 
 // ErrInvalidKeyPackage reports bytes that are not one well-formed KeyPackage.
 var ErrInvalidKeyPackage = errors.New("invalid MLS key package")
@@ -38,7 +44,7 @@ var ErrInvalidKeyPackage = errors.New("invalid MLS key package")
 // MlsDevice::create_key_package (crypto/rust/src/mls.rs) returns from
 // KeyPackage::tls_serialize_detached, with no MLSMessage wrapper.
 //
-// It checks the protocol version (mls10), the cipher suite (0x0001), the
+// It checks the protocol version (mls10), the cipher suite (0x0906), the
 // key and signature sizes of that suite, a basic credential with a
 // non-empty identity, a leaf node whose source is key_package with its
 // lifetime, well-formed extension lists without duplicate types, minimal
@@ -52,7 +58,7 @@ func ValidateKeyPackage(b []byte) error {
 		return ErrInvalidKeyPackage
 	}
 	r := reader{data: b, ok: true}
-	if r.uint16() != protocolVersionMLS10 || r.uint16() != cipherSuiteX25519AES128Ed25519 {
+	if r.uint16() != protocolVersionMLS10 || r.uint16() != cipherSuiteMLKEM1024MLDSA87 {
 		return ErrInvalidKeyPackage
 	}
 	if initKey := r.vector(); !r.ok || len(initKey) != hpkePublicKeyBytes {
@@ -71,8 +77,8 @@ func ValidateKeyPackage(b []byte) error {
 }
 
 // LeafSignatureKey returns the leaf node's signature public key of a key
-// package that [ValidateKeyPackage] accepts (the Ed25519 key the credential
-// signs with). The L1 key-package gate (bug-hunt Q-1, owner 2026-11-08)
+// package that [ValidateKeyPackage] accepts (the ML-DSA-87 key the
+// credential signs with). The L1 key-package gate (bug-hunt Q-1, owner 2026-11-08)
 // compares it with the key the account's signed device list names. It
 // verifies no signature.
 func LeafSignatureKey(b []byte) ([]byte, error) {

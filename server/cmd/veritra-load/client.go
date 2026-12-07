@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
@@ -16,6 +15,7 @@ import (
 	"net/url"
 	"time"
 
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/mlswire/mlswiretest"
 )
 
@@ -168,15 +168,16 @@ func (c *apiClient) enroll(ctx context.Context, reservePath, createPath, ip stri
 	if err := expect(c.json(ctx, http.MethodPost, reservePath, nil, ip, reserveBody, &reservation, headers)); err != nil {
 		return sessionResponse{}, fmt.Errorf("reserve enrollment: %w", err)
 	}
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	signer, err := newDeviceSigner()
 	if err != nil {
 		return sessionResponse{}, err
 	}
+	publicKey := signer.PublicKey()
 	keyPackage := mlswiretest.KeyPackage()
 	createBody["device_key_package"] = keyPackage
 	createBody["enrollment_reservation_id"] = reservation.ID
-	createBody["signing_key"] = []byte(publicKey)
-	createBody["challenge_signature"] = ed25519.Sign(privateKey, enrollmentProof(reservation.Challenge, publicKey, keyPackage))
+	createBody["signing_key"] = publicKey
+	createBody["challenge_signature"] = signer.Sign(enrollmentProof(reservation.Challenge, publicKey, keyPackage))
 	var session sessionResponse
 	if err := expect(c.json(ctx, http.MethodPost, createPath, nil, ip, createBody, &session, headers)); err != nil {
 		return sessionResponse{}, fmt.Errorf("create account: %w", err)
@@ -223,10 +224,11 @@ func (c *apiClient) linkDevice(ctx context.Context, owner *device, ip, name stri
 	if err := expect(c.json(ctx, http.MethodPost, "/api/v1/device-links/claim-enrollment", nil, ip, map[string]any{"code": created.DeviceLink.Code}, &reservation, nil)); err != nil {
 		return sessionResponse{}, fmt.Errorf("reserve link enrollment: %w", err)
 	}
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	signer, err := newDeviceSigner()
 	if err != nil {
 		return sessionResponse{}, err
 	}
+	publicKey := signer.PublicKey()
 	keyPackage := mlswiretest.KeyPackage()
 	transcript, err := random(sha256.Size)
 	if err != nil {
@@ -245,8 +247,8 @@ func (c *apiClient) linkDevice(ctx context.Context, owner *device, ip, name stri
 	}
 	status, err = c.json(ctx, http.MethodPost, "/api/v1/device-links/claim", nil, ip, map[string]any{
 		"code": created.DeviceLink.Code, "device_name": name, "enrollment_reservation_id": reservation.ID,
-		"device_key_package": keyPackage, "signing_key": []byte(publicKey),
-		"challenge_signature": ed25519.Sign(privateKey, enrollmentProof(reservation.Challenge, publicKey, keyPackage)),
+		"device_key_package": keyPackage, "signing_key": publicKey,
+		"challenge_signature": signer.Sign(enrollmentProof(reservation.Challenge, publicKey, keyPackage)),
 		"transcript_hash":     transcript, "claim_tag": claimTag,
 	}, &claimed, nil)
 	if err := expect(status, err, http.StatusAccepted); err != nil {
@@ -269,6 +271,15 @@ func (c *apiClient) linkDevice(ctx context.Context, owner *device, ip, name stri
 		return sessionResponse{}, errors.New("collect linked session: response lacks a new device session")
 	}
 	return session, nil
+}
+
+// newDeviceSigner makes a fresh ML-DSA-87 device signing key (D145).
+func newDeviceSigner() (devicesig.Signer, error) {
+	var seed [devicesig.SeedSize]byte
+	if _, err := rand.Read(seed[:]); err != nil {
+		return devicesig.Signer{}, err
+	}
+	return devicesig.NewSigner(seed), nil
 }
 
 // enrollmentProof mirrors the server's veritra-enrollment-proof-v1 message.

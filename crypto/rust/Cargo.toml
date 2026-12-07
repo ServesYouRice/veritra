@@ -19,10 +19,15 @@ ed25519-dalek = "=3.0.0"
 # OpenMLS 0.10 and voprf 0.6 release candidates (owner decision D144,
 # 2026-12-06): they drop curve25519-dalek 4 (RUSTSEC-2026-0620). Replace them
 # with the stable releases when those ship.
-openmls = { version = "=0.10.0-rc.1", default-features = false }
-openmls_basic_credential = "=0.7.0-rc.1"
-openmls_rust_crypto = "=0.7.0-rc.1"
-openmls_traits = "=0.7.0-rc.1"
+# D145: the MLS credential key is ML-DSA-87. `device_sig` verifies the
+# signatures that key makes outside MLS (L1, C7, leave proofs, enrollment)
+# with the same crate OpenMLS uses (`openmls_rust_crypto` feature
+# `draft-ietf-mls-pq-ciphersuites`); the direct pin adds no crate.
+ml-dsa = "=0.1.2"
+openmls = { version = "=0.10.0-rc.1", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_basic_credential = { version = "=0.7.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_rust_crypto = { version = "=0.7.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls_traits = { version = "=0.7.0-rc.1", features = ["draft-ietf-mls-pq-ciphersuites"] }
 # L2-3 (D123): the token client (RFC 9497 POPRF) and its OS randomness.
 # voprf 0.6 takes rand_core 0.10 generators; the OS generator is getrandom's
 # `SysRng`. Both are already in the graph (rand 0.10, crypto-bigint 0.7) with
@@ -30,7 +35,7 @@ openmls_traits = "=0.7.0-rc.1"
 getrandom = { version = "=0.4.3", default-features = false, features = ["sys_rng"] }
 rand_core = { version = "=0.10.1", default-features = false }
 sha2 = "=0.11.1"
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 tls_codec = "=0.5.0"
 voprf = { version = "=0.6.0-pre.2", default-features = false, features = ["ristretto255-ciphersuite"] }
 # L2-3 designated-verifier franking (owner-approved 2026-11-12): raw X25519
@@ -38,3 +43,19 @@ voprf = { version = "=0.6.0-pre.2", default-features = false, features = ["ristr
 # `static_secrets` is an empty feature flag of the same crate that exposes
 # `StaticSecret` (no new code is pulled in).
 x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets", "zeroize"] }
+
+# ML-DSA-87 and ML-KEM-1024 (D145) are slow without optimisation: a debug
+# test run signs and verifies thousands of times. Optimise these crates in
+# every profile so `cargo test` stays usable; the code is the same.
+[profile.dev.package.ml-dsa]
+opt-level = 3
+[profile.dev.package.ml-kem]
+opt-level = 3
+[profile.dev.package.module-lattice]
+opt-level = 3
+[profile.dev.package.sha3]
+opt-level = 3
+[profile.dev.package.keccak]
+opt-level = 3
+[profile.dev.package.shake]
+opt-level = 3

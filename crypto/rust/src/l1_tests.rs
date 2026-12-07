@@ -1,16 +1,18 @@
 use super::*;
 use crate::recovery;
 use ed25519_dalek::{Signer as _, SigningKey};
+use openmls_basic_credential::SignatureKeyPair;
+use openmls_traits::signatures::Signer as _;
 use serde_json::{json, Value};
 
-/// `testing/vectors/l1-device-list-v1.json`: the shared known-answer vector
-/// for the approved-device list. Rust checks all of it; the Go server tests
+/// `testing/vectors/l1-device-list-v3.json`: the shared known-answer vector
+/// for the approved-device list, format 3 (D145: ML-DSA-87 device keys). Rust checks all of it; the Go server tests
 /// (`server/internal/httpapi/vdl1_vector_test.go`) check it with an
 /// independent reimplementation; Dart checks it through the native calls
 /// (`mobile/test/l1_device_list_native_test.dart`). Every signing seed is a
 /// fixed test value, so the file regenerates byte for byte:
 /// `cargo test --lib l1::tests::print_vector -- --ignored --nocapture`.
-const VECTOR: &str = include_str!("../../../testing/vectors/l1-device-list-v1.json");
+const VECTOR: &str = include_str!("../../../testing/vectors/l1-device-list-v3.json");
 
 const ACCOUNT: &[u8] = b"acct_00112233445566778899aabbccddeeff";
 const OTHER_ACCOUNT: &[u8] = b"acct_ffeeddccbbaa99887766554433221100";
@@ -35,19 +37,25 @@ fn unhex(value: &Value) -> Vec<u8> {
 #[derive(Clone)]
 struct Actor {
     id: &'static [u8],
-    key: SigningKey,
+    /// The device's ML-DSA-87 seed (`[seed; 32]`).
+    seed: u8,
 }
 
 impl Actor {
     fn new(id: &'static [u8], seed: u8) -> Self {
-        Self {
-            id,
-            key: SigningKey::from_bytes(&[seed; 32]),
-        }
+        Self { id, seed }
     }
 
-    fn public(&self) -> [u8; 32] {
-        self.key.verifying_key().to_bytes()
+    fn key(&self) -> SignatureKeyPair {
+        crate::device_sig::signer_from_seed(&[self.seed; 32])
+    }
+
+    fn sign(&self, message: &[u8]) -> Vec<u8> {
+        self.key().sign(message).unwrap()
+    }
+
+    fn public(&self) -> [u8; SIGNING_KEY_BYTES] {
+        self.key().public().try_into().unwrap()
     }
 
     fn pair(&self) -> Pair {
@@ -108,9 +116,18 @@ fn body_of(
     }
 }
 
-fn sign_with(body_bytes: &[u8], signer: &Signer, key: &SigningKey) -> Vec<u8> {
+/// The key that signs: a device's ML-DSA-87 key or a recovery Ed25519 key.
+enum Key<'a> {
+    Device(&'a Actor),
+    Recovery(&'a SigningKey),
+}
+
+fn sign_with(body_bytes: &[u8], signer: &Signer, key: Key<'_>) -> Vec<u8> {
     let message = signed_message(body_bytes, signer).unwrap();
-    let signature = key.sign(&message).to_bytes();
+    let signature = match key {
+        Key::Device(actor) => actor.sign(&message),
+        Key::Recovery(key) => key.sign(&message).to_bytes().to_vec(),
+    };
     assemble_statement(body_bytes, signer, &signature).unwrap()
 }
 
@@ -118,14 +135,18 @@ fn by_device(body: &Body, actor: &Actor) -> Vec<u8> {
     sign_with(
         &encode_body(body).unwrap(),
         &Signer::Device(actor.id.to_vec()),
-        &actor.key,
+        Key::Device(actor),
     )
 }
 
 fn by_recovery(body: &Body, entropy: &[u8]) -> Vec<u8> {
     let seed = recovery::list_seed(entropy).unwrap();
     let key = SigningKey::from_bytes(seed.as_slice().try_into().unwrap());
-    sign_with(&encode_body(body).unwrap(), &Signer::Recovery, &key)
+    sign_with(
+        &encode_body(body).unwrap(),
+        &Signer::Recovery,
+        Key::Recovery(&key),
+    )
 }
 
 fn parsed(bytes: &[u8]) -> Statement {
@@ -139,7 +160,7 @@ fn raw_body(
     version: u64,
     prev_hash: [u8; 32],
     change: u8,
-    entries: &[(&[u8], [u8; 32])],
+    entries: &[(&[u8], [u8; SIGNING_KEY_BYTES])],
     has_recovery: u8,
     recovery_key: Option<[u8; 32]>,
     format: u8,
@@ -162,15 +183,17 @@ fn raw_body(
     if let Some(key) = recovery_key {
         out.extend_from_slice(&key);
     }
+    // No franking keys.
+    out.push(0);
     out
 }
 
-fn raw_statement(body: &[u8], kind: u8, id: &[u8], signature: [u8; 64]) -> Vec<u8> {
+fn raw_statement(body: &[u8], kind: u8, id: &[u8], signature: &[u8]) -> Vec<u8> {
     let mut out = body.to_vec();
     out.push(kind);
     out.extend_from_slice(&(id.len() as u16).to_be_bytes());
     out.extend_from_slice(id);
-    out.extend_from_slice(&signature);
+    out.extend_from_slice(signature);
     out
 }
 
@@ -179,19 +202,6 @@ const IDENTITY_POINT: [u8; 32] = {
     key[0] = 1;
     key
 };
-
-/// A 32-byte value that is not the encoding of any curve point.
-fn invalid_point() -> [u8; 32] {
-    (0u8..=255)
-        .map(|first| {
-            let mut key = [0x07u8; 32];
-            key[0] = first;
-            key[31] = 0x3f;
-            key
-        })
-        .find(|key| VerifyingKey::from_bytes(key).is_err())
-        .expect("some value is not a point")
-}
 
 struct Chain {
     statements: Vec<Vec<u8>>,
@@ -458,16 +468,17 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
     let rk2 = list_public(&SECOND_ENTROPY);
     let t = 1_700_000_000_000u64;
     let key = |actor: &Actor| (actor.id, actor.public());
-    let sig = [0xA5u8; 64];
+    let sig = vec![0xA5u8; DEVICE_SIGNATURE_BYTES];
+    let recovery_sig = [0xA5u8; RECOVERY_SIGNATURE_BYTES];
     let mut cases: Vec<Refused> = Vec::new();
 
     // ---- malformed -------------------------------------------------------
-    let good = |change: u8| raw_body(ACCOUNT, 1, [0; 32], change, &[key(&cast.a)], 0, None, 1);
+    let good = |change: u8| raw_body(ACCOUNT, 1, [0; 32], change, &[key(&cast.a)], 0, None, 3);
     let malformed = |name: &'static str, body: Vec<u8>| {
         refusal(
             name,
             None,
-            raw_statement(&body, 1, cast.a.id, sig),
+            raw_statement(&body, 1, cast.a.id, &sig),
             &[],
             L1Error::Malformed,
         )
@@ -475,55 +486,63 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
     let mut bad_magic = good(1);
     bad_magic[0] = b'X';
     cases.push(malformed("bad magic", bad_magic));
+    // Formats 1 and 2 (Ed25519 device keys) are refused since D145; the
+    // body is otherwise a valid format-3 genesis.
+    cases.push(malformed(
+        "format 1",
+        raw_body(ACCOUNT, 1, [0; 32], 1, &[key(&cast.a)], 0, None, 1),
+    ));
     cases.push(malformed(
         "format 2",
         raw_body(ACCOUNT, 1, [0; 32], 1, &[key(&cast.a)], 0, None, 2),
     ));
     cases.push(malformed(
+        "format 4",
+        raw_body(ACCOUNT, 1, [0; 32], 1, &[key(&cast.a)], 0, None, 4),
+    ));
+    cases.push(malformed(
         "version 0",
-        raw_body(ACCOUNT, 0, [0; 32], 1, &[key(&cast.a)], 0, None, 1),
+        raw_body(ACCOUNT, 0, [0; 32], 1, &[key(&cast.a)], 0, None, 3),
     ));
     cases.push(malformed(
         "unknown change 7",
-        raw_body(ACCOUNT, 1, [0; 32], 7, &[key(&cast.a)], 0, None, 1),
+        raw_body(ACCOUNT, 1, [0; 32], 7, &[key(&cast.a)], 0, None, 3),
     ));
     cases.push(malformed(
         "unknown change 0",
-        raw_body(ACCOUNT, 1, [0; 32], 0, &[key(&cast.a)], 0, None, 1),
+        raw_body(ACCOUNT, 1, [0; 32], 0, &[key(&cast.a)], 0, None, 3),
     ));
     cases.push(malformed(
         "genesis with a prev_hash",
-        raw_body(ACCOUNT, 1, [9; 32], 1, &[key(&cast.a)], 0, None, 1),
+        raw_body(ACCOUNT, 1, [9; 32], 1, &[key(&cast.a)], 0, None, 3),
     ));
     cases.push(malformed(
         "genesis at version 2",
-        raw_body(ACCOUNT, 2, [0; 32], 1, &[key(&cast.a)], 0, None, 1),
+        raw_body(ACCOUNT, 2, [0; 32], 1, &[key(&cast.a)], 0, None, 3),
     ));
     cases.push(malformed(
         "add at version 1",
-        raw_body(ACCOUNT, 1, [0; 32], 2, &[key(&cast.a)], 0, None, 1),
+        raw_body(ACCOUNT, 1, [0; 32], 2, &[key(&cast.a)], 0, None, 3),
     ));
     cases.push(malformed(
         "no entries",
-        raw_body(ACCOUNT, 1, [0; 32], 1, &[], 0, None, 1),
+        raw_body(ACCOUNT, 1, [0; 32], 1, &[], 0, None, 3),
     ));
-    let seventeen: Vec<(Vec<u8>, [u8; 32])> = (0..17u8)
+    let seventeen: Vec<(Vec<u8>, [u8; SIGNING_KEY_BYTES])> = (0..17u8)
         .map(|i| {
             (
                 format!("dev_{i:02}").into_bytes(),
-                SigningKey::from_bytes(&[i + 1; 32])
-                    .verifying_key()
-                    .to_bytes(),
+                Actor::new(b"", i + 1).public(),
             )
         })
         .collect();
-    let seventeen_refs: Vec<(&[u8], [u8; 32])> = seventeen
+    let seventeen_refs: Vec<(&[u8], [u8; SIGNING_KEY_BYTES])> = seventeen
         .iter()
         .map(|(id, key)| (id.as_slice(), *key))
         .collect();
     cases.push(malformed(
         "17 entries",
-        raw_body(ACCOUNT, 1, [0; 32], 6, &seventeen_refs, 0, None, 1),
+        raw_body(ACCOUNT, 1, [0; 32], 6, &seventeen_refs, 0, None, 3),
     ));
     cases.push(malformed(
         "entries not sorted",
@@ -535,7 +554,7 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
             &[key(&cast.b), key(&cast.a)],
             0,
             None,
-            1,
+            3,
         ),
     ));
     cases.push(malformed(
@@ -548,7 +567,7 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
             &[(cast.a.id, cast.a.public()), (cast.a.id, cast.b.public())],
             0,
             None,
-            1,
+            3,
         ),
     ));
     cases.push(malformed(
@@ -561,7 +580,7 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
             &[(cast.a.id, cast.a.public()), (cast.b.id, cast.a.public())],
             0,
             None,
-            1,
+            3,
         ),
     ));
     cases.push(malformed(
@@ -574,12 +593,12 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
             &[(&b""[..], cast.a.public())],
             0,
             None,
-            1,
+            3,
         ),
     ));
     cases.push(malformed(
         "empty account id",
-        raw_body(b"", 1, [0; 32], 1, &[key(&cast.a)], 0, None, 1),
+        raw_body(b"", 1, [0; 32], 1, &[key(&cast.a)], 0, None, 3),
     ));
     let long_id = [b'd'; 129];
     cases.push(malformed(
@@ -592,43 +611,19 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
             &[(&long_id[..], cast.a.public())],
             0,
             None,
-            1,
+            3,
         ),
     ));
     cases.push(malformed(
         "has_recovery 2",
-        raw_body(ACCOUNT, 1, [0; 32], 1, &[key(&cast.a)], 2, Some(rk1), 1),
+        raw_body(ACCOUNT, 1, [0; 32], 1, &[key(&cast.a)], 2, Some(rk1), 3),
     ));
     cases.push(malformed(
         "has_recovery 1 without a key",
-        raw_body(ACCOUNT, 1, [0; 32], 1, &[key(&cast.a)], 1, None, 1),
+        raw_body(ACCOUNT, 1, [0; 32], 1, &[key(&cast.a)], 1, None, 3),
     ));
-    cases.push(malformed(
-        "small-order signing key",
-        raw_body(
-            ACCOUNT,
-            1,
-            [0; 32],
-            1,
-            &[(cast.a.id, IDENTITY_POINT)],
-            0,
-            None,
-            1,
-        ),
-    ));
-    cases.push(malformed(
-        "signing key that is not a point",
-        raw_body(
-            ACCOUNT,
-            1,
-            [0; 32],
-            1,
-            &[(cast.a.id, invalid_point())],
-            0,
-            None,
-            1,
-        ),
-    ));
+    // A device key is ML-DSA-87: every 2592-byte encoding is a key, so
+    // format 3 has no device-key point check (formats 1 and 2 had two cases).
     cases.push(malformed(
         "small-order recovery key",
         raw_body(
@@ -639,7 +634,7 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
             &[key(&cast.a)],
             1,
             Some(IDENTITY_POINT),
-            1,
+            3,
         ),
     ));
     // Whole-statement shape.
@@ -661,7 +656,7 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
         L1Error::Malformed,
     ));
     cases.push(refusal(
-        "statement over 4096 bytes",
+        "statement over MAX_STATEMENT_BYTES",
         None,
         {
             let mut long = v1.clone();
@@ -675,21 +670,21 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
     cases.push(refusal(
         "signer kind 3",
         None,
-        raw_statement(&body1, 3, cast.a.id, sig),
+        raw_statement(&body1, 3, cast.a.id, &sig),
         &[],
         L1Error::Malformed,
     ));
     cases.push(refusal(
         "recovery signer with a device id",
         None,
-        raw_statement(&body1, 2, cast.a.id, sig),
+        raw_statement(&body1, 2, cast.a.id, &recovery_sig),
         &[],
         L1Error::Malformed,
     ));
     cases.push(refusal(
         "device signer with no id",
         None,
-        raw_statement(&body1, 1, b"", sig),
+        raw_statement(&body1, 1, b"", &sig),
         &[],
         L1Error::Malformed,
     ));
@@ -921,7 +916,7 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
     ));
     let b_new_key = Actor {
         id: cast.b.id,
-        key: SigningKey::from_bytes(&[0x77; 32]),
+        seed: 0x77,
     };
     cases.push(refusal(
         "add of a removed device id with a new key (no return)",
@@ -941,7 +936,7 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
     ));
     let b_new_id = Actor {
         id: b"dev_b9b9b9b9b9b9b9b9",
-        key: cast.b.key.clone(),
+        seed: cast.b.seed,
     };
     cases.push(refusal(
         "add of a removed key under a new device id (no return)",
@@ -1182,18 +1177,18 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
         L1Error::Signature,
     ));
     cases.push(refusal(
-        "signature r bit flipped",
+        "signature commitment hash bit flipped",
         Some(p2),
-        flip(honest_add.clone(), 64),
+        flip(honest_add.clone(), DEVICE_SIGNATURE_BYTES),
         &hist_p2,
         L1Error::Signature,
     ));
-    // S + L: the same signature with its scalar made non-canonical.
+    // The ML-DSA hint counts (the last bytes) out of range: the signature
+    // does not decode, the analogue of a non-canonical Ed25519 scalar.
     let mut malleated = honest_add.clone();
-    let s_at = malleated.len() - 32;
-    add_group_order(&mut malleated[s_at..]);
+    *malleated.last_mut().unwrap() = 0xff;
     cases.push(refusal(
-        "signature scalar not reduced (S + L)",
+        "signature hint encoding not canonical",
         Some(p2),
         malleated,
         &hist_p2,
@@ -1212,7 +1207,7 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
             ))
             .unwrap(),
             &Signer::Device(cast.a.id.to_vec()),
-            &cast.b.key,
+            Key::Device(&cast.b),
         ),
         &hist_p2,
         L1Error::Signature,
@@ -1224,7 +1219,7 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
             let mut bytes = honest_add.clone();
             // The signer id sits after the body, the kind byte and its length;
             // its last character becomes one no device has.
-            let at = bytes.len() - 64 - 1;
+            let at = bytes.len() - DEVICE_SIGNATURE_BYTES - 1;
             bytes[at] = b'z';
             bytes
         },
@@ -1244,22 +1239,24 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
             ))
             .unwrap();
             let message = signed_message(&body, &Signer::Recovery).unwrap();
-            let signature = cast.a.key.sign(&message).to_bytes();
+            let signature = cast.a.sign(&message);
             assemble_statement(&body, &Signer::Device(cast.a.id.to_vec()), &signature).unwrap()
         },
         &hist_p2,
         L1Error::Signature,
     ));
+    // A device key's signature is ML-DSA-87 and cannot stand in a recovery
+    // statement, whose signature is a 64-byte Ed25519 one.
     cases.push(refusal(
-        "recovery statement signed by a device key",
+        "recovery statement carrying a device-key signature",
         Some(p5),
-        sign_with(
-            &encode_body(&with(Change::Recovery, 6, &s5, &[&cast.d], Some(rk1))).unwrap(),
-            &Signer::Recovery,
-            &cast.a.key,
-        ),
+        {
+            let body = encode_body(&with(Change::Recovery, 6, &s5, &[&cast.d], Some(rk1))).unwrap();
+            let message = signed_message(&body, &Signer::Recovery).unwrap();
+            raw_statement(&body, 2, b"", &cast.a.sign(&message))
+        },
         &hist_p5,
-        L1Error::Signature,
+        L1Error::Malformed,
     ));
     cases.push(refusal(
         "recovery statement signed by the wrong recovery key",
@@ -1296,7 +1293,7 @@ fn refused_cases(cast: &Cast, a: &Chain) -> Vec<Refused> {
             message.push(1);
             message.extend_from_slice(&(cast.a.id.len() as u16).to_be_bytes());
             message.extend_from_slice(cast.a.id);
-            let signature = cast.a.key.sign(&message).to_bytes();
+            let signature = cast.a.sign(&message);
             assemble_statement(&body, &Signer::Device(cast.a.id.to_vec()), &signature).unwrap()
         },
         &[],
@@ -1426,8 +1423,8 @@ fn compute() -> Value {
         })
         .collect();
     json!({
-        "version": 1,
-        "description": "L1 approved-device list (docs/designs/L1-approved-device-list.md, step L1-1, ABI 14): VDL1 statements, the signature and hash labels, two valid chains (every change kind), single-fault refusals and Ed25519 edge cases. Every signing seed is a fixed test value. Checked by crypto/rust/src/l1_tests.rs, server/internal/httpapi/vdl1_vector_test.go and mobile/test/l1_device_list_native_test.dart. Changing any value is a protocol change. Regenerate: cargo test --lib l1::tests::print_vector -- --ignored --nocapture.",
+        "version": 3,
+        "description": "L1 approved-device list, format 3 (docs/designs/L1-approved-device-list.md, step L1-1; D145, ABI 29: ML-DSA-87 device keys and signatures, the recovery key stays Ed25519): VDL1 statements, the signature and hash labels, two valid chains (every change kind), single-fault refusals and Ed25519 edge cases for the recovery signer. Every signing seed is a fixed test value (ML-DSA-87 seeds; signing is deterministic). Checked by crypto/rust/src/l1_tests.rs, server/internal/httpapi/vdl1_vector_test.go, server/internal/devicelist and mobile/test/l1_device_list_native_test.dart. Changing any value is a protocol change. Regenerate: cargo test --lib l1::tests::print_vector -- --ignored --nocapture.",
         "labels": {
             "signature": String::from_utf8(LABEL_SIG.to_vec()).unwrap(),
             "hash": String::from_utf8(LABEL_HASH.to_vec()).unwrap(),

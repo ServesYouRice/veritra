@@ -161,3 +161,20 @@ class TestNativeCryptoService extends NativeCryptoService {
     return credential;
   }
 }
+
+/// A valid Ed25519 public key for a recovery-key slot that is listed but
+/// never used to sign: the public keys of RFC 8032 section 7.1, tests 1 to 3
+/// ([index] 0 to 2). The recovery key stays Ed25519 under D145 and must be a
+/// canonical, non-small-order point; a device key (ML-DSA-87) is not one.
+Uint8List rfc8032PublicKey(int index) {
+  const keys = [
+    'd75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a',
+    '3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c',
+    'fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025',
+  ];
+  final text = keys[index];
+  return Uint8List.fromList([
+    for (var i = 0; i < text.length; i += 2)
+      int.parse(text.substring(i, i + 2), radix: 16),
+  ]);
+}

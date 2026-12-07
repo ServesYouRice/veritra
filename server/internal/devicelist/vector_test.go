@@ -12,13 +12,12 @@ import (
 )
 
 // These tests run the production parse and check over the shared vector of
-// L1-1 (crypto core), testing/vectors/l1-device-list-v1.json: both valid chains
-// step by step, every single-fault refusal with the class the vector names
-// (malformed, chain, rule, signature), and the Ed25519 edge cases (the server
-// may be laxer than a client, never stricter).
-//
-// The vector belongs to L1-1. Until that branch is merged the file is absent
-// and these tests skip; once it is present they must pass.
+// L1-1 (crypto core) in format 3 (D145: ML-DSA-87 device keys),
+// testing/vectors/l1-device-list-v3.json: both valid chains step by step,
+// every single-fault refusal with the class the vector names (malformed,
+// chain, rule, signature), and the Ed25519 edge cases of the recovery signer
+// (the server may be laxer than a client, never stricter). A missing vector
+// fails.
 
 type vectorFile struct {
 	Outputs struct {
@@ -57,10 +56,7 @@ type vectorFile struct {
 
 func loadVector(t *testing.T) vectorFile {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testing", "vectors", "l1-device-list-v1.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		t.Skip("testing/vectors/l1-device-list-v1.json is not in this tree yet (it ships with L1-1)")
-	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testing", "vectors", "l1-device-list-v3.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

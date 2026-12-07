@@ -65,25 +65,33 @@ const STATE_KEY_BYTES: usize = 32;
 /// Largest format 2/3 blob the migration reads (the ABI-9 restore bound).
 const MAX_LEGACY_STATE_BYTES: usize = 32 * 1024 * 1024;
 /// Largest change set pm_crypto_device_seal_changes returns. A full set
-/// after migration holds every record, so it is above one record's cap.
-const MAX_CHANGE_SET_BYTES: usize = 128 * 1024 * 1024;
+/// after migration holds every record, so it is above one record's cap
+/// (twice the 128 MiB group cap since D145; it was 128 MiB).
+const MAX_CHANGE_SET_BYTES: usize = 256 * 1024 * 1024;
 const MAX_CHALLENGE_BYTES: usize = 4096;
 const MAX_KEY_PACKAGE_BYTES: usize = 48 * 1024;
-const MAX_HANDSHAKE_BYTES: usize = 4 * 1024 * 1024;
+/// Largest commit or Welcome (D145; 4 MiB with the Ed25519 suite): a
+/// 1,000-leaf group's Welcome is about 8.9 MB and a 256-change commit about
+/// 4.2 MB (`tests/d145_pq_sizes.rs`). The server takes the same
+/// (`server/internal/storage/mls_group_store.go`).
+const MAX_HANDSHAKE_BYTES: usize = 16 * 1024 * 1024;
 /// Largest application plaintext pm_crypto_group_encrypt accepts.
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 /// Largest MLS application ciphertext pm_crypto_group_decrypt accepts. The
 /// margin covers padding to 256 bytes, the framing (group id of at most 128
-/// bytes, epoch, encrypted sender data), the AEAD tag, the Ed25519 signature
-/// and the length prefixes; a MAX_MESSAGE_BYTES plaintext needs 312 bytes of
-/// it with an 8-byte group id (tested). Encrypt refuses output above it, so every successful
+/// bytes, epoch, encrypted sender data), the AEAD tag, the ML-DSA-87
+/// signature (4627 bytes since D145) and the length prefixes. Measured
+/// overhead: 4924 to 4927 bytes for 1 byte to 16 KiB of plaintext
+/// (`tests/d145_pq_sizes.rs`; 312 with the Ed25519 suite), so 8 KiB leaves
+/// about 3 KiB spare. Encrypt refuses output above it, so every successful
 /// encrypt can be decrypted.
-const MAX_CIPHERTEXT_BYTES: usize = MAX_MESSAGE_BYTES + 4096;
+const MAX_CIPHERTEXT_BYTES: usize = MAX_MESSAGE_BYTES + 8192;
 const ATTACHMENT_KEY_BYTES: usize = 32;
 const MEMBERSHIP_CHANGES_VERSION: u8 = 1;
 /// ABI 14 (L1): every add also carries the signature key its key package
-/// must hold.
-const MEMBERSHIP_CHANGES_VERSION_KEYED: u8 = 2;
+/// must hold. Version 3 (D145, ABI 29): the key is the 2592-byte ML-DSA-87
+/// key; version 2 (a 32-byte Ed25519 key) is refused.
+const MEMBERSHIP_CHANGES_VERSION_KEYED: u8 = 3;
 const MAX_MEMBERSHIP_CHANGES: usize = 256;
 const ATTACHMENT_NONCE_PREFIX_BYTES: usize = 8;
 
@@ -479,7 +487,8 @@ pub unsafe extern "C" fn pm_crypto_buffer_free(buffer: PmOwnedBuffer) {
     drop(secret);
 }
 
-/// Returns the public Ed25519 key used by the MLS credential.
+/// Returns the public key of the MLS credential: since D145 (ABI 29) the
+/// 2592-byte ML-DSA-87 key (`crate::device_sig`).
 ///
 /// # Safety
 /// `handle` must be live and `out` must point to writable buffer storage.
@@ -1243,15 +1252,16 @@ pub unsafe extern "C" fn pm_crypto_group_add_member(
 /// [`pm_crypto_group_stage_commit`]:
 ///
 /// ```text
-/// version:u8 (=1 or 2) add_count:u16 { kp_len:u32 kp account_len:u16 account
-///   device_len:u16 device [signing_key:32, version 2 only] }*
+/// version:u8 (=1 or 3) add_count:u16 { kp_len:u32 kp account_len:u16 account
+///   device_len:u16 device [signing_key:2592, version 3 only] }*
 ///   remove_count:u16 { account_len:u16 account device_len:u16 device }*
 /// ```
 ///
 /// All integers are big-endian. Trailing bytes are rejected. Version 2 (ABI
-/// 14, L1) adds the signature key each key package must hold: a key package
-/// with another leaf signature key is refused. Version 1 stays readable
-/// until L1-3 moves every sender to version 2.
+/// 14, L1) added the signature key each key package must hold: a key package
+/// with another leaf signature key is refused. Version 3 (D145, ABI 29) is
+/// version 2 with the ML-DSA-87 key (2592 bytes); version 2 is refused.
+/// Version 1 stays readable until L1-3 moves every sender to the keyed form.
 struct MembershipChanges<'a> {
     adds: Vec<MemberAdd<'a>>,
     expected_keys: Vec<Option<&'a [u8]>>,
@@ -1312,7 +1322,11 @@ fn parse_membership_changes(input: &[u8]) -> Result<MembershipChanges<'_>, i32> 
         let key_package = reader.take(kp_len)?;
         let account_id = reader.id()?;
         let device_id = reader.id()?;
-        expected_keys.push(if keyed { Some(reader.take(32)?) } else { None });
+        expected_keys.push(if keyed {
+            Some(reader.take(crate::device_sig::PUBLIC_KEY_BYTES)?)
+        } else {
+            None
+        });
         adds.push(MemberAdd {
             key_package,
             account_id,
@@ -2128,13 +2142,14 @@ pub unsafe extern "C" fn pm_crypto_c7_open(
 }
 
 /// ABI 13 (C7): signs `domain | message` with this device's credential key
-/// (Ed25519, 64 bytes). `domain` must be `veritra-c7-post-sig-v1`,
+/// (since D145, ABI 29: ML-DSA-87, a 4627-byte signature). `domain` must be `veritra-c7-post-sig-v1`,
 /// `veritra-c7-history-v1` or `veritra-invite-binding-v2` (C1 invitation
 /// binding), which Rust prepends itself (any other is
 /// `PM_CRYPTO_INVALID_ARGUMENT`); `message` is 1 to 4096 bytes.
 ///
 /// ABI 14 (L1): `domain` may also be `veritra-l1-device-list-sig-v1`. Then
-/// `message` is a device-list body, not signed bytes: Rust parses it strictly,
+/// `message` is a device-list body (1 byte to `l1::MAX_STATEMENT_BYTES`
+/// since ABI 29), not signed bytes: Rust parses it strictly,
 /// requires this device's own account (and, for a genesis, this device's own
 /// pair), and signs `label | SHA-256(body) | 0x01 | lp(own device id)`
 /// itself. A malformed body is `PM_CRYPTO_L1_MALFORMED`, one this device may
@@ -2156,11 +2171,17 @@ pub unsafe extern "C" fn pm_crypto_c7_sign(
             return Err(PM_CRYPTO_INVALID_ARGUMENT);
         }
         let domain = unsafe { borrowed(domain, 64)? };
-        let message = unsafe { borrowed(message, C7_MAX_MESSAGE_BYTES)? };
         let list_body = domain == crate::l1::LABEL_SIG;
         if !list_body && !crate::c7::SIGN_DOMAINS.contains(&domain) {
             return Err(PM_CRYPTO_INVALID_ARGUMENT);
         }
+        // A device-list body lists ML-DSA-87 keys (D145): up to about 46 KiB.
+        let message_cap = if list_body {
+            crate::l1::MAX_STATEMENT_BYTES
+        } else {
+            C7_MAX_MESSAGE_BYTES
+        };
+        let message = unsafe { borrowed(message, message_cap)? };
         let signature = unsafe {
             with_device(handle, |device| {
                 if list_body {
@@ -2183,11 +2204,13 @@ pub unsafe extern "C" fn pm_crypto_c7_sign(
     })
 }
 
-/// ABI 13 (C7): strict Ed25519 verification of `domain | message` under a
-/// 32-byte public key and a 64-byte signature, over the same two domains as
+/// ABI 13 (C7): verification of `domain | message` under the credential
+/// key's scheme, since D145 (ABI 29) ML-DSA-87 (`crate::device_sig`): a
+/// 2592-byte public key and a 4627-byte signature, over the same domains as
 /// [`pm_crypto_c7_sign`]. Returns `PM_CRYPTO_OK` and writes 1 to `out_valid`
-/// for a valid signature, 0 for an invalid one (a malformed key included);
-/// a wrong length or unknown domain is `PM_CRYPTO_INVALID_ARGUMENT`.
+/// for a valid signature, 0 for an invalid one (a signature that does not
+/// decode included); a wrong length or unknown domain is
+/// `PM_CRYPTO_INVALID_ARGUMENT`.
 ///
 /// # Safety
 /// Every slice must be readable and `out_valid` writable.
@@ -2575,23 +2598,36 @@ mod tests {
         assert!(super::parse_membership_changes(&trailing).is_err());
         assert!(super::parse_membership_changes(&valid[..valid.len() - 1]).is_err());
         assert!(super::parse_membership_changes(&[0, 0, 0, 0, 0]).is_err());
-        assert!(super::parse_membership_changes(&[3, 0, 0, 0, 0]).is_err());
-        // Version 2 (ABI 14) carries the expected signing key of each add.
-        let mut keyed = vec![2u8, 0, 1];
+        assert!(super::parse_membership_changes(&[4, 0, 0, 0, 0]).is_err());
+        // Version 2 (ABI 14, a 32-byte Ed25519 key) is refused since D145,
+        // empty or not.
+        let mut keyed_v2 = vec![2u8, 0, 1];
+        keyed_v2.extend_from_slice(&3u32.to_be_bytes());
+        keyed_v2.extend_from_slice(b"kp!");
+        keyed_v2.extend_from_slice(&[0, 1, b'a', 0, 1, b'd']);
+        keyed_v2.extend_from_slice(&[7u8; 32]);
+        keyed_v2.extend_from_slice(&[0, 0]);
+        assert!(super::parse_membership_changes(&keyed_v2).is_err());
+        assert!(super::parse_membership_changes(&[2, 0, 0, 0, 0]).is_err());
+        // Version 3 (ABI 29) carries the expected ML-DSA-87 key of each add.
+        let mut keyed = vec![3u8, 0, 1];
         keyed.extend_from_slice(&3u32.to_be_bytes());
         keyed.extend_from_slice(b"kp!");
         keyed.extend_from_slice(&[0, 1, b'a', 0, 1, b'd']);
-        keyed.extend_from_slice(&[7u8; 32]);
+        keyed.extend_from_slice(&[7u8; crate::device_sig::PUBLIC_KEY_BYTES]);
         keyed.extend_from_slice(&[0, 0]);
         let parsed = super::parse_membership_changes(&keyed).unwrap();
-        assert_eq!(parsed.expected_keys, vec![Some(&[7u8; 32][..])]);
+        assert_eq!(
+            parsed.expected_keys,
+            vec![Some(&[7u8; crate::device_sig::PUBLIC_KEY_BYTES][..])]
+        );
         assert!(super::parse_membership_changes(&keyed[..keyed.len() - 3]).is_err());
         let mut short_key = keyed.clone();
         short_key.drain(short_key.len() - 2 - 5..short_key.len() - 2);
         assert!(super::parse_membership_changes(&short_key).is_err());
-        // A version 1 list has none, and an empty version 2 list is a self-update.
+        // A version 1 list has none, and an empty version 3 list is a self-update.
         assert_eq!(parsed_v1_keys(&valid), vec![None]);
-        assert!(super::parse_membership_changes(&[2, 0, 0, 0, 0])
+        assert!(super::parse_membership_changes(&[3, 0, 0, 0, 0])
             .unwrap()
             .adds
             .is_empty());
@@ -2787,7 +2823,14 @@ mod tests {
         );
         let ciphertext = unsafe { take(ciphertext) };
         assert!(ciphertext.len() > MAX_MESSAGE_BYTES);
-        assert!(ciphertext.len() <= MAX_MESSAGE_BYTES + 1024);
+        // Beyond the signature, the overhead stays what it was (312 bytes
+        // with the 64-byte Ed25519 signature).
+        let overhead = ciphertext.len() - MAX_MESSAGE_BYTES;
+        assert!(
+            overhead <= crate::device_sig::SIGNATURE_BYTES + 1024,
+            "{overhead}"
+        );
+        assert!(ciphertext.len() <= MAX_CIPHERTEXT_BYTES);
         let mut decrypted = PmOwnedBuffer::default();
         assert_eq!(
             unsafe {
@@ -2871,7 +2914,10 @@ mod tests {
             unsafe { pm_crypto_device_signing_public_key(handle, &mut public_key) },
             PM_CRYPTO_OK
         );
-        assert_eq!(unsafe { take(public_key) }.len(), 32);
+        assert_eq!(
+            unsafe { take(public_key) }.len(),
+            crate::device_sig::PUBLIC_KEY_BYTES
+        );
 
         let mut enrollment_package = PmOwnedBuffer::default();
         let mut enrollment_key = PmOwnedBuffer::default();
@@ -2889,8 +2935,14 @@ mod tests {
             PM_CRYPTO_OK
         );
         assert!(unsafe { take(enrollment_package) }.len() >= crate::MIN_KEY_PACKAGE_BYTES);
-        assert_eq!(unsafe { take(enrollment_key) }.len(), 32);
-        assert_eq!(unsafe { take(enrollment_signature) }.len(), 64);
+        assert_eq!(
+            unsafe { take(enrollment_key) }.len(),
+            crate::device_sig::PUBLIC_KEY_BYTES
+        );
+        assert_eq!(
+            unsafe { take(enrollment_signature) }.len(),
+            crate::device_sig::SIGNATURE_BYTES
+        );
 
         let mut package = PmOwnedBuffer::default();
         assert_eq!(

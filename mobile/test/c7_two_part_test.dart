@@ -102,10 +102,11 @@ void main() {
     });
 
     test('history_change takes a compact record or a move', () {
-      expect(isValidC7ChangeBody({'r': b64(143)}), isTrue);
-      expect(isValidC7ChangeBody({'r': b64(143 + 2 + 36 + 128)}), isTrue);
-      expect(isValidC7ChangeBody({'r': b64(142)}), isFalse);
-      expect(isValidC7ChangeBody({'r': b64(143), 'x': 1}), isFalse);
+      // A compact record is 4706 bytes (D145: 4627-byte signature).
+      expect(isValidC7ChangeBody({'r': b64(4706)}), isTrue);
+      expect(isValidC7ChangeBody({'r': b64(4706 + 2 + 36 + 128)}), isTrue);
+      expect(isValidC7ChangeBody({'r': b64(4705)}), isFalse);
+      expect(isValidC7ChangeBody({'r': b64(4706), 'x': 1}), isFalse);
       expect(isValidC7ChangeBody({'r': 'not base64!'}), isFalse);
     });
 

@@ -10,7 +10,7 @@ This project is licensed AGPL-3.0-or-later. Dependency licenses must be compatib
 | `golang.org/x/crypto` | Password hashing helpers | BSD-3-Clause | Used for password fallback hashing. |
 | `github.com/SherClockHolmes/webpush-go` | RFC 8291 Web Push encryption and VAPID | MIT | Server-side optional generic wake delivery; pinned in `server/go.mod`. |
 | `github.com/go-webauthn/webauthn` v0.18.2 | Server-side WebAuthn verification for passkey sign-in (B7) | BSD-3-Clause | Owner-approved (D89), pinned in `server/go.mod`. Off unless the operator sets `PRIVATE_MESSENGER_PASSKEYS=on`. Attestation `none`; the library only verifies. Brings `github.com/go-webauthn/x` v0.3.1 (BSD-3-Clause), `github.com/fxamacker/cbor/v2` v2.9.4 (MIT), `github.com/x448/float16` v0.8.4 (MIT), `github.com/google/go-tpm` v0.9.8 (Apache-2.0), `github.com/go-viper/mapstructure/v2` v2.5.0 (MIT), `github.com/tinylib/msgp` v1.6.4 (MIT) and `github.com/philhofer/fwd` v1.2.0 (MIT); `github.com/golang-jwt/jwt/v5` moves to v5.3.1 (MIT). |
-| `github.com/cloudflare/circl` v1.6.5 | L2-3 sealed sender tokens: the RFC 9497 POPRF server (`oprf`, ristretto255-SHA512) that evaluates blinded token nonces with a batch DLEQ proof and recomputes spent tokens | BSD-3-Clause | Pinned in `server/go.mod` (D123). Off unless the operator sets `PRIVATE_MESSENGER_SEALED_SENDER=1`. Brings `github.com/bwesterb/go-ristretto` v1.2.4 (MIT). No published audit of the `oprf` package; its tests run the RFC 9497 vectors. |
+| `github.com/cloudflare/circl` v1.6.5 | L2-3 sealed sender tokens: the RFC 9497 POPRF server (`oprf`, ristretto255-SHA512) that evaluates blinded token nonces with a batch DLEQ proof and recomputes spent tokens. Since D145 also `sign/mldsa/mldsa87`: the server's check of device signatures outside MLS (`internal/devicesig`: enrollment and link proofs, L1 lists, invitation bindings, M6 service sign-in) | BSD-3-Clause | Pinned in `server/go.mod` (D123). Off unless the operator sets `PRIVATE_MESSENGER_SEALED_SENDER=1`. Brings `github.com/bwesterb/go-ristretto` v1.2.4 (MIT). No published audit of the `oprf` package; its tests run the RFC 9497 vectors. |
 | `org.unifiedpush.android:connector` 3.3.3 | Android push distributor registration and RFC 8291 decryption | Apache-2.0 | Official connector; receives only a fixed generic wake event. Included in all Android flavors (`play` and `fdroid`); used without Firebase or Google Play services in the `fdroid` flavor. |
 | `com.google.firebase:firebase-messaging` 25.0.1 | Native Android FCM wake delivery | Apache-2.0 | Exact dependency; data is restricted to a fixed generic wake. Firebase/Google service terms apply when enabled. Included only in the `play` flavor; completely excluded from the F-Droid (`fdroid`) flavor. |
 | `flutter_webrtc` 1.6.2+hotfix.3 | Native Android/iOS WebRTC audio/video and DTLS-SRTP media | MIT | Exact Flutter dependency from the verified flutter-webrtc.org publisher; bundles platform WebRTC components whose notices are included by release packaging. |
@@ -46,7 +46,8 @@ This project is licensed AGPL-3.0-or-later. Dependency licenses must be compatib
 | `openmls_basic_credential` 0.7.0-rc.1 | Basic MLS credential signing keys | MIT | Exact version pinned (0.6.0 before D144); used to bind the application device identity to MLS credentials. Release candidate, as `openmls`. |
 | `openmls_rust_crypto` 0.7.0-rc.1 | RustCrypto provider for OpenMLS | MIT | Exact version pinned (0.6.0 before D144); native provider core only, pending platform-secure persistence review. Release candidate, as `openmls`. Brings `hpke-rs` 0.8.1 (MPL-2.0, Cryspen; file-level copyleft, unmodified) and RustCrypto's elliptic-curve 0.14 family (`p256`, `p384`, `k256` 0.14, `primefield`, `wnaf`, `serdect`; Apache-2.0 OR MIT). |
 | `openmls_traits` 0.7.0-rc.1 | OpenMLS provider and storage traits | MIT | Exact version pinned (0.6.0 before D144). Release candidate, as `openmls`. |
-| `serde_json` 1.0.154 | Serializes a key-package hash reference into the storage key OpenMLS's memory storage uses, for a direct lookup | MIT OR Apache-2.0 | Exact version pinned; direct dependency approved in D76 (already in the graph through `openmls_memory_storage`). |
+| `ml-dsa` 0.1.2 | D145: verifies, outside MLS, the signatures a device's ML-DSA-87 MLS credential key makes (L1 device lists, C7 records, C4 leave proofs, enrollment and device-link proofs, K2 frames, handoffs, M6 service sign-in challenges); OpenMLS signs and verifies MLS with the same crate | Apache-2.0 OR MIT | Exact version pinned (`=0.1.2`); direct dependency added 2026-12-06 with the owner's post-quantum decision D145, already in the graph through `openmls_rust_crypto` and `openmls_basic_credential` (feature `draft-ietf-mls-pq-ciphersuites`), so the pin adds no crate. Maintained by RustCrypto (`RustCrypto/signatures`); the README states it has never been independently audited. One past advisory, RUSTSEC-2025-0144 (timing side channel in decomposition, fixed in 0.1.0-rc.3); 0.1.2 is not affected. Signs deterministically (FIPS 204 deterministic variant). |
+| `serde_json` 1.0.157 | Serializes a key-package hash reference into the storage key OpenMLS's memory storage uses, for a direct lookup | MIT OR Apache-2.0 | Exact version pinned; direct dependency approved in D76 (already in the graph through `openmls_memory_storage`). |
 | `sha2` 0.11.1 | SHA-256 enrollment key-package commitment | Apache-2.0 OR MIT | Exact version pinned; used only to bind the public key package into the signed enrollment proof. |
 | `tls_codec` 0.5.0 | RFC 9420 TLS presentation-language encoding | MIT | Exact version pinned for MLS transport serialization. |
 | `voprf` 0.6.0-pre.2 | L2-3 sealed sender tokens: the RFC 9497 POPRF client (ristretto255-SHA512) that blinds token nonces and checks the server's proof | MIT | Exact version pinned, `default-features = false`, feature `ristretto255-ciphersuite` only (D123; 0.5.0 until D144). A pre-release by owner decision D144; replace with 0.6.0 when it ships. Maintained by Kevin Lewi (facebook/voprf); not yanked, no advisory. Brings `derive-where` and `displaydoc` (MIT OR Apache-2.0, build-time macros) and `hash2curve` 0.14.0 (RustCrypto, Apache-2.0 OR MIT); uses the already-locked `elliptic-curve` 0.14.3, `curve25519-dalek` 5.1.0 and `sha2` 0.11.1. No published audit of any voprf release (the 2021 NCC Group review of opaque-ke covered a pre-RFC voprf). |
@@ -167,6 +168,32 @@ builds `libcrux-sha3` 0.0.12 with `libcrux-intrinsics`, `-platform`,
 graph. The locked graph holds 175 third-party packages, all with declared
 licenses from the same SPDX set as above; `cargo audit` needs no
 exception.
+
+D145 update (2026-12-06, the post-quantum MLS suite
+`MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87`): the feature
+`draft-ietf-mls-pq-ciphersuites` of `openmls`, `openmls_traits`,
+`openmls_basic_credential` and `openmls_rust_crypto` brings nine RustCrypto
+crates into the build graph, all `Apache-2.0 OR MIT` with both licence texts
+shipped: `ml-dsa` 0.1.2 (`RustCrypto/signatures`), `ml-kem` 0.3.4,
+`module-lattice` 0.2.4 and `x-wing` 0.1.1 (`RustCrypto/KEMs`), `kem` 0.3.0
+(`RustCrypto/traits`), `sha3` 0.12.0 (`RustCrypto/hashes`), `keccak` 0.2.2
+(`RustCrypto/sponges`), `shake` 0.1.0 (`RustCrypto/XOFs`) and `sponge-cursor`
+0.1.0 (`RustCrypto/utils`). None has an independent audit (the `ml-dsa`,
+`ml-kem` and `x-wing` READMEs say so). Past RustSec advisories:
+RUSTSEC-2025-0144 (`ml-dsa`, timing side channel, fixed in 0.1.0-rc.3) and
+RUSTSEC-2026-0012 (`keccak`, unsound opt-in ARMv8 assembly backend, fixed in
+0.1.6); the locked versions are not affected. `x-wing` is compiled by
+`hpke-rs-rust-crypto` but the Veritra suite uses plain ML-KEM-1024 HPKE.
+The same feature adds 69 lockfile-only packages that are never built
+(`openmls_libcrux_crypto` with `libcrux-ml-dsa` 0.0.12, `libcrux-ecdsa`,
+`libcrux-ed25519`; `openmls_sqlite_storage` with `rusqlite`,
+`libsqlite3-sys`, `refinery`; `openmls_test`; `url`/`idna`/`icu_*`, `time`,
+`toml` and others); their licences are from the SPDX set above plus
+`foldhash` 0.2.0 (Zlib, permissive and AGPL-compatible). The locked
+`libcrux-ml-dsa` 0.0.12 and `libcrux-sha3` 0.0.12 are past every advisory
+filed against them (RUSTSEC-2026-0074, -0076, -0077, -0125, -0126, -0207,
+-0208). The locked graph holds 253 third-party packages, 131 of them in the
+normal build graph; `cargo audit` needs no exception.
 
 Go dependency review (2026-07-29): `go-licenses` reported MIT licenses for
 `webpush-go`, `go-humanize`, `golang-jwt/jwt`, and `modernc.org/libc`, and

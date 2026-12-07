@@ -3,7 +3,8 @@ part of 'native_crypto_bindings.dart';
 // L1 approved-device list, crypto layer (ABI 14, step L1-1). Nothing here is
 // wired into the app: the pins, the keys table, the add gate and the holds
 // are L1-3. Design: docs/designs/L1-approved-device-list.md. Format and
-// vector: testing/vectors/l1-device-list-v1.json.
+// vectors: testing/vectors/l1-device-list-v3.json and
+// l1-device-list-frank-v3.json (format 3, D145).
 //
 // Every rule lives in Rust (`crypto/rust/src/l1.rs`). This file only encodes
 // a body for the device to sign, joins it to its signature, and reads the
@@ -52,13 +53,22 @@ const int deviceListSignerRecovery = 2;
 /// The label `pm_crypto_c7_sign` takes for a device-list body (ABI 14).
 const String deviceListSignLabel = 'veritra-l1-device-list-sig-v1';
 
+/// The one statement format (D145, ABI 29): ML-DSA-87 device keys and the
+/// franking section always present. Formats 1 and 2 are refused.
+const int deviceListFormat = 3;
+
+/// The recovery signer's Ed25519 signature (the recovery key stays Ed25519).
+const int deviceListRecoverySignatureBytes = 64;
+
 /// A listed device: its id and its MLS credential signing key.
 class DeviceListPair {
   DeviceListPair(List<int> deviceId, List<int> signingKey)
       : deviceId = Uint8List.fromList(deviceId),
         signingKey = Uint8List.fromList(signingKey) {
-    if (this.signingKey.length != 32) {
-      throw ArgumentError('A device-list signing key is 32 bytes');
+    if (this.signingKey.length != deviceSigningKeyBytes) {
+      throw ArgumentError(
+        'A device-list signing key is $deviceSigningKeyBytes bytes',
+      );
     }
   }
 
@@ -88,7 +98,7 @@ bool _sameBytes(List<int> a, List<int> b) {
   return true;
 }
 
-/// A listed device's X25519 franking key (format 2, L2-3). Once a version
+/// A listed device's X25519 franking key (L2-3). Once a version
 /// lists it, no later version changes or drops it while the device stays
 /// listed.
 class DeviceListFrankKey {
@@ -137,8 +147,8 @@ class DeviceListBody {
   final List<DeviceListPair> entries;
   final Uint8List? recoveryKey;
 
-  /// The devices' franking keys. Empty writes format 1, byte for byte the
-  /// earlier format; any key writes format 2 with the keys appended.
+  /// The devices' franking keys, written after the recovery key (format 3
+  /// always writes the section; empty writes a count of 0).
   final List<DeviceListFrankKey> frankKeys;
 
   /// `prev_hash` of a genesis.
@@ -168,7 +178,7 @@ class DeviceListBody {
 
     out
       ..add(utf8.encode('VDL1'))
-      ..addByte(frankKeys.isEmpty ? 1 : 2);
+      ..addByte(deviceListFormat);
     lp(accountId);
     u64(version);
     out.add(prevHash);
@@ -188,14 +198,12 @@ class DeviceListBody {
         ..addByte(1)
         ..add(key);
     }
-    if (frankKeys.isNotEmpty) {
-      final franks = [...frankKeys]
-        ..sort((a, b) => _compareBytes(a.deviceId, b.deviceId));
-      out.addByte(franks.length);
-      for (final frank in franks) {
-        lp(frank.deviceId);
-        out.add(frank.key);
-      }
+    final franks = [...frankKeys]
+      ..sort((a, b) => _compareBytes(a.deviceId, b.deviceId));
+    out.addByte(franks.length);
+    for (final frank in franks) {
+      lp(frank.deviceId);
+      out.add(frank.key);
     }
     return out.toBytes();
   }
@@ -210,15 +218,21 @@ int _compareBytes(List<int> a, List<int> b) {
 }
 
 /// `body | signer_kind | lp(signer device id) | signature`. A device signer
-/// names its own id; the recovery signer (kind 2) names none. Rust parses the
-/// result again when it checks the statement.
+/// names its own id and signs with ML-DSA-87 ([deviceSignatureBytes]); the
+/// recovery signer (kind 2) names none and signs with Ed25519 (64 bytes).
+/// Rust parses the result again when it checks the statement.
 Uint8List assembleDeviceListStatement({
   required List<int> body,
   required int signerKind,
   List<int>? signerDeviceId,
   required List<int> signature,
 }) {
-  if (signature.length != 64) throw ArgumentError('A signature is 64 bytes');
+  final signatureBytes = signerKind == deviceListSignerDevice
+      ? deviceSignatureBytes
+      : deviceListRecoverySignatureBytes;
+  if (signature.length != signatureBytes) {
+    throw ArgumentError('A signature of this signer is $signatureBytes bytes');
+  }
   final id = signerKind == deviceListSignerDevice
       ? (signerDeviceId ?? const <int>[])
       : const <int>[];
@@ -321,7 +335,7 @@ DeviceListSummary _readSummary(_SummaryReader reader) {
   final count = reader.byte();
   final entries = <DeviceListPair>[
     for (var i = 0; i < count; i++)
-      DeviceListPair(reader.lpBytes(), reader.take(32)),
+      DeviceListPair(reader.lpBytes(), reader.take(deviceSigningKeyBytes)),
   ];
   final recoveryKey = switch (reader.byte()) {
     0 => null,
@@ -409,7 +423,11 @@ List<LeafPair> _readLeafPairs(List<int> bytes) {
   final count = reader.u16();
   final pairs = <LeafPair>[
     for (var i = 0; i < count; i++)
-      LeafPair(reader.lpBytes(), reader.lpBytes(), reader.take(32)),
+      LeafPair(
+        reader.lpBytes(),
+        reader.lpBytes(),
+        reader.take(deviceSigningKeyBytes),
+      ),
   ];
   if (!reader.finished) {
     throw const NativeCryptoException(NativeCryptoError.invalidOutput);
@@ -489,8 +507,9 @@ List<int> _historyBytes(List<DeviceListPair> history) {
   return out.toBytes();
 }
 
-/// Membership change list version 2 (ABI 14): every add also names the
-/// signature key its key package must hold.
+/// Keyed membership change list (ABI 14; version 3 since D145, ABI 29):
+/// every add also names the ML-DSA-87 signature key its key package must
+/// hold. Version 2 (32-byte keys) is refused by Rust.
 List<int> encodeKeyedMembershipChanges({
   required List<
           ({
@@ -511,7 +530,7 @@ List<int> encodeKeyedMembershipChanges({
   if (adds.length > 256 || removes.length > 256) {
     throw ArgumentError('too many membership changes');
   }
-  final out = BytesBuilder(copy: false)..addByte(2);
+  final out = BytesBuilder(copy: false)..addByte(3);
   void u16(int value) => out.add(<int>[(value >> 8) & 0xff, value & 0xff]);
   void id(List<int> bytes) {
     if (bytes.isEmpty || bytes.length > 128) {
@@ -527,8 +546,10 @@ List<int> encodeKeyedMembershipChanges({
     if (length == 0 || length > 48 * 1024) {
       throw ArgumentError('invalid key package in membership change');
     }
-    if (add.signingKey.length != 32) {
-      throw ArgumentError('an expected signing key is 32 bytes');
+    if (add.signingKey.length != deviceSigningKeyBytes) {
+      throw ArgumentError(
+        'an expected signing key is $deviceSigningKeyBytes bytes',
+      );
     }
     out.add(<int>[
       (length >> 24) & 0xff,
@@ -568,8 +589,8 @@ extension DeviceListBindings on NativeCryptoBindings {
     List<DeviceListPair> history = const [],
   }) {
     _bounded(expectedAccountId, 128);
-    _bounded(statement, 4096);
-    if (prev != null) _bounded(prev, 4096);
+    _bounded(statement, deviceListMaxStatementBytes);
+    if (prev != null) _bounded(prev, deviceListMaxStatementBytes);
     final summary = _withDeviceListSlices(
       [
         expectedAccountId,
@@ -605,7 +626,7 @@ extension DeviceListBindings on NativeCryptoBindings {
     final out = BytesBuilder(copy: false)
       ..add(<int>[(statements.length >> 8) & 0xff, statements.length & 0xff]);
     for (final statement in statements) {
-      _bounded(statement, 4096);
+      _bounded(statement, deviceListMaxStatementBytes);
       out
         ..add(<int>[(statement.length >> 8) & 0xff, statement.length & 0xff])
         ..add(statement);
@@ -624,7 +645,7 @@ extension DeviceListBindings on NativeCryptoBindings {
     final pairs = <DeviceListListedPair>[
       for (var i = 0; i < count; i++)
         DeviceListListedPair(
-          DeviceListPair(reader.lpBytes(), reader.take(32)),
+          DeviceListPair(reader.lpBytes(), reader.take(deviceSigningKeyBytes)),
           reader.u64(),
           reader.u64(),
           switch (reader.byte()) {
@@ -685,7 +706,7 @@ extension DeviceListDevice on NativeCryptoDevice {
       <List<int>>[utf8.encode(deviceListSignLabel), bytes],
       (slices) => _bindings._output(
         (out) => _bindings._c7Sign(_liveHandle, slices[0], slices[1], out),
-        maximum: 64,
+        maximum: deviceSignatureBytes,
       ),
     );
     return assembleDeviceListStatement(
@@ -759,7 +780,7 @@ extension DeviceListDevice on NativeCryptoDevice {
     List<DeviceListPair> history = const [],
     List<int>? entropy,
   }) {
-    _bindings._bounded(prev, 4096);
+    _bindings._bounded(prev, deviceListMaxStatementBytes);
     if (entropy != null) {
       _bindings._bounded(
         entropy,
@@ -783,7 +804,7 @@ extension DeviceListDevice on NativeCryptoDevice {
           slices[3],
           out,
         ),
-        maximum: 4096,
+        maximum: deviceListMaxStatementBytes,
       ),
     );
     return Uint8List.fromList(statement);
@@ -798,7 +819,7 @@ extension DeviceListDevice on NativeCryptoDevice {
       Uint8List.fromList(groupId.codeUnits),
       (group) => _bindings._output(
         (out) => _bindings._groupMembers(_liveHandle, group, out),
-        maximum: 4 * 1024 * 1024,
+        maximum: maxLeafPairBytes,
       ),
     );
     return _readLeafPairs(bytes);
@@ -810,7 +831,7 @@ extension DeviceListDevice on NativeCryptoDevice {
   /// holds the conversation.
   CommitPairs processCommitWithPairs(String groupId, List<int> commit) {
     _bindings._bounded(groupId.codeUnits, 128);
-    _bindings._bounded(commit, 4 * 1024 * 1024);
+    _bindings._bounded(commit, maxMlsHandshakeBytes);
     return _bindings._withByteLists(
       <List<int>>[groupId.codeUnits, commit],
       (slices) => _commitPairs(
@@ -886,7 +907,7 @@ extension DeviceListDevice on NativeCryptoDevice {
       }
 
       final rootBytes = read(root.ref, 32, optional: true);
-      final addedLeaves = _tryReadLeafPairs(read(added.ref, 4 * 1024 * 1024));
+      final addedLeaves = _tryReadLeafPairs(read(added.ref, maxLeafPairBytes));
       final committers = _tryReadLeafPairs(read(committer.ref, 4096));
       final onlyCommitter =
           committers != null && committers.length == 1 ? committers[0] : null;

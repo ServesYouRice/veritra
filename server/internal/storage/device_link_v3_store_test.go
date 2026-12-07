@@ -3,7 +3,6 @@ package storage
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"private-messenger/server/internal/auth"
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/domain"
 )
 
@@ -33,7 +33,7 @@ type v3Fixture struct {
 	link         DeviceLinkV3
 	reservation  EnrollmentReservation
 	input        DeviceLinkV3ClaimInput
-	privateKey   ed25519.PrivateKey
+	signer       devicesig.Signer
 	claimToken   string
 	deviceSecret string
 	sessionToken string
@@ -56,11 +56,12 @@ func newV3Fixture(t *testing.T) *v3Fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, private, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
+	var seed [devicesig.SeedSize]byte
+	if _, err := rand.Read(seed[:]); err != nil {
 		t.Fatal(err)
 	}
-	f.privateKey = private
+	f.signer = devicesig.NewSigner(seed)
+	public := f.signer.PublicKey()
 	f.claimToken, _, err = auth.NewToken()
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +85,7 @@ func (f *v3Fixture) sign(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.input.ChallengeSignature = ed25519.Sign(f.privateKey, proof)
+	f.input.ChallengeSignature = f.signer.Sign(proof)
 }
 
 // claim claims the link and then, as the source does once it accepted the
@@ -132,13 +133,15 @@ func (f *v3Fixture) complete(t *testing.T) DeviceLinkV3Completion {
 }
 
 func TestDeviceLinkV3ProofIndependentVector(t *testing.T) {
-	input := DeviceLinkV3ClaimInput{ProtocolVersion: DeviceLinkV3Protocol, ServerOrigin: "https://example.test", Code: strings.Repeat("a", 64), ReservationRequestID: strings.Repeat("11", 32), DeviceName: "Vector phone", DeviceKeyPackage: bytes.Repeat([]byte{0x33}, 64), SigningKey: bytes.Repeat([]byte{0x22}, 32), TransferPublicKey: bytes.Repeat([]byte{0x44}, 32), TranscriptHash: bytes.Repeat([]byte{0x55}, 32), ClaimTag: bytes.Repeat([]byte{0x66}, 32), ClaimTokenHash: strings.Repeat("77", 32), DeviceSecretHash: strings.Repeat("88", 32), InitialSessionTokenHash: strings.Repeat("99", 32)}
+	input := DeviceLinkV3ClaimInput{ProtocolVersion: DeviceLinkV3Protocol, ServerOrigin: "https://example.test", Code: strings.Repeat("a", 64), ReservationRequestID: strings.Repeat("11", 32), DeviceName: "Vector phone", DeviceKeyPackage: bytes.Repeat([]byte{0x33}, 64), SigningKey: bytes.Repeat([]byte{0x22}, devicesig.PublicKeySize), TransferPublicKey: bytes.Repeat([]byte{0x44}, 32), TranscriptHash: bytes.Repeat([]byte{0x55}, 32), ClaimTag: bytes.Repeat([]byte{0x66}, 32), ClaimTokenHash: strings.Repeat("77", 32), DeviceSecretHash: strings.Repeat("88", 32), InitialSessionTokenHash: strings.Repeat("99", 32)}
 	message, err := DeviceLinkV3ProofMessage(input, EnrollmentReservation{ID: "link_vector", AccountID: "acct_vector", DeviceID: "dev_vector", Challenge: []byte("vector-challenge")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	digest := sha256.Sum256(message)
-	if len(message) != 481 || hex.EncodeToString(digest[:]) != "70e1a994b2e4e2878cdab80c38c26012177780bd93b2cacaf73c1699389d6f78" {
+	// testing/vectors/device-link-enrollment.py and crypto/rust link_v3.rs
+	// compute the same bytes (D145: the 2592-byte ML-DSA-87 key).
+	if len(message) != 3041 || hex.EncodeToString(digest[:]) != "b17c1b4ae798f609e665bfb41c3846a5119ffe2345d40de3c0fa9092bf4ada0d" {
 		t.Fatal("proof differs from independent native/Python vector")
 	}
 }

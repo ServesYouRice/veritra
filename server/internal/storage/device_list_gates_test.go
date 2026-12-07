@@ -23,7 +23,7 @@ func (f *pendingFixture) seedHead(accountID string, listed ...string) {
 	f.exec(`INSERT INTO device_list_versions(account_id, version, list_hash, statement, change, signer_device_id, created_at) VALUES(?, 1, ?, X'01', 6, ?, ?)`,
 		accountID, bytes.Repeat([]byte{1}, 32), listed[0], nowString())
 	for index, deviceID := range listed {
-		key := bytes.Repeat([]byte{byte(10 + index)}, 32)
+		key := testDeviceKey(byte(10 + index))
 		f.exec(`INSERT INTO device_list_devices(account_id, device_id, signing_key, added_version) VALUES(?, ?, ?, 1)`,
 			accountID, deviceID, key)
 		// A key package carrying the listed key (the L1 key-package gate,
@@ -130,8 +130,8 @@ func TestKeyPackagesMustCarryTheListedKey(t *testing.T) {
 	f := newPendingFixture(t, ctx)
 	group := f.group()
 	registered := f.guestRegisteredDevice()
-	listedKey := bytes.Repeat([]byte{10}, 32)
-	otherKey := bytes.Repeat([]byte{99}, 32)
+	listedKey := testDeviceKey(10)
+	otherKey := testDeviceKey(99)
 
 	// No list: any well-formed package is taken, as before L1.
 	if _, err := f.store.PublishDeviceKeyPackages(ctx, registered, []NewDeviceKeyPackage{{

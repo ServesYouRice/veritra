@@ -107,13 +107,19 @@ func (a *API) roomState(w http.ResponseWriter, r *http.Request, principal domain
 
 func (a *API) roomCommits(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-	commits, err := a.Store.RoomCommits(r.Context(), r.PathValue("id"), principal.DeviceID, after)
+	commits, more, err := a.Store.RoomCommitsPage(r.Context(), r.PathValue("id"), principal.DeviceID, after)
 	if err != nil {
 		a.roomErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"commits": commits})
+	// more: the page stopped at storage.RoomCommitPageBytes; ask again
+	// after its last epoch (D146).
+	writeJSON(w, http.StatusOK, map[string]any{"commits": commits, "more": more})
 }
+
+// maxRoomCommitBody is a room commit's body: a commit and a Welcome of
+// storage.RoomMaxCommitBytes each as base64 (4/3), with room for the ids.
+const maxRoomCommitBody = 6 << 20
 
 // roomCommit takes one call-group commit (and its Welcome) if it is based on
 // the current epoch; everything else is a 409 and the caller discards its
@@ -126,7 +132,8 @@ func (a *API) roomCommit(w http.ResponseWriter, r *http.Request, principal domai
 		// Devices this commit adds (bookkeeping: they stop waiting).
 		AddedDeviceIDs []string `json:"added_device_ids,omitempty"`
 	}
-	if !decodeJSON(w, r, &req) {
+	raw, ok := readJSONUpTo(w, r, maxRoomCommitBody)
+	if !ok || !decodeRawJSON(w, raw, &req) {
 		return
 	}
 	id := r.PathValue("id")

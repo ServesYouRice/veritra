@@ -15,8 +15,8 @@ import 'l1_test_lists.dart';
 /// device with N two-member groups on the REAL encrypted SQLite store and the
 /// real native library: the time of one sent message (seal plus the SQLite
 /// write of its change set), the bytes it writes, and activation from SQLite
-/// (read every record, then the Rust restore), plus the one-time migration of
-/// a format-3 state.
+/// (read every record, then the Rust restore). The one-time migration of a
+/// format-3 state is no longer timed: D145 refuses the classical ones.
 ///
 /// Default (no environment): N = 3, a smoke check that the numbers hang
 /// together. Measuring: `D70_GROUPS=100 VERITRA_CRYPTO_LIBRARY=... flutter test
@@ -83,7 +83,7 @@ void main() {
           accountId: 'acct_b',
           keyPackage:
               (await bob.createReplenishmentKeyPackages(count: 1)).single,
-          ciphersuite: 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519',
+          ciphersuite: 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
           expiresAt: DateTime.now().add(const Duration(days: 1)),
         );
         await alice.initializeConversation(conversation, [package]);
@@ -173,26 +173,9 @@ void main() {
           .whereType<File>()
           .fold<int>(0, (sum, f) => sum + f.lengthSync());
 
-      // A format-3 state migrates once at activation (the one-time cost).
-      final blob = File(
-        '../crypto/rust/tests/fixtures/state-v3/source.bin',
-      ).readAsBytesSync();
-      final v3Store = MemoryLocalStore();
-      await v3Store.saveCryptoState(
-        StoredCryptoState(
-          counter: 51,
-          stateKey: List<int>.filled(32, 0x73),
-          sealedState: blob,
-        ),
-        7,
-      );
-      final migration = Stopwatch()..start();
-      final migrated = TestNativeCryptoService(
-        bindings: bindings,
-        localStore: v3Store,
-      );
-      await migrated.activateSession(_session('acct_fixture3', 'dev_src'));
-      migration.stop();
+      // No format-3 migration is timed since D145: every format-3 state in
+      // the field was sealed by the classical build and is refused, and this
+      // build never writes format 3.
 
       // ignore: avoid_print
       print(
@@ -203,9 +186,7 @@ void main() {
         'activation_ms=${activation.elapsedMilliseconds} '
         'sqlite_read_ms=${readOnly.elapsedMilliseconds} '
         'build_s=${(built.elapsedMilliseconds / 1000).toStringAsFixed(1)} '
-        'rss_mib=${rssMiB.toStringAsFixed(0)} db_bytes=$dbBytes '
-        'v3_migration_ms=${migration.elapsedMilliseconds} '
-        'v3_blob_bytes=${blob.length}',
+        'rss_mib=${rssMiB.toStringAsFixed(0)} db_bytes=$dbBytes',
       );
       expect(records, greaterThanOrEqualTo(groups));
       expect(bytesPerMessage, lessThan(totalBytes));

@@ -417,10 +417,9 @@ void main() {
           joiners: [alice, phone],
         );
         // The honest version 2 removes nothing and Carol pins it.
-        await chain.recoveryKey(
-          alice,
-          await carol.service.currentSigningKey(),
-        );
+        // Any Ed25519 key will do (the recovery key stays classical; a
+        // device key is ML-DSA-87 since D145).
+        await chain.recoveryKey(alice, rfc8032PublicKey(0));
         server.chains['acct_alice'] = [...chain.statements];
         later();
         await carol.send('before the fork');
@@ -827,7 +826,7 @@ class _Client {
         accountId: accountId,
         keyPackage:
             (await service.createReplenishmentKeyPackages(count: 1)).single,
-        ciphersuite: 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519',
+        ciphersuite: 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
         expiresAt: DateTime.now().add(const Duration(days: 1)),
       );
 

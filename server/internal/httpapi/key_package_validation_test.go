@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"private-messenger/server/internal/mlswire/mlswiretest"
+	"private-messenger/server/internal/storage"
+	"private-messenger/server/internal/storage/storagetest"
 	"strings"
 	"testing"
 	"time"
 
-	"private-messenger/server/internal/mlswire/mlswiretest"
-	"private-messenger/server/internal/storage"
-	"private-messenger/server/internal/storage/storagetest"
+	"private-messenger/server/internal/devicesig"
 )
 
 // badKeyPackages are uploads that are not one MLS KeyPackage: what test
@@ -142,8 +143,8 @@ func TestDeviceKeyPackageStructuralValidation(t *testing.T) {
 		for name, keyPackage := range badKeyPackages() {
 			status, response := f.do(http.MethodPost, "/api/v1/account-recovery/claim", "", map[string]interface{}{
 				"enrollment_reservation_id": "enroll_x", "password": "owner-password-123", "device_name": "new phone",
-				"device_key_package": keyPackage, "signing_key": make([]byte, 32),
-				"challenge_signature": make([]byte, 64), "recovery_signature": make([]byte, 64),
+				"device_key_package": keyPackage, "signing_key": make([]byte, devicesig.PublicKeySize),
+				"challenge_signature": make([]byte, devicesig.SignatureSize), "recovery_signature": make([]byte, 64),
 			}, nil)
 			requireAPIError(t, name, status, response, http.StatusBadRequest, "invalid_device_key_package")
 		}
@@ -154,7 +155,7 @@ func TestDeviceKeyPackageStructuralValidation(t *testing.T) {
 		publish := func(keyPackage []byte) (int, []byte) {
 			return doJSON(t, handler, http.MethodPost, "/api/v1/devices/me/key-packages", ownerToken, map[string]interface{}{
 				"key_packages": []map[string]interface{}{{
-					"key_package": keyPackage, "ciphersuite": "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519",
+					"key_package": keyPackage, "ciphersuite": "MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87",
 					"expires_at": time.Now().UTC().Add(7 * 24 * time.Hour),
 				}},
 			})
@@ -169,9 +170,15 @@ func TestDeviceKeyPackageStructuralValidation(t *testing.T) {
 		if status, response := publish(mlswiretest.KeyPackage()); status != http.StatusCreated {
 			t.Fatalf("synthetic key package: publish status=%d body=%s", status, response)
 		}
-		// C4 (ABI 20): a key package advertising the role-record extension.
-		if status, response := publish(mlswiretest.OpenMLSKeyPackageABI20()); status != http.StatusCreated {
-			t.Fatalf("ABI 20 client key package: publish status=%d body=%s", status, response)
+		// The client fixture advertises the C4 role-record extension (ABI 20)
+		// on the one post-quantum suite. A classical (0x0001) package, with
+		// or without that extension, is refused (D145).
+		for name, keyPackage := range map[string][]byte{
+			"classical client key package":        mlswiretest.ClassicalKeyPackage(),
+			"classical ABI 20 client key package": mlswiretest.ClassicalKeyPackageABI20(),
+		} {
+			status, response := publish(keyPackage)
+			requireAPIError(t, name, status, response, http.StatusBadRequest, "invalid_key_packages")
 		}
 	})
 }

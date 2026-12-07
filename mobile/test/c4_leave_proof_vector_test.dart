@@ -7,14 +7,14 @@ import 'package:private_messenger/crypto/app_payload.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 
 /// C4 leave proof in the commit (ABI 24): the shared vector
-/// testing/vectors/c4-leave-proof-v1.json, which Rust checks in full
+/// testing/vectors/c4-leave-proof-v2.json, which Rust checks in full
 /// (`leave_proof::tests::shared_vector_matches`). Dart never signs or
-/// verifies a statement; it frames what it stores and the `VCL1` list it
+/// verifies a statement; it frames what it stores and the `VCL2` list it
 /// hands to Rust, and validates the `member_leave_signed` body.
 void main() {
   final vector = jsonDecode(
     File(
-      '../testing/vectors/c4-leave-proof-v1.json',
+      '../testing/vectors/c4-leave-proof-v2.json',
     ).readAsStringSync(),
   ) as Map<String, Object?>;
   Uint8List unhex(Object? value) {
@@ -28,7 +28,7 @@ void main() {
   final statement = unhex(vector['statement_hex']);
   final second = unhex(vector['second_statement_hex']);
 
-  test('the VCL1 list matches the vector byte for byte', () {
+  test('the VCL2 list matches the vector byte for byte', () {
     expect(isLeaveStatement(statement), isTrue);
     expect(isLeaveStatement(second), isTrue);
     expect(leaveStatementLeaf(statement), vector['leaf_index']);

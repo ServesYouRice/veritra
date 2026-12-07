@@ -1,10 +1,10 @@
-// Package b6vector checks testing/vectors/b6-media-v1.json (B6 media keys
-// and the join signature) with Go's standard library, independently of the
-// Rust core.
+// Package b6vector checks testing/vectors/b6-media-v2.json (B6 media keys
+// and the join signature) with Go's standard library and circl's ML-DSA-87
+// (D145: the join key is the device's ML-DSA-87 credential key),
+// independently of the Rust core.
 package b6vector
 
 import (
-	"crypto/ed25519"
 	"crypto/hkdf"
 	"crypto/sha256"
 	"encoding/binary"
@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
 )
 
 type vector struct {
@@ -44,7 +46,7 @@ func lp(b []byte) []byte {
 }
 
 func TestB6VectorReDerived(t *testing.T) {
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testing", "vectors", "b6-media-v1.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testing", "vectors", "b6-media-v2.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,16 +87,25 @@ func TestB6VectorReDerived(t *testing.T) {
 	if hex.EncodeToString(msg) != v.Outputs.Message {
 		t.Fatal("join message")
 	}
-	pub := ed25519.PublicKey(unhex(t, v.Outputs.Public))
-	if got := ed25519.NewKeyFromSeed(unhex(t, str("join_seed_hex"))).Public().(ed25519.PublicKey); !pub.Equal(got) {
+	var seed [mldsa87.SeedSize]byte
+	if copy(seed[:], unhex(t, str("join_seed_hex"))) != mldsa87.SeedSize {
+		t.Fatal("join seed is not 32 bytes")
+	}
+	pub, priv := mldsa87.NewKeyFromSeed(&seed)
+	if hex.EncodeToString(pub.Bytes()) != v.Outputs.Public {
 		t.Fatal("public key")
 	}
 	signed := append([]byte(str("join_domain")), msg...)
 	sig := unhex(t, v.Outputs.Signature)
-	if !ed25519.Verify(pub, signed, sig) {
+	if !mldsa87.Verify(pub, signed, nil, sig) {
 		t.Fatal("join signature")
 	}
-	if ed25519.Verify(pub, append([]byte("veritra-c7-post-sig-v1"), msg...), sig) {
+	// Deterministic signing (FIPS 204, empty context): Go makes the same bytes.
+	again := make([]byte, mldsa87.SignatureSize)
+	if err := mldsa87.SignTo(priv, signed, nil, false, again); err != nil || hex.EncodeToString(again) != v.Outputs.Signature {
+		t.Fatal("join signature is not the deterministic one")
+	}
+	if mldsa87.Verify(pub, append([]byte("veritra-c7-post-sig-v1"), msg...), nil, sig) {
 		t.Fatal("signature verifies under another domain")
 	}
 }

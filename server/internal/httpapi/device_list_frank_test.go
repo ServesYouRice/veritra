@@ -16,8 +16,7 @@ import (
 // and no later version may change or drop it.
 func TestChange7SetsOnlyTheCallersOwnFrankingKeyOnce(t *testing.T) {
 	w := newDLWorld(t, true)
-	other := dlActor{deviceID: "dev_" + strings.Repeat("9", 32)}
-	other.pub, other.priv, _ = ed25519.GenerateKey(rand.Reader)
+	other := newDLActor(t, "dev_"+strings.Repeat("9", 32))
 	key := func(b byte) []byte { k := bytes.Repeat([]byte{b}, 32); k[31] = 0x11; return k }
 	sign := func(entries []devicelist.FrankKey, signer dlActor, change devicelist.Change) []byte {
 		head := w.chain[len(w.chain)-1]

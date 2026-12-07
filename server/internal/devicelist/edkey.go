@@ -7,10 +7,10 @@ import (
 	"math/big"
 )
 
-// Ed25519 public-key screening shared by the account recovery key (K0) and the
-// keys of an approved-device list (L1). It matches the clients' check in the
+// Ed25519 public-key screening for the account recovery key (K0), which an
+// approved-device list (L1) also names. It matches the clients' check in the
 // crypto core (crypto/rust/src/l1.rs check_key): a canonical, valid, non-weak
-// point.
+// point. Device keys are ML-DSA-87 since D145 and are not screened here.
 
 // SmallOrderKeys are the canonical encodings of the eight Ed25519
 // points of small order. A signature for any message can be forged under
@@ -49,9 +49,8 @@ var (
 
 // ValidPublicKey reports whether key is a canonical encoding of an
 // Ed25519 point on the curve that is not of small order. The big-integer
-// check is for the rare places a key is accepted: a recovery key, and the keys
-// of an approved-device list version (L1: a key the clients' strict verifier
-// would refuse can never sign for its device).
+// check is for the rare places a key is accepted: a recovery key, in the
+// recovery handlers and in an approved-device list version.
 func ValidPublicKey(key []byte) bool {
 	if len(key) != ed25519.PublicKeySize {
 		return false

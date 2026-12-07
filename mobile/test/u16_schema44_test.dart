@@ -92,8 +92,8 @@ void main() {
   test('a new database has the table and the new trigger', () async {
     final db = EncryptedLocalDatabase(NativeDatabase.memory());
     addTearDown(db.close);
-    expect(EncryptedLocalDatabase.currentSchemaVersion, 44);
-    expect(await version(db), 44);
+    expect(EncryptedLocalDatabase.currentSchemaVersion, 45);
+    expect(await version(db), 45);
     expect(await hasTable(db), isTrue);
     expect(await triggerSql(db), contains('local_hide_undo'));
   });
@@ -102,7 +102,7 @@ void main() {
     final file = await schema43();
     final db = EncryptedLocalDatabase(NativeDatabase(file));
     addTearDown(db.close);
-    expect(await version(db), 44);
+    expect(await version(db), 45);
     expect(await hasTable(db), isTrue);
     expect(await triggerSql(db), contains('local_hide_undo'));
     expect((await db.readMessage('dev_b:m1'))!.body, 'kept words');
@@ -150,7 +150,7 @@ void main() {
 
     final db = EncryptedLocalDatabase(NativeDatabase(file));
     addTearDown(db.close);
-    expect(await version(db), 44);
+    expect(await version(db), 45);
     expect(await hasTable(db), isTrue);
     expect((await db.readMessage('dev_b:m1'))!.body, 'kept words');
   });
@@ -167,7 +167,7 @@ void main() {
 
     db = EncryptedLocalDatabase(NativeDatabase(file));
     addTearDown(db.close);
-    expect(await version(db), 44);
+    expect(await version(db), 45);
     expect(await hasTable(db), isTrue);
     expect(await triggerSql(db), contains('local_hide_undo'));
   });
