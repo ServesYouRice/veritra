@@ -35,7 +35,7 @@ openmls_traits = { version = "=0.7.0-rc.1", features = ["draft-ietf-mls-pq-ciphe
 getrandom = { version = "=0.4.3", default-features = false, features = ["sys_rng"] }
 rand_core = { version = "=0.10.1", default-features = false }
 sha2 = "=0.11.1"
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 tls_codec = "=0.5.0"
 voprf = { version = "=0.6.0-pre.2", default-features = false, features = ["ristretto255-ciphersuite"] }
 # L2-3 designated-verifier franking (owner-approved 2026-11-12): raw X25519
