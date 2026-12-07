@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
+
 	"private-messenger/server/internal/devicesig"
 )
 
@@ -73,5 +75,35 @@ func TestKeyFromSeedMatchesTheK0Vector(t *testing.T) {
 	}
 	if got := hex.EncodeToString(devicesig.NewSigner(seed).PublicKey()); got != vector.Proof.SigningKeyHex {
 		t.Fatalf("public key of seed 0x21*32 differs from the K0 vector")
+	}
+}
+
+// The standard library and circl are independent ML-DSA-87
+// implementations; they must derive the same key from a seed, make the same
+// deterministic signature and accept each other's signatures.
+func TestStandardLibraryAgreesWithCircl(t *testing.T) {
+	var seed [devicesig.SeedSize]byte
+	for i := range seed {
+		seed[i] = byte(0xa0 + i)
+	}
+	signer := devicesig.NewSigner(seed)
+	circlPublic, circlPrivate := mldsa87.NewKeyFromSeed(&seed)
+	if !bytes.Equal(signer.PublicKey(), circlPublic.Bytes()) {
+		t.Fatal("public keys differ")
+	}
+	message := []byte("veritra-test cross-check")
+	circlSignature := make([]byte, mldsa87.SignatureSize)
+	if err := mldsa87.SignTo(circlPrivate, message, nil, false, circlSignature); err != nil {
+		t.Fatal(err)
+	}
+	signature := signer.Sign(message)
+	if !bytes.Equal(signature, circlSignature) {
+		t.Fatal("deterministic signatures differ")
+	}
+	if !devicesig.Verify(signer.PublicKey(), message, circlSignature) {
+		t.Fatal("standard library refused circl's signature")
+	}
+	if !mldsa87.Verify(circlPublic, message, nil, signature) {
+		t.Fatal("circl refused the standard library's signature")
 	}
 }

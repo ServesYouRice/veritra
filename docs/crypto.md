@@ -1357,8 +1357,8 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     a 2592-byte public key from a 32-byte seed, 4627-byte signatures, signed
     deterministically (FIPS 204). Every place that used it outside MLS moves
     with it: `device_sig.rs` (Rust, crate `ml-dsa` 0.1.2, the one OpenMLS
-    uses), `server/internal/devicesig` (Go, circl `mldsa87`, already a
-    dependency), and the app's size constants (`mobile/lib/crypto/mls_limits.dart`).
+    uses), `server/internal/devicesig` (Go 1.27 standard `crypto/mldsa` since
+    D146; tests cross-check it against circl `mldsa87`), and the app's size constants (`mobile/lib/crypto/mls_limits.dart`).
     HPKE inside MLS is ML-KEM-1024 (1568-byte keys). The K0 recovery key,
     the L1 recovery signer, franking keys, sealed sender, the W12 update key
     and K2's transfer HPKE stay classical: they are outside the MLS suite and
@@ -1553,7 +1553,7 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     29). Rust checks with `service_auth::verify`, which is
     `device_sig::verify` (crate `ml-dsa`) after exact length checks; the
     server checks with `serviceauth.Verify`, which is `devicesig.Verify`
-    (circl `mldsa87`) after the same checks. The Ed25519-era caveat (Go's
+    (Go 1.27 `crypto/mldsa` since D146) after the same checks. The Ed25519-era caveat (Go's
     `crypto/ed25519` is not strict) is gone with Ed25519: ML-DSA-87 has no
     small-order or non-canonical key class to accept.
   - **Vector.** `testing/vectors/service-auth-v2.json` (replaces v1):

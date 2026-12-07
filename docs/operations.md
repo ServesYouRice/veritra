@@ -858,8 +858,8 @@ Status as read from the code on 2026-10-31:
 
 | Piece | Post-quantum? | Where |
 |---|---|---|
-| Veritra server (Go 1.26) | Does not terminate TLS. `Serve` in `server/internal/app/app.go` runs plain `ListenAndServe` behind the proxy; HSTS is set only for a TLS request, which no shipped profile sends to it | n/a |
-| Server's outbound calls (Web Push, FCM, APNs) | Yes: no `CurvePreferences` set, so Go 1.26's defaults offer X25519MLKEM768 first | `server/internal/push` |
+| Veritra server (Go 1.27) | Does not terminate TLS. `Serve` in `server/internal/app/app.go` runs plain `ListenAndServe` behind the proxy; HSTS is set only for a TLS request, which no shipped profile sends to it | n/a |
+| Server's outbound calls (Web Push, FCM, APNs) | Yes: no `CurvePreferences` set, so Go's defaults (1.26 and 1.27) offer X25519MLKEM768 first | `server/internal/push` |
 | Compose: Caddy `2.11.4` | Yes, by default: X25519MLKEM768, X25519, P-256 when the Caddyfile sets no `curves` (from Caddy v2.10.0, `modules/caddytls/values.go`). The Caddyfile sets none | `deploy/caddy/Caddyfile` |
 | k3s: Traefik (v3.7.13 in k3s v1.34.12) | Yes, set explicitly: TLSOption `veritra` with X25519MLKEM768, X25519, CurveP256 and a TLS 1.2 floor, used by the IngressRoute | The owner's infra repository (`apps/veritra`) |
 | The app (Flutter 3.44 `dart:io`) | Not yet: its BoringSSL offers X25519, P-256, P-384 only (research note, not re-checked here), so app connections negotiate X25519 until a Flutter release with the newer BoringSSL | `mobile` |

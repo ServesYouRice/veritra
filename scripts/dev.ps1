@@ -2,7 +2,7 @@ $ErrorActionPreference = "Stop"
 
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..")
 $GoVersion = (Get-Content -Raw (Join-Path $Root ".go-version")).Trim()
-$GoImage = "golang:${GoVersion}@sha256:7af425da11f4fc1a9308eb704369e3f6d1c44e35bac0f874a59ade3f20fdc07e"
+$GoImage = "golang:${GoVersion}@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5"
 
 # An unset PRIVATE_MESSENGER_ENV means production, so the local server says
 # development explicitly (tokenless loopback setup, no proxy requirement).

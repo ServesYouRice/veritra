@@ -316,6 +316,8 @@ P2 → P10 → P11. P8 needs P4 and P5; P9 needs only the MLS suite.
 
 ## Owner decisions
 
+Answered 2026-12-07 (D146): 1 Go 1.27 and `crypto/mldsa` (done: `.go-version` 1.27.4, `server/internal/devicesig`, the smoke client); 2 F1 and 3 T1, detail researched in `PQ-research-franking-k2.md` and `PQ-research-sealed-sender-t1.md`; 4 ML-KEM-1024; 5 256 bits, 55 characters; 6 open, researched in `PQ-research-transport-limits.md`; 7 accepted; 8 discussed before acceptance (same note).
+
 1. **Go ML-DSA:** move the server to **Go 1.27 and `crypto/mldsa`**
    (recommended), or stay on Go 1.26 with `circl` `mldsa87`.
 2. **Franking:** **F1** (recommended; new server table, the server learns

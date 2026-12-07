@@ -8,7 +8,8 @@
 // or payload bytes. The state file it writes holds throwaway credentials for
 // the restore check and lives in the smoke's private temporary directory.
 //
-// Standard library only, so it builds without a module or network:
+// Standard library only (Go 1.27 or later, for crypto/mldsa; D146), so it
+// builds without a module or network:
 //
 //	go build -o smoke-client scripts/smoke-deploy/smoke-client.go
 //
@@ -26,8 +27,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/ecdh"
-	"crypto/ed25519"
 	"crypto/hmac"
+	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -222,11 +223,18 @@ func runSmoke(args []string) error {
 	if err := c.json("POST", "/api/v1/setup/owner/enrollment", nil, setupHeader, http.StatusCreated, &reservation); err != nil {
 		return err
 	}
-	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	// The device key is ML-DSA-87 (D145): pure mode, empty context, signed
+	// deterministically as clients sign.
+	privateKey, err := mldsa.GenerateKey(mldsa.MLDSA87())
 	if err != nil {
 		return err
 	}
-	keyPackage := syntheticKeyPackage()
+	publicKey := privateKey.PublicKey().Bytes()
+	keyPackage := syntheticKeyPackage(publicKey)
+	challengeSignature, err := privateKey.SignDeterministic(enrollmentProof(reservation.Challenge, publicKey, keyPackage), &mldsa.Options{})
+	if err != nil {
+		return err
+	}
 	owner := map[string]any{
 		"enrollment_reservation_id": reservation.ID,
 		"instance_name":             "Veritra smoke",
@@ -234,8 +242,8 @@ func runSmoke(args []string) error {
 		"password":                  st.Password,
 		"device_name":               "smoke device",
 		"device_key_package":        keyPackage,
-		"signing_key":               []byte(publicKey),
-		"challenge_signature":       ed25519.Sign(privateKey, enrollmentProof(reservation.Challenge, publicKey, keyPackage)),
+		"signing_key":               publicKey,
+		"challenge_signature":       challengeSignature,
 	}
 	var created struct {
 		Account      struct{ ID string } `json:"account"`
@@ -880,14 +888,14 @@ func enrollmentProof(challenge, signingKey, keyPackage []byte) []byte {
 	return append(proof, keyPackageHash[:]...)
 }
 
-// syntheticKeyPackage is an RFC 9420 KeyPackage with random keys and random
-// bytes for both signatures. The server parses key packages structurally
+// syntheticKeyPackage is an RFC 9420 KeyPackage whose leaf signature key is
+// signatureKey, with random HPKE keys and random bytes for both signatures. The server parses key packages structurally
 // (version mls10, suite 0x0906 since D145, key and signature sizes, a basic
 // credential, a key_package leaf, no trailing bytes) but verifies no
 // signature, so this passes; no MLS client would accept it. It mirrors
 // server/internal/mlswire/mlswiretest.KeyPackage, kept here because this
 // client builds from the standard library alone.
-func syntheticKeyPackage() []byte {
+func syntheticKeyPackage(signatureKey []byte) []byte {
 	random := func(n int) []byte {
 		value := make([]byte, n)
 		if _, err := rand.Read(value); err != nil {
@@ -909,7 +917,7 @@ func syntheticKeyPackage() []byte {
 	b := []byte{0x00, 0x01, 0x09, 0x06} // version mls10, cipher suite 0x0906 (D145)
 	b = vector(b, random(1568))         // init_key (ML-KEM-1024)
 	b = vector(b, random(1568))         // leaf encryption_key (ML-KEM-1024)
-	b = vector(b, random(2592))         // leaf signature_key (ML-DSA-87)
+	b = vector(b, signatureKey)         // leaf signature_key (ML-DSA-87)
 	b = append(b, 0x00, 0x01)           // basic credential
 	b = vector(b, identity)
 	b = vector(b, []byte{0x00, 0x01})           // versions
