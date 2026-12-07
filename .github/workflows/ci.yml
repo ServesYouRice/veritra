@@ -442,7 +442,7 @@ jobs:
           cache-dependency-path: server/go.sum
       - name: Scan Go dependencies
         working-directory: server
-        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       - name: Install pinned Rust audit tool
         run: cargo install cargo-audit --version 0.22.2 --locked
       - name: Scan Rust dependencies

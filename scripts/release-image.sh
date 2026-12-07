@@ -29,7 +29,7 @@ ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 IMAGE="${VERITRA_IMAGE_REPO:-ghcr.io/servesyourice/veritra}"
 PUSH=1
 SMOKE=1
-GOVULNCHECK="golang.org/x/vuln/cmd/govulncheck@v1.1.4"
+GOVULNCHECK="golang.org/x/vuln/cmd/govulncheck@v1.10.0"
 
 usage() {
   sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'
