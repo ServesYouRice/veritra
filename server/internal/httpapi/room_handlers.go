@@ -107,12 +107,14 @@ func (a *API) roomState(w http.ResponseWriter, r *http.Request, principal domain
 
 func (a *API) roomCommits(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
 	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
-	commits, err := a.Store.RoomCommits(r.Context(), r.PathValue("id"), principal.DeviceID, after)
+	commits, more, err := a.Store.RoomCommitsPage(r.Context(), r.PathValue("id"), principal.DeviceID, after)
 	if err != nil {
 		a.roomErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"commits": commits})
+	// more: the page stopped at storage.RoomCommitPageBytes; ask again
+	// after its last epoch (D146).
+	writeJSON(w, http.StatusOK, map[string]any{"commits": commits, "more": more})
 }
 
 // maxRoomCommitBody is a room commit's body: a commit and a Welcome of

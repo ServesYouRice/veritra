@@ -12724,8 +12724,11 @@ class _SyncPageRepair {
             found[message.id] = message;
           }
         }
+        // A short page is not the end: the server also stops a page at
+        // 16 MiB of payload (D146). Only an empty page, or one that reached
+        // the last wanted event, ends the walk.
         if (found.length == wanted.length ||
-            page.length < _batchLimit ||
+            page.isEmpty ||
             page.last.syncEventId >= lastEventId ||
             page.last.syncEventId <= after) {
           break;

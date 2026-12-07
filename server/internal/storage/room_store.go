@@ -234,32 +234,51 @@ func (s *Store) CommitRoom(ctx context.Context, roomID, deviceID string, expecte
 	return next, nil
 }
 
+// RoomCommitPageBytes bounds the commit and Welcome bytes of one page of
+// room commits (D146): one row is at most 2 × RoomMaxCommitBytes, so a page
+// as base64 JSON stays inside the app's 8 MiB reply cap. A page always
+// holds at least one commit.
+const RoomCommitPageBytes = 2 * RoomMaxCommitBytes
+
 // RoomCommits lists the commits that produced epochs above `after`.
 func (s *Store) RoomCommits(ctx context.Context, roomID, deviceID string, after int64) ([]RoomCommit, error) {
+	commits, _, err := s.RoomCommitsPage(ctx, roomID, deviceID, after)
+	return commits, err
+}
+
+// RoomCommitsPage is RoomCommits that also reports whether the page stopped
+// at RoomCommitPageBytes with commits left before its 200-row limit.
+func (s *Store) RoomCommitsPage(ctx context.Context, roomID, deviceID string, after int64) ([]RoomCommit, bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer tx.Rollback()
 	if _, err := liveRoomForDevice(ctx, tx, roomID, deviceID); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT epoch, committer_device_id, commit_bytes, welcome_bytes, created_at FROM call_room_commits WHERE room_id = ? AND epoch > ? ORDER BY epoch LIMIT 200`, roomID, after)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	out := []RoomCommit{}
+	total := 0
 	for rows.Next() {
 		var c RoomCommit
 		var created string
 		if err := rows.Scan(&c.Epoch, &c.CommitterDeviceID, &c.Commit, &c.Welcome, &created); err != nil {
-			return nil, err
+			return nil, false, err
 		}
+		size := len(c.Commit) + len(c.Welcome)
+		if len(out) > 0 && total+size > RoomCommitPageBytes {
+			return out, true, nil
+		}
+		total += size
 		c.CreatedAt = parseTime(created)
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, false, rows.Err()
 }
 
 // LeaveRoom marks the device gone and ends the room when it was the last.

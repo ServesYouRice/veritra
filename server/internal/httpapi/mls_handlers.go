@@ -153,13 +153,16 @@ func (a *API) listMLSMessages(w http.ResponseWriter, r *http.Request, principal 
 		writeError(w, http.StatusBadRequest, "invalid_cursor")
 		return
 	}
-	messages, err := a.Store.ListMLSMessages(r.Context(), principal.AccountID, principal.DeviceID, after, limit)
+	messages, more, err := a.Store.ListMLSMessagesPage(r.Context(), principal.AccountID, principal.DeviceID, after, limit)
 	if err != nil {
 		handleStorageError(w, err)
 		return
 	}
+	// more: the page stopped at storage.MLSMessagePageBytes before limit;
+	// ask again after its last sync_event_id (D146).
 	writeJSON(w, http.StatusOK, map[string]any{
 		"mls_messages": messages,
+		"more":         more,
 		"server_time":  time.Now().UTC(),
 	})
 }
