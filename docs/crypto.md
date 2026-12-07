@@ -1344,6 +1344,22 @@ device key, the code-signing certificate or the recovery key).
 The crypto surface (ABI v5, payload semantics, local schema v7) froze after
 Stage 1. Every later change is listed here for the G25 reviewer.
 
+- **Owner decisions on the post-quantum branch (2026-12-07, D146; no ABI,
+  migration or schema change):** the server verifies ML-DSA-87 with Go
+  1.27's standard `crypto/mldsa` (`.go-version` 1.27.4), cross-checked in
+  tests against circl's `mldsa87`; the deploy smoke client signs its owner
+  enrollment with ML-DSA-87. Groups stay inside the measured 1,000-leaf
+  tree (the 16 MiB handshake cap) because the server refuses to start when
+  `CONVERSATION_MEMBERS` × `DEVICES_PER_ACCOUNT` exceeds 1,000; the device
+  default is 4. A C7 `history_sync` names at most 128 channels
+  (`c7::MAX_HISTORY_SYNC_CHANNELS`; 701,007 bytes, 934,676 as base64,
+  inside the 1 MiB envelope request), receivers refuse longer bodies, and
+  the server keeps a community at or under 128 channels (409
+  `channel_limit_reached`). Pages of MLS messages stop at 16 MiB of payload
+  and pages of room commits at 4 MiB, each with a `more` flag. Research
+  notes for the remaining decisions: `docs/designs/PQ-research-*.md` and
+  `docs/designs/codeql-alerts-review.md`.
+
 - **Post-quantum MLS only (2026-12-06, owner decision D145, supersedes
   D62; crypto ABI 29, server migrations 0098 and 0099, mobile local schema
   45):** every group uses `MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87`
