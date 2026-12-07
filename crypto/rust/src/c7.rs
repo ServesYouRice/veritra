@@ -500,10 +500,17 @@ pub fn history_sync_body_len(channels: usize) -> Result<usize, C7Error> {
     Ok(body0_padded_len(channels)? + SEAL_OVERHEAD + SIGNATURE_BYTES + SLOT_BYTES * channels)
 }
 
+/// The most channels one `history_sync` names (owner decision D146): at 128
+/// the body is 701,007 bytes, 934,676 as base64, inside the 1 MiB envelope
+/// request; the server keeps a community at or under 128 channels.
+pub const MAX_HISTORY_SYNC_CHANNELS: usize = 128;
+
 /// The `N` a `history_sync` body of `len` bytes names, or `None` when no
-/// `N` fits (the server and receivers refuse any other length).
+/// `N` up to `MAX_HISTORY_SYNC_CHANNELS` fits (receivers refuse any other
+/// length). `history_sync_body_len` stays the format's arithmetic for any
+/// `N` the VAP1 cap allows.
 pub fn history_sync_channel_count(len: usize) -> Option<usize> {
-    (1..=(MAX_VAP1_BYTES - 512) / BODY0_ENTRY_BUDGET)
+    (1..=MAX_HISTORY_SYNC_CHANNELS)
         .find(|n| history_sync_body_len(*n).is_ok_and(|expected| expected == len))
 }
 

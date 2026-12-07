@@ -64,7 +64,7 @@ const (
 	// MaxMLSHandshake caps one commit or Welcome (D145, suite 0x0906). The
 	// crypto core's MAX_HANDSHAKE_BYTES is the same. Measured in release
 	// (crypto/rust/tests/d145_pq_sizes.rs): the Welcome of a 1,000-leaf
-	// group (100 members of 10 devices, the default limits) is 10,593,027
+	// group (config.MaxGroupLeaves; 250 members of 4 devices by default) is 10,593,027
 	// bytes, and a commit of 255 adds 4,183,615 (a key package is 16 KiB),
 	// so a full bundle of 256 changes to a 1,000-leaf tree stays near 6 MB.
 	MaxMLSHandshake = 16 * 1024 * 1024

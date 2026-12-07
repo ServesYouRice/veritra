@@ -205,9 +205,15 @@ const int c7BodyFraming = 32 + 12 + 16 + deviceSignatureBytes;
 int c7HistorySyncBodyLength(int channels) =>
     c7Body0PaddedLength(channels) + c7BodyFraming + c7SlotBytes * channels;
 
-/// The `N` a `history_sync` body of [length] bytes names, or null.
+/// The most channels one `history_sync` names (owner decision D146): at
+/// 128 the body is 701,007 bytes, 934,676 as base64, inside the 1 MiB
+/// envelope request. The server keeps a community at or under 128 channels.
+const int c7MaxHistorySyncChannels = 128;
+
+/// The `N` a `history_sync` body of [length] bytes names, or null when no
+/// `N` up to [c7MaxHistorySyncChannels] fits.
 int? c7HistorySyncChannelCount(int length) {
-  for (var n = 1; c7Body0PaddedLength(n) <= 65536; n++) {
+  for (var n = 1; n <= c7MaxHistorySyncChannels; n++) {
     final expected = c7HistorySyncBodyLength(n);
     if (expected == length) return n;
     if (expected > length) return null;

@@ -65,6 +65,10 @@ C7SyncParts c7BuildHistorySync({
     ...extraChannels,
   ]);
   if (channels.isEmpty) throw ArgumentError('a history_sync names channels');
+  if (channels.length > c7MaxHistorySyncChannels) {
+    throw ArgumentError(
+        'a history_sync names at most $c7MaxHistorySyncChannels channels');
+  }
   final keys = C7Keys(bindings);
   final aad = C7Keys.bodyAad(
     conversationId: conversationId,

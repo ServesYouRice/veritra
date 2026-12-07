@@ -4581,6 +4581,12 @@ abstract class AppLocalizations {
   /// **'This conversation is full.'**
   String get apiErrorConversationMemberLimit;
 
+  /// No description provided for @apiErrorChannelLimit.
+  ///
+  /// In en, this message translates to:
+  /// **'This community already has the most channels it can hold (128).'**
+  String get apiErrorChannelLimit;
+
   /// No description provided for @apiErrorConflict.
   ///
   /// In en, this message translates to:

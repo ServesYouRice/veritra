@@ -26,6 +26,7 @@
     "conversation_id_required": "invalidRequest",
     "conversation_limit_reached": "conflict",
     "conversation_member_limit_reached": "conflict",
+    "channel_limit_reached": "conflict",
     "conversations_list_failed": "server",
     "device_id_required": "authentication",
     "device_key_package_required": "encryption",

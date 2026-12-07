@@ -748,6 +748,7 @@
   "apiErrorDeviceLinkLimit": "Previše povezivanja uređaja je na čekanju. Prvo dovršite ili otkažite jedno.",
   "apiErrorConversationLimit": "Dostigli ste najveći dozvoljeni broj razgovora na ovom serveru. Prvo napustite ili izbrišite jedan.",
   "apiErrorConversationMemberLimit": "Ovaj razgovor je pun.",
+  "apiErrorChannelLimit": "Ova zajednica već ima najviše kanala koje može da ima (128).",
   "apiErrorConflict": "Ovo se u međuvremenu promenilo na serveru. Osvežite i pokušajte ponovo.",
   "apiErrorRateLimited": "Previše pokušaja. Sačekajte trenutak i pokušajte ponovo.",
   "apiErrorEncryption": "Server je odbio šifrovane podatke iz ove verzije aplikacije.",

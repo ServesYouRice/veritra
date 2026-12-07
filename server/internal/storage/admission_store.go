@@ -30,7 +30,30 @@ var (
 	ErrDeviceLinkLimit         = errors.New("account has the maximum number of pending device links")
 	ErrConversationLimit       = errors.New("account belongs to the maximum number of conversations")
 	ErrConversationMemberLimit = errors.New("conversation has the maximum number of members")
+	ErrChannelLimit            = errors.New("community has the maximum number of channels")
 )
+
+// MaxChannelsPerCommunity bounds a community's channels so one C7
+// history_sync, which names every channel, fits the 1 MiB envelope request
+// (owner decision D146; the crypto core's c7::MAX_HISTORY_SYNC_CHANNELS).
+// At 128 channels the body is P(128) + 4687 + 5308 × 128 = 701,007 bytes,
+// 934,676 as base64.
+const MaxChannelsPerCommunity = 128
+
+// checkCommunityChannels refuses one more channel in a community that has
+// MaxChannelsPerCommunity.
+func checkCommunityChannels(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, communityID string) error {
+	var count int
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM channels WHERE community_id = ?`, communityID).Scan(&count); err != nil {
+		return err
+	}
+	if count >= MaxChannelsPerCommunity {
+		return ErrChannelLimit
+	}
+	return nil
+}
 
 func resolveLimits(limits config.Limits) config.Limits {
 	limits = limits.WithDefaults()

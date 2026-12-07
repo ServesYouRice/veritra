@@ -368,5 +368,14 @@ void main() {
         expect(c7HistorySyncChannelCount(length + 1), isNull);
       }
     });
+
+    test('a history_sync names at most 128 channels (D146)', () {
+      expect(c7MaxHistorySyncChannels, 128);
+      final largest = c7HistorySyncBodyLength(128);
+      expect(largest, 701007);
+      expect((largest + 2) ~/ 3 * 4, lessThan(1 << 20));
+      expect(c7HistorySyncChannelCount(largest), 128);
+      expect(c7HistorySyncChannelCount(c7HistorySyncBodyLength(129)), isNull);
+    });
   });
 }

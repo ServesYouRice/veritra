@@ -701,6 +701,8 @@ func handleStorageError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "conversation_limit_reached")
 	case errors.Is(err, storage.ErrConversationMemberLimit):
 		writeError(w, http.StatusConflict, "conversation_member_limit_reached")
+	case errors.Is(err, storage.ErrChannelLimit):
+		writeError(w, http.StatusConflict, "channel_limit_reached")
 	default:
 		writeError(w, http.StatusInternalServerError, "storage_error")
 	}

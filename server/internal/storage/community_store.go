@@ -559,6 +559,9 @@ func (s *Store) CreateChannel(ctx context.Context, communityID, kind, createdBy 
 	if kind != "private" && kind != "announcement" {
 		return domain.Channel{}, ErrInvalidInput
 	}
+	if err := checkCommunityChannels(ctx, s.db, communityID); err != nil {
+		return domain.Channel{}, err
+	}
 	id, err := domain.NewID("chan")
 	if err != nil {
 		return domain.Channel{}, err
@@ -615,6 +618,9 @@ func (s *Store) CreateChannelSkippingFullMembers(ctx context.Context, communityI
 	}
 	if !domain.CanCreateChannels(actorRole) {
 		return domain.Channel{}, domain.Conversation{}, 0, ErrForbidden
+	}
+	if err := checkCommunityChannels(ctx, tx, communityID); err != nil {
+		return domain.Channel{}, domain.Conversation{}, 0, err
 	}
 	layout, err := communityLayoutOf(ctx, tx, communityID)
 	if err != nil {

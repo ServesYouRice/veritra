@@ -463,13 +463,26 @@ fn history_sync_sizes_match_the_design() {
     assert_eq!(history_sync_body_len(30).unwrap(), 168_279);
     assert_eq!(history_sync_body_len(500).unwrap(), 2_723_199);
     assert_eq!(SLOT_BYTES, 5308);
-    // Every valid N maps back from its length, and nothing else does.
+    // Every valid N up to the D146 cap maps back from its length, and
+    // nothing else does; a body naming more channels is refused.
     for n in 1..=508 {
         let len = history_sync_body_len(n).unwrap();
-        assert_eq!(history_sync_channel_count(len), Some(n));
+        let want = (n <= MAX_HISTORY_SYNC_CHANNELS).then_some(n);
+        assert_eq!(history_sync_channel_count(len), want);
         assert_eq!(history_sync_channel_count(len + 1), None);
         assert_eq!(history_sync_channel_count(len - 1), None);
     }
+    assert_eq!(
+        history_sync_body_len(MAX_HISTORY_SYNC_CHANNELS).unwrap(),
+        701_007
+    );
+    assert!(
+        history_sync_body_len(MAX_HISTORY_SYNC_CHANNELS)
+            .unwrap()
+            .div_ceil(3)
+            * 4
+            < 1 << 20
+    );
     assert_eq!(history_sync_channel_count(0), None);
     assert_eq!(
         history_sync_channel_count(history_sync_body_len(508).unwrap() + SLOT_BYTES),
