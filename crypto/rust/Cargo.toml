@@ -27,10 +27,10 @@ openmls_traits = "=0.7.0-rc.1"
 # voprf 0.6 takes rand_core 0.10 generators; the OS generator is getrandom's
 # `SysRng`. Both are already in the graph (rand 0.10, crypto-bigint 0.7) with
 # these features, so the direct pins add no crate.
-getrandom = { version = "=0.4.3", default-features = false, features = ["sys_rng"] }
+getrandom = { version = "=0.4.4", default-features = false, features = ["sys_rng"] }
 rand_core = { version = "=0.10.1", default-features = false }
-sha2 = "=0.11.1"
-serde_json = "=1.0.154"
+sha2 = "=0.11.3"
+serde_json = "=1.0.157"
 tls_codec = "=0.5.0"
 voprf = { version = "=0.6.0-pre.2", default-features = false, features = ["ristretto255-ciphersuite"] }
 # L2-3 designated-verifier franking (owner-approved 2026-11-12): raw X25519
