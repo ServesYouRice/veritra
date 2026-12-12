@@ -198,19 +198,8 @@ class CommunityScreen extends StatelessWidget {
   /// Channel conversations whose community is not in the listed set — for
   /// example a channel in a community the account can no longer list. Without
   /// this fallback they would be unreachable.
-  static List<Conversation> _orphanChannels(AppState state) {
-    final known = <String>{
-      for (final channels in state.channelsByCommunity.values)
-        for (final channel in channels) channel.id,
-    };
-    return state.conversations
-        .where((conversation) =>
-            conversation.isChannel &&
-            !conversation.isCommunityShared &&
-            (conversation.channelId == null ||
-                !known.contains(conversation.channelId)))
-        .toList(growable: false);
-  }
+  static List<Conversation> _orphanChannels(AppState state) =>
+      orphanChannelConversations(state);
 
   Future<void> _createCommunity(BuildContext context) async {
     final name = await _promptForName(
@@ -749,4 +738,20 @@ class _BarAction extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Channel conversations whose community or channel is missing from the
+/// listed metadata. Both community views list them, so they stay reachable.
+List<Conversation> orphanChannelConversations(AppState state) {
+  final known = <String>{
+    for (final channels in state.channelsByCommunity.values)
+      for (final channel in channels) channel.id,
+  };
+  return state.conversations
+      .where((conversation) =>
+          conversation.isChannel &&
+          !conversation.isCommunityShared &&
+          (conversation.channelId == null ||
+              !known.contains(conversation.channelId)))
+      .toList(growable: false);
 }

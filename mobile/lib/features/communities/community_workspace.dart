@@ -17,7 +17,8 @@ import '../chat/chat_screen.dart';
 import '../chat/roles_screen.dart';
 import '../reports/owner_reports_screen.dart';
 import 'community_info_screen.dart';
-import 'community_screen.dart' show createCommunityDialog;
+import 'community_screen.dart'
+    show createCommunityDialog, orphanChannelConversations;
 import 'create_channel_screen.dart';
 import 'edit_info_dialog.dart';
 import 'membership_screens.dart';
@@ -48,6 +49,9 @@ class _CommunityWorkspaceState extends State<CommunityWorkspace> {
   String? _selectedCommunityId;
   String? _selectedConversationId;
   String? _selectedChannelId;
+
+  /// The "Other channels you are in" list is open in the sidebar.
+  bool _otherSelected = false;
   final Set<String> _collapsedCategories = <String>{};
 
   @override
@@ -64,8 +68,12 @@ class _CommunityWorkspaceState extends State<CommunityWorkspace> {
     if (widget.initialCommunityId != oldWidget.initialCommunityId &&
         widget.initialCommunityId != null) {
       _selectedCommunityId = widget.initialCommunityId;
+      _otherSelected = false;
     }
-    if (widget.initialConversationId != oldWidget.initialConversationId &&
+    // Two open channels of one community share a conversation, so a switch
+    // between them changes only the channel.
+    if ((widget.initialConversationId != oldWidget.initialConversationId ||
+            widget.initialChannelId != oldWidget.initialChannelId) &&
         widget.initialConversationId != null) {
       _selectedConversationId = widget.initialConversationId;
       _selectedChannelId = widget.initialChannelId;
@@ -119,8 +127,19 @@ class _CommunityWorkspaceState extends State<CommunityWorkspace> {
     state.selectAndPrepare(convId);
     setState(() {
       _selectedCommunityId = community.id;
+      _otherSelected = false;
       _selectedConversationId = convId;
       _selectedChannelId = routedChannelId;
+    });
+  }
+
+  void _selectOrphan(Conversation conversation) {
+    state.selectChannel(conversation.id, null);
+    state.selectAndPrepare(conversation.id);
+    setState(() {
+      _otherSelected = true;
+      _selectedConversationId = conversation.id;
+      _selectedChannelId = null;
     });
   }
 
@@ -220,8 +239,9 @@ class _CommunityWorkspaceState extends State<CommunityWorkspace> {
     final scheme = theme.colorScheme;
     final hairline = BoneColors.hairline(theme.brightness);
     final communities = state.communities;
+    final orphans = orphanChannelConversations(state);
 
-    if (communities.isEmpty) {
+    if (communities.isEmpty && orphans.isEmpty) {
       return Scaffold(
         body: !state.communitiesLoaded
             ? const Center(child: CircularProgressIndicator())
@@ -251,24 +271,31 @@ class _CommunityWorkspaceState extends State<CommunityWorkspace> {
       );
     }
 
-    final activeCommunity =
-        communities.where((c) => c.id == _selectedCommunityId).firstOrNull ??
+    final showOther =
+        orphans.isNotEmpty && (_otherSelected || communities.isEmpty);
+    final activeCommunity = showOther
+        ? null
+        : communities.where((c) => c.id == _selectedCommunityId).firstOrNull ??
             communities.first;
-    final channels =
-        state.channelsByCommunity[activeCommunity.id] ?? const <Channel>[];
+    final channels = activeCommunity == null
+        ? const <Channel>[]
+        : state.channelsByCommunity[activeCommunity.id] ?? const <Channel>[];
 
     // Auto-select the first openable channel if none is selected in this community.
     String? activeConvId = _selectedConversationId;
     String? activeChannelId = _selectedChannelId;
     final belongsToCommunity = activeConvId != null &&
-        channels.any((ch) {
-          final id = _conversationIdFor(ch);
-          if (id != activeConvId) return false;
-          if (ch.isRouted && ch.kind != 'private') {
-            return activeChannelId == ch.id;
-          }
-          return activeChannelId == null;
-        });
+        (showOther
+            ? activeChannelId == null &&
+                orphans.any((conversation) => conversation.id == activeConvId)
+            : channels.any((ch) {
+                final id = _conversationIdFor(ch);
+                if (id != activeConvId) return false;
+                if (ch.isRouted && ch.kind != 'private') {
+                  return activeChannelId == ch.id;
+                }
+                return activeChannelId == null;
+              }));
     if (!belongsToCommunity) {
       activeConvId = null;
       activeChannelId = null;
@@ -295,11 +322,26 @@ class _CommunityWorkspaceState extends State<CommunityWorkspace> {
                           name: state.communityDisplayName(community) ??
                               l10n.communityPlaceholderName,
                           iconPng: state.communityIcon(community)?.png,
-                          selected: community.id == activeCommunity.id,
+                          selected: community.id == activeCommunity?.id,
                           unread: _communityUnread(community),
                           onTap: () => setState(() {
                             _selectedCommunityId = community.id;
+                            _otherSelected = false;
                           }),
+                        ),
+                      if (orphans.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: BoneSpacing.xs,
+                          ),
+                          child: IconButton(
+                            key: const Key('workspace-other-channels'),
+                            tooltip: l10n.communityOtherChannels,
+                            isSelected: showOther,
+                            onPressed: () =>
+                                setState(() => _otherSelected = true),
+                            icon: const Icon(Icons.tag),
+                          ),
                         ),
                     ],
                   ),
@@ -330,36 +372,43 @@ class _CommunityWorkspaceState extends State<CommunityWorkspace> {
           color: scheme.surfaceContainerLow,
           child: SizedBox(
             width: 260,
-            child: _ChannelSidebar(
-              state: state,
-              community: activeCommunity,
-              channels: channels,
-              activeConversationId: activeConvId,
-              activeChannelId: activeChannelId,
-              collapsedCategories: _collapsedCategories,
-              conversationIdFor: _conversationIdFor,
-              channelUnread: _channelUnread,
-              onToggleCategory: (id) => setState(() {
-                if (!_collapsedCategories.add(id)) {
-                  _collapsedCategories.remove(id);
-                }
-              }),
-              onSelectChannel: (channel) =>
-                  _selectChannel(activeCommunity, channel),
-              onCreateChannel: () => _createChannel(context, activeCommunity),
-              onEditCommunity: () => _editInfo(context, activeCommunity),
-              onEditChannel: (channel) =>
-                  _editInfo(context, activeCommunity, channel: channel),
-              onOpenDetails: () => Navigator.of(context).push(
-                sharedAxisRoute<void>(
-                  (_) => CommunityDetailsScreen(
+            child: activeCommunity == null
+                ? _OtherChannelsSidebar(
+                    conversations: orphans,
+                    activeConversationId: activeConvId,
+                    onSelect: _selectOrphan,
+                  )
+                : _ChannelSidebar(
                     state: state,
                     community: activeCommunity,
+                    channels: channels,
+                    activeConversationId: activeConvId,
+                    activeChannelId: activeChannelId,
+                    collapsedCategories: _collapsedCategories,
+                    conversationIdFor: _conversationIdFor,
+                    channelUnread: _channelUnread,
+                    onToggleCategory: (id) => setState(() {
+                      if (!_collapsedCategories.add(id)) {
+                        _collapsedCategories.remove(id);
+                      }
+                    }),
+                    onSelectChannel: (channel) =>
+                        _selectChannel(activeCommunity, channel),
+                    onCreateChannel: () =>
+                        _createChannel(context, activeCommunity),
+                    onEditCommunity: () => _editInfo(context, activeCommunity),
+                    onEditChannel: (channel) =>
+                        _editInfo(context, activeCommunity, channel: channel),
+                    onOpenDetails: () => Navigator.of(context).push(
+                      sharedAxisRoute<void>(
+                        (_) => CommunityDetailsScreen(
+                          state: state,
+                          community: activeCommunity,
+                        ),
+                      ),
+                    ),
+                    onQuickSwitch: () => _openQuickSwitcher(context),
                   ),
-                ),
-              ),
-              onQuickSwitch: () => _openQuickSwitcher(context),
-            ),
           ),
         ),
         VerticalDivider(width: 1, color: hairline),
@@ -717,7 +766,7 @@ class _ChannelSidebar extends StatelessWidget {
           onLongPress: canEdit ? () => onEditChannel(channel) : null,
           borderRadius: BorderRadius.circular(BoneRadii.sm),
           child: Container(
-            constraints: const BoxConstraints(minHeight: 40),
+            constraints: const BoxConstraints(minHeight: 48),
             padding: const EdgeInsets.symmetric(
               horizontal: BoneSpacing.sm,
               vertical: BoneSpacing.xs,
@@ -756,6 +805,15 @@ class _ChannelSidebar extends StatelessWidget {
                     child: StatusDot(
                       semanticsLabel: l10n.chatListUnreadSpoken(unread),
                     ),
+                  ),
+                // Visible for mouse, keyboard and screen-reader users; the
+                // right-click and long-press stay as shortcuts.
+                if (canEdit)
+                  IconButton(
+                    tooltip: l10n.channelEditInfo,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => onEditChannel(channel),
+                    icon: const Icon(Icons.edit_outlined, size: 18),
                   ),
               ],
             ),
@@ -840,7 +898,16 @@ class _ChannelSidebar extends StatelessWidget {
       itemBuilder: (_) => <PopupMenuEntry<String>>[
         for (final action in actions)
           PopupMenuItem<String>(
+            key: switch (action.key) {
+              'info' => Key('community-info-${community.id}'),
+              'roles' => Key('community-roles-${community.id}'),
+              'reports' => Key('community-reports-${community.id}'),
+              _ => null,
+            },
             value: action.key,
+            // Editing and creating wait for the busy operation to finish.
+            enabled: !state.busy ||
+                (action.key != 'edit' && action.key != 'channel'),
             child: Row(
               children: <Widget>[
                 Icon(action.icon, size: 20),
@@ -849,6 +916,67 @@ class _ChannelSidebar extends StatelessWidget {
               ],
             ),
           ),
+      ],
+    );
+  }
+}
+
+/// The sidebar for channels whose community is not listed (the same
+/// fallback as [CommunityScreen]'s "Other channels you are in").
+class _OtherChannelsSidebar extends StatelessWidget {
+  const _OtherChannelsSidebar({
+    required this.conversations,
+    required this.activeConversationId,
+    required this.onSelect,
+  });
+
+  final List<Conversation> conversations;
+  final String? activeConversationId;
+  final ValueChanged<Conversation> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Container(
+          height: 56,
+          alignment: AlignmentDirectional.centerStart,
+          padding: const EdgeInsets.symmetric(horizontal: BoneSpacing.md),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(color: BoneColors.hairline(theme.brightness)),
+            ),
+          ),
+          child: Text(
+            l10n.communityOtherChannels,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.titleMedium,
+          ),
+        ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.all(BoneSpacing.sm),
+            children: <Widget>[
+              for (final conversation in conversations)
+                ListTile(
+                  key: Key('workspace-other-${conversation.id}'),
+                  leading: const Icon(Icons.tag),
+                  title: Text(
+                    conversation.title ?? l10n.searchTypeChannel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  subtitle: Text(l10n.communityChannelSubtitle),
+                  selected: conversation.id == activeConversationId,
+                  onTap: () => onSelect(conversation),
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }

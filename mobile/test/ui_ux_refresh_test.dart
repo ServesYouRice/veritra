@@ -520,6 +520,114 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
 
+    testWidgets('CommunityWorkspace keeps channels of unlisted communities',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final state = _makeState();
+      addTearDown(state.dispose);
+      state
+        ..communitiesLoaded = true
+        ..communities = <Community>[Community(id: 'comm_1', name: 'Builders')]
+        ..channelsByCommunity = <String, List<Channel>>{
+          'comm_1': <Channel>[
+            Channel(
+                id: 'chan_1',
+                communityId: 'comm_1',
+                name: 'announcements',
+                kind: 'open'),
+          ],
+        }
+        ..conversations = <Conversation>[
+          ...state.conversations,
+          Conversation(
+            id: 'conv_orphan',
+            kind: 'community_channel',
+            channelId: 'chan_gone',
+            title: 'old-ops',
+            createdBy: 'alice',
+          ),
+        ];
+
+      await tester.pumpWidget(
+        _app(Scaffold(body: CommunityWorkspace(state: state))),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('old-ops'), findsNothing);
+
+      await tester.tap(find.byKey(const Key('workspace-other-channels')));
+      await tester.pumpAndSettle();
+      expect(find.text(englishL10n.communityOtherChannels), findsOneWidget);
+      await tester.tap(find.text('old-ops'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(ChatScreen), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('CommunityWorkspace follows a switch between two channels',
+        (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final state = _makeState();
+      addTearDown(state.dispose);
+      Channel open(String id) => Channel(
+            id: id,
+            communityId: 'comm_1',
+            name: id,
+            kind: 'open',
+            conversationId: 'conv_shared',
+            layoutGeneration: 1,
+          );
+      state
+        ..communitiesLoaded = true
+        ..communities = <Community>[
+          Community(
+              id: 'comm_1',
+              name: 'Builders',
+              sharedConversationId: 'conv_shared'),
+        ]
+        ..channelsByCommunity = <String, List<Channel>>{
+          'comm_1': <Channel>[open('chan_a'), open('chan_b')],
+        }
+        ..conversations = <Conversation>[
+          ...state.conversations,
+          Conversation(
+            id: 'conv_shared',
+            kind: 'community_shared',
+            createdBy: 'alice',
+          ),
+        ];
+
+      Widget workspace(String channelId) => _app(Scaffold(
+            body: CommunityWorkspace(
+              state: state,
+              initialCommunityId: 'comm_1',
+              initialConversationId: 'conv_shared',
+              initialChannelId: channelId,
+            ),
+          ));
+      await tester.pumpWidget(workspace('chan_a'));
+      await tester.pump();
+      expect(
+          find.byKey(
+              const ValueKey<String>('community-chat-conv_shared-chan_a')),
+          findsOneWidget);
+
+      // Same conversation, other channel: the thread and sidebar follow.
+      await tester.pumpWidget(workspace('chan_b'));
+      await tester.pump();
+      expect(
+          find.byKey(
+              const ValueKey<String>('community-chat-conv_shared-chan_b')),
+          findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('Quick Switcher filters local conversations and returns target',
         (
       tester,
