@@ -1975,7 +1975,7 @@ class _MessageList extends StatelessWidget {
             ? null
             : replyTarget.senderAccountId == state.session?.accountId
                 ? context.l10n.chatSenderYou
-                : _senderLabel(replyTarget.senderAccountId);
+                : _senderLabel(context.l10n, replyTarget.senderAccountId);
         final older = messageIndex + 1 < messages.length
             ? messages[messageIndex + 1]
             : null;
