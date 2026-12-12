@@ -340,6 +340,39 @@ void main() {
       expect(state.stub.encrypted.single.$2['reaction'], '🎉');
     });
 
+    testWidgets(
+        'mention suggestions offer only names the sender parser reads whole',
+        (tester) async {
+      final state = _makeState();
+      addTearDown(state.dispose);
+      state.membersByConversation['conv_grp'] = <ConversationMember>[
+        ...state.membersByConversation['conv_grp']!,
+        ConversationMember(accountId: 'ann', username: 'ann', role: 'member'),
+        ConversationMember(
+            accountId: 'annlee', username: 'ann-lee', role: 'member'),
+      ];
+      await tester.pumpWidget(
+        _app(ChatScreen(state: state, conversationId: 'conv_grp')),
+      );
+      await tester.pumpAndSettle();
+      final composer = find.byType(TextField).last;
+
+      await tester.enterText(composer, 'hi @ann');
+      await tester.pump();
+      final suggestions = find.byKey(const Key('composer-mention-suggestions'));
+      expect(suggestions, findsOneWidget);
+      expect(find.descendant(of: suggestions, matching: find.text('@ann')),
+          findsOneWidget);
+      // "@ann-lee" would be sent as a mention of "@ann": never offered.
+      expect(find.textContaining('ann-lee'), findsNothing);
+
+      await tester.enterText(composer, 'hi @ann-');
+      await tester.pump();
+      expect(suggestions, findsNothing);
+      // Let the composer's draft save finish.
+      await tester.pump(const Duration(seconds: 5));
+    });
+
     testWidgets('compact 1-row pin bar cycles pins and opens pinned sheet', (
       tester,
     ) async {

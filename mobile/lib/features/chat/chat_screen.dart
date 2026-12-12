@@ -3387,7 +3387,12 @@ class _MentionSuggestions extends StatelessWidget {
   final String? ownAccountId;
   final ProfileService? profiles;
 
-  static final RegExp _trigger = RegExp(r'(?:^|\s)@([a-zA-Z0-9._-]{0,32})$');
+  // The send-time parser (crypto/message_format.dart) reads a mention as
+  // `@[A-Za-z0-9_]+`. The suggester uses the same characters, and offers only
+  // usernames the parser reads whole: "@ann-lee" would be sent as a mention
+  // of "@ann", who may be someone else.
+  static final RegExp _trigger = RegExp(r'(?:^|\s)@([A-Za-z0-9_]{0,32})$');
+  static final RegExp _mentionable = RegExp(r'^[A-Za-z0-9_]+$');
 
   @override
   Widget build(BuildContext context) {
@@ -3407,7 +3412,7 @@ class _MentionSuggestions extends StatelessWidget {
         for (final member in members) {
           if (member.accountId == ownAccountId) continue;
           final handle = member.username;
-          if (handle == null || handle.isEmpty) continue;
+          if (handle == null || !_mentionable.hasMatch(handle)) continue;
           final displayName =
               profiles?.account(member.accountId)?.name?.toLowerCase() ?? '';
           if (needle.isEmpty ||
