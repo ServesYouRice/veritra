@@ -660,6 +660,7 @@
   "chatListDisappearingAfter": "Disappearing after {duration}",
   "@chatListDisappearingAfter": {"placeholders": {"duration": {"type": "String"}}},
   "chatListUnreadSpoken": "{count, plural, =1{1 unread message} other{{count} unread messages}}",
+  "navUnreadMessages": "Unread messages",
   "@chatListUnreadSpoken": {"placeholders": {"count": {"type": "int", "format": "decimalPattern"}}},
   "chatListUnreadCount": "{count}",
   "@chatListUnreadCount": {"placeholders": {"count": {"type": "int", "format": "decimalPattern"}}},

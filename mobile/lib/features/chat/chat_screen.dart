@@ -746,8 +746,8 @@ class _ChatScreenState extends State<ChatScreen> {
                       padding: const EdgeInsets.symmetric(
                         horizontal: BoneSpacing.sm,
                       ),
-                      minimumSize: const Size(0, 32),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      // A full 48 dp target (the bar grows to fit it).
+                      minimumSize: const Size(48, BoneSpacing.minTapTarget),
                     ),
                     onPressed: _showAllPinnedMessages,
                     child: Text(

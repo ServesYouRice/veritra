@@ -222,7 +222,9 @@ ThemeData _buildTheme(Brightness brightness) {
     ),
     chipTheme: ChipThemeData(
       backgroundColor: scheme.surfaceContainerHigh,
-      side: BorderSide(color: BoneColors.hairline(brightness)),
+      // Chips are controls (filters, scope, mentions): their edge keeps the
+      // 3:1 control contrast (WCAG 1.4.11), not the decorative hairline.
+      side: BorderSide(color: scheme.outlineVariant),
       labelStyle: textTheme.labelSmall,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(BoneRadii.pill),
@@ -280,12 +282,13 @@ ThemeData _buildTheme(Brightness brightness) {
       minWidth: 88,
       selectedIconTheme: IconThemeData(color: scheme.primary),
       unselectedIconTheme: IconThemeData(color: scheme.onSurfaceVariant),
-      selectedLabelTextStyle: TextStyle(
+      // From the text theme, so the labels use the app's font.
+      selectedLabelTextStyle: textTheme.labelMedium?.copyWith(
         fontSize: 12,
         fontWeight: FontWeight.w600,
         color: scheme.primary,
       ),
-      unselectedLabelTextStyle: TextStyle(
+      unselectedLabelTextStyle: textTheme.labelMedium?.copyWith(
         fontSize: 12,
         fontWeight: FontWeight.w500,
         color: scheme.onSurfaceVariant,

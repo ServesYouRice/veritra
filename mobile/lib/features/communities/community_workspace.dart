@@ -361,6 +361,13 @@ class _CommunityWorkspaceState extends State<CommunityWorkspace> {
                   onPressed: () => _join(context),
                   icon: const Icon(Icons.link),
                 ),
+                // The visible twin of F5 / Ctrl+R.
+                IconButton(
+                  key: const Key('workspace-refresh'),
+                  tooltip: l10n.commonRefresh,
+                  onPressed: state.refreshCommunities,
+                  icon: const Icon(Icons.refresh),
+                ),
                 const SizedBox(height: BoneSpacing.sm),
               ],
             ),
@@ -637,30 +644,34 @@ class _ChannelSidebar extends StatelessWidget {
             BoneSpacing.sm,
             BoneSpacing.xs,
           ),
-          child: InkWell(
-            onTap: onQuickSwitch,
-            borderRadius: BorderRadius.circular(BoneRadii.sm),
-            child: Container(
-              height: 36,
-              padding: const EdgeInsets.symmetric(horizontal: BoneSpacing.md),
-              decoration: BoxDecoration(
-                color: scheme.surfaceContainerHigh,
-                borderRadius: BorderRadius.circular(BoneRadii.sm),
-                border: Border.all(color: hairline),
-              ),
-              child: Row(
-                children: <Widget>[
-                  Icon(Icons.search, size: 16, color: scheme.onSurfaceVariant),
-                  const SizedBox(width: BoneSpacing.sm),
-                  Expanded(
-                    child: Text(
-                      l10n.quickSwitcherTitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodySmall,
+          child: Semantics(
+            button: true,
+            child: InkWell(
+              onTap: onQuickSwitch,
+              borderRadius: BorderRadius.circular(BoneRadii.sm),
+              child: Container(
+                height: 36,
+                padding: const EdgeInsets.symmetric(horizontal: BoneSpacing.md),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(BoneRadii.sm),
+                  border: Border.all(color: scheme.outlineVariant),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Icon(Icons.search,
+                        size: 16, color: scheme.onSurfaceVariant),
+                    const SizedBox(width: BoneSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        l10n.quickSwitcherTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

@@ -368,23 +368,28 @@ class _NavBadgeIcon extends StatelessWidget {
       builder: (context, hasUnread, child) {
         if (!hasUnread) return child!;
         final scheme = Theme.of(context).colorScheme;
-        return Stack(
-          clipBehavior: Clip.none,
-          children: <Widget>[
-            child!,
-            Positioned(
-              right: -3,
-              top: -2,
-              child: Container(
-                width: 7,
-                height: 7,
-                decoration: BoxDecoration(
-                  color: scheme.primary,
-                  shape: BoxShape.circle,
+        // The dot is spoken too: a screen reader hears "Unread messages"
+        // with the destination.
+        return Semantics(
+          label: context.l10n.navUnreadMessages,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: <Widget>[
+              child!,
+              Positioned(
+                right: -3,
+                top: -2,
+                child: Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: scheme.primary,
+                    shape: BoxShape.circle,
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         );
       },
       child: glyph,
@@ -478,15 +483,15 @@ class _NavItem extends StatelessWidget {
       width: MediaQuery.sizeOf(context).width,
       textScale: MediaQuery.textScalerOf(context).scale(1),
     );
-    final iconWidget = ExcludeSemantics(
-      child: _NavBadgeIcon(
-        state: state,
-        destinationIndex: destinationIndex,
-        selected: selected,
-        icon: selected ? destination.selectedIcon : destination.icon,
-        size: 20,
-        color: foreground,
-      ),
+    // Not excluded from semantics: the glyph has no label, and the unread
+    // dot names itself.
+    final iconWidget = _NavBadgeIcon(
+      state: state,
+      destinationIndex: destinationIndex,
+      selected: selected,
+      icon: selected ? destination.selectedIcon : destination.icon,
+      size: 20,
+      color: foreground,
     );
     // NavigationBar supplied the selected/button semantics for free; a
     // hand-rolled bar has to say it itself or the nav stops announcing which

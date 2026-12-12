@@ -3009,6 +3009,12 @@ abstract class AppLocalizations {
   /// **'{count, plural, =1{1 unread message} other{{count} unread messages}}'**
   String chatListUnreadSpoken(int count);
 
+  /// No description provided for @navUnreadMessages.
+  ///
+  /// In en, this message translates to:
+  /// **'Unread messages'**
+  String get navUnreadMessages;
+
   /// No description provided for @chatListUnreadCount.
   ///
   /// In en, this message translates to:

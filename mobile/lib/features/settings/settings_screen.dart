@@ -20,6 +20,7 @@ import '../../ui/format.dart';
 import '../../ui/motion.dart';
 import '../../ui/photo_avatar.dart';
 import '../../ui/tokens.dart';
+import '../../ui/widgets/bar_action.dart';
 import '../../ui/widgets/constrained_body.dart';
 import '../../ui/widgets/large_title_bar.dart';
 import '../../ui/widgets/section_header.dart';
@@ -63,7 +64,16 @@ class SettingsScreen extends StatelessWidget {
         final activeDevices =
             state.devices.where((d) => d.revokedAt == null).length;
         return Scaffold(
-          appBar: LargeTitleBar(title: l10n.settingsTitle),
+          appBar: LargeTitleBar(
+            title: l10n.settingsTitle,
+            actions: <Widget>[
+              BarAction(
+                label: l10n.commonRefresh,
+                onPressed: state.busy ? null : state.refreshDevices,
+                icon: Icons.refresh,
+              ),
+            ],
+          ),
           // Compact rows (48 dp) so the tab fits two screens (U18).
           body: ConstrainedBody(
             child: ListTileTheme(

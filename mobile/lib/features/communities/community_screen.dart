@@ -9,6 +9,7 @@ import '../../ui/photo_avatar.dart';
 import '../../ui/motion.dart';
 import '../../ui/tokens.dart';
 import '../../ui/validation.dart';
+import '../../ui/widgets/refresh_action.dart';
 import '../../ui/widgets/constrained_body.dart';
 import '../../ui/widgets/empty_state.dart';
 import '../../ui/widgets/large_title_bar.dart';
@@ -80,6 +81,7 @@ class CommunityScreen extends StatelessWidget {
             tooltip: context.l10n.communityNew,
             onPressed: state.busy ? null : () => _createCommunity(context),
           ),
+          RefreshAction(onRefresh: state.refreshCommunities),
         ],
       ),
       body: RefreshIndicator(

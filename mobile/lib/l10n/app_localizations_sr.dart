@@ -1783,6 +1783,9 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String get navUnreadMessages => 'Непрочитане поруке';
+
+  @override
   String chatListUnreadCount(int count) {
     final intl.NumberFormat countNumberFormat =
         intl.NumberFormat.decimalPattern(localeName);
@@ -7556,6 +7559,9 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
     );
     return '$_temp0';
   }
+
+  @override
+  String get navUnreadMessages => 'Nepročitane poruke';
 
   @override
   String chatListUnreadCount(int count) {

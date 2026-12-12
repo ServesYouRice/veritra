@@ -13,6 +13,7 @@ import '../../ui/motion.dart';
 import '../../ui/photo_avatar.dart';
 import '../../ui/reauthenticate.dart';
 import '../../ui/tokens.dart';
+import '../../ui/widgets/refresh_action.dart';
 import '../../ui/widgets/empty_state.dart';
 import '../../ui/widgets/bar_action.dart';
 import '../../ui/widgets/large_title_bar.dart';
@@ -88,7 +89,6 @@ class _ChatListScreenState extends State<ChatListScreen> {
   Widget _build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final hairline = BoneColors.hairline(theme.brightness);
     final conversations = _visibleConversations(state);
     // Strangers wait behind one Requests row above the chats (B8, U28); they
     // never show in Archived.
@@ -265,6 +265,8 @@ class _ChatListScreenState extends State<ChatListScreen> {
                     sharedAxisRoute<void>(
                         (_) => CopiedHistoryListScreen(state: state))),
                 icon: Icons.history),
+          // Desktop only: a visible twin of F5 / Ctrl+R (phones pull down).
+          RefreshAction(onRefresh: state.refreshConversations),
           if (!archived)
             IconButton(
               tooltip: context.l10n.chatListSearch,
@@ -288,37 +290,42 @@ class _ChatListScreenState extends State<ChatListScreen> {
                 BoneSpacing.md,
                 BoneSpacing.xs,
               ),
-              child: InkWell(
-                key: const Key('chat-list-quick-switch'),
-                onTap: widget.onQuickSwitch,
-                borderRadius: BorderRadius.circular(BoneRadii.sm),
-                child: Container(
-                  height: 36,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: BoneSpacing.md,
-                  ),
-                  decoration: BoxDecoration(
-                    color: scheme.surfaceContainerHigh,
-                    borderRadius: BorderRadius.circular(BoneRadii.sm),
-                    border: Border.all(color: hairline),
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Icon(
-                        Icons.search,
-                        size: 16,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      const SizedBox(width: BoneSpacing.sm),
-                      Expanded(
-                        child: Text(
-                          context.l10n.quickSwitcherTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall,
+              // A control, announced as a button; Ctrl+K / Cmd+K is its
+              // keyboard shortcut.
+              child: Semantics(
+                button: true,
+                child: InkWell(
+                  key: const Key('chat-list-quick-switch'),
+                  onTap: widget.onQuickSwitch,
+                  borderRadius: BorderRadius.circular(BoneRadii.sm),
+                  child: Container(
+                    height: 36,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: BoneSpacing.md,
+                    ),
+                    decoration: BoxDecoration(
+                      color: scheme.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(BoneRadii.sm),
+                      border: Border.all(color: scheme.outlineVariant),
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Icon(
+                          Icons.search,
+                          size: 16,
+                          color: scheme.onSurfaceVariant,
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: BoneSpacing.sm),
+                        Expanded(
+                          child: Text(
+                            context.l10n.quickSwitcherTitle,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1069,7 +1076,10 @@ class _RowSubtitle extends StatelessWidget {
         if (state.showChatPreviews) {
           final draft = state.composerDrafts.textFor(conversation.id).trim();
           if (draft.isNotEmpty) {
-            return (l10n.chatListDraftPrefix(draft), true);
+            return (
+              l10n.chatListDraftPrefix(chatDraftPreviewText(l10n, draft)),
+              true,
+            );
           }
         }
         return (

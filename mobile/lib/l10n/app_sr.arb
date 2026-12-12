@@ -515,6 +515,7 @@
   "chatPreviewPoll": "Анкета",
   "chatListDisappearingAfter": "Нестајуће поруке: {duration}",
   "chatListUnreadSpoken": "{count, plural, one{{count} непрочитана порука} few{{count} непрочитане поруке} other{{count} непрочитаних порука}}",
+  "navUnreadMessages": "Непрочитане поруке",
   "chatListUnreadCount": "{count}",
   "chatListUnreadOverflow": "99+",
   "conversationGroupChat": "Групно ћаскање",

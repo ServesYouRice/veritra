@@ -462,6 +462,25 @@ void main() {
       expect(find.text('Draft: See you at 5'), findsNothing);
       state.flushDrafts();
     });
+
+    testWidgets('a draft with a spoiler never shows the spoiler on the list',
+        (tester) async {
+      final state = _makeState();
+      addTearDown(state.dispose);
+      state.composerDrafts
+          .setText('conv_dm', 'the ending is ||he was a ghost||');
+      state.showChatPreviews = true;
+
+      await tester.pumpWidget(_app(ChatListScreen(state: state)));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('ghost'), findsNothing);
+      expect(
+        find.text(englishL10n.chatListDraftPrefix(englishL10n.w8HiddenSpoiler)),
+        findsOneWidget,
+      );
+      state.flushDrafts();
+    });
   });
 
   group('Desktop workspace, Quick Switcher, Settings & Scoped Search', () {

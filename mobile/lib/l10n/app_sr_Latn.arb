@@ -486,6 +486,7 @@
   "chatPreviewPoll": "Anketa",
   "chatListDisappearingAfter": "Nestajuće poruke: {duration}",
   "chatListUnreadSpoken": "{count, plural, one{{count} nepročitana poruka} few{{count} nepročitane poruke} other{{count} nepročitanih poruka}}",
+  "navUnreadMessages": "Nepročitane poruke",
   "chatListUnreadCount": "{count}",
   "chatListUnreadOverflow": "99+",
   "conversationGroupChat": "Grupno ćaskanje",

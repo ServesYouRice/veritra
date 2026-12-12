@@ -1770,6 +1770,9 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get navUnreadMessages => 'Unread messages';
+
+  @override
   String chatListUnreadCount(int count) {
     final intl.NumberFormat countNumberFormat =
         intl.NumberFormat.decimalPattern(localeName);

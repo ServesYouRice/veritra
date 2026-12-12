@@ -38,10 +38,7 @@ class WelcomeChoices extends StatelessWidget {
             ),
           ),
           icon: const Icon(Icons.card_giftcard_outlined),
-          label: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(l10n.welcomeHaveInvite, maxLines: 1),
-          ),
+          label: Text(l10n.welcomeHaveInvite),
         ),
         const SizedBox(height: BoneSpacing.md),
         OutlinedButton.icon(
@@ -54,10 +51,7 @@ class WelcomeChoices extends StatelessWidget {
             ),
           ),
           icon: const Icon(Icons.login),
-          label: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(l10n.welcomeHaveAccount, maxLines: 1),
-          ),
+          label: Text(l10n.welcomeHaveAccount),
         ),
         const SizedBox(height: BoneSpacing.lg),
         Center(
