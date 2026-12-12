@@ -304,6 +304,44 @@ void main() {
       state.flushDrafts();
     });
 
+    testWidgets('a swipe from the screen edge is left to the back gesture', (
+      tester,
+    ) async {
+      final state = _makeState();
+      addTearDown(state.dispose);
+      final t0 = DateTime.utc(2026, 8, 1, 10, 0).millisecondsSinceEpoch;
+      await _seedEffects(state.store, 'conv_dm', <MessageEffect>[
+        InsertMessageEffect(
+          key: 'dev_bob:m1',
+          conversationId: 'conv_dm',
+          senderAccountId: 'bob',
+          senderDeviceId: 'dev_bob',
+          kind: LocalMessageKind.text,
+          body: 'Reply to this',
+          createdAt: t0,
+          state: LocalMessageState.received,
+        ),
+      ]);
+      await state.refreshHistory('conv_dm');
+      await tester.pumpWidget(
+        _app(ChatScreen(state: state, conversationId: 'conv_dm')),
+      );
+      await tester.pumpAndSettle();
+
+      // Start on the message itself, inside the 32 dp edge strip.
+      final text = find.text('Reply to this');
+      final start = Offset(
+        tester.getTopLeft(text).dx - 8,
+        tester.getCenter(text).dy,
+      );
+      expect(start.dx, lessThan(32));
+      await tester.dragFrom(start, const Offset(110, 0));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Replying to: Reply to this'), findsNothing);
+      state.flushDrafts();
+    });
+
     testWidgets('tapping a reaction pill toggles the reaction', (tester) async {
       final state = _makeState();
       addTearDown(state.dispose);

@@ -2535,9 +2535,17 @@ class _SwipeForActionsState extends State<_SwipeForActions> {
   Duration _startedAt = Duration.zero;
   double _replyOffset = 0;
 
+  /// The finger went down at the leading screen edge, where iOS swipe-back
+  /// and Android edge-back start: that swipe is never a reply.
+  bool _fromEdge = false;
+
+  /// Width of the leading-edge strip left to the system back gesture.
+  static const double _edgeStrip = 32;
+
   @override
   Widget build(BuildContext context) {
     final isLtr = Directionality.of(context) == TextDirection.ltr;
+    final screenWidth = MediaQuery.sizeOf(context).width;
     final towardStart = isLtr ? -1.0 : 1.0;
     final towardEnd = -towardStart;
     final scheme = Theme.of(context).colorScheme;
@@ -2554,9 +2562,16 @@ class _SwipeForActionsState extends State<_SwipeForActions> {
         _pointer = event.pointer;
         _start = event.position;
         _startedAt = event.timeStamp;
+        _fromEdge = isLtr
+            ? event.position.dx <= _edgeStrip
+            : event.position.dx >= screenWidth - _edgeStrip;
       },
       onPointerMove: (event) {
-        if (event.pointer != _pointer || widget.onSwipeReply == null) return;
+        if (event.pointer != _pointer ||
+            widget.onSwipeReply == null ||
+            _fromEdge) {
+          return;
+        }
         final moved = event.position - _start;
         final alongEnd = moved.dx * towardEnd;
         if (alongEnd > 8 && moved.dy.abs() <= _SwipeForActions.drift) {
@@ -2581,6 +2596,7 @@ class _SwipeForActionsState extends State<_SwipeForActions> {
             quickEnough) {
           widget.onSwipe?.call();
         } else if (widget.onSwipeReply != null &&
+            !_fromEdge &&
             moved.dx * towardEnd >= _SwipeForActions.replyDistance &&
             verticalOk &&
             quickEnough) {

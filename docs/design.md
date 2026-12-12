@@ -350,9 +350,16 @@ moved out of `' · '`-joined subtitles and onto pills.
 - **Chat ergonomics**: consecutive same-sender messages within 2 minutes cluster
   with stacked inner corners, tappable reaction pills toggle reactions in place,
   quoted replies jump to the target message, swiping right triggers quick reply,
-  pins fold into a 1-row bar with a full-list sheet, accepted chats decrypt
-  in-memory image thumbnails inline, and desktop hover reveals a compact
-  quick-action pill while right-click opens a cursor-anchored context menu.
+  pins fold into a 1-row bar with a full-list sheet, and desktop hover reveals
+  a compact quick-action pill while right-click opens a cursor-anchored
+  context menu. Images still open on a tap: automatic inline previews are an
+  open owner question (OWN-69), not part of this design.
+- **Shortcuts and gestures each have a visible twin**: `Ctrl+K` / `Cmd+K` is
+  the "Jump to..." box; `Ctrl+F` is Search in Conversation details; `F5` /
+  `Ctrl+R` are the Refresh buttons; swipe-to-reply and one-tap reactions are
+  also in the message actions menu (long-press, right-click or the hover
+  pill). Refresh stays in the top bar of Settings, the chat list and
+  Communities on desktop.
 - **Search** opened from inside a chat (`Ctrl+F` or Conversation details) scopes
   local message search to `This chat` by default with a 1-tap toggle to
   `All chats`.
