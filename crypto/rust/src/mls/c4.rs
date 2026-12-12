@@ -36,24 +36,37 @@ fn role_type() -> ExtensionType {
     ExtensionType::Unknown(ROLE_EXTENSION_TYPE)
 }
 
-/// The capabilities every Veritra leaf advertises: OpenMLS's defaults plus
-/// the role extension. Key packages and a creator's leaf use it, so any
+/// The capabilities every Veritra leaf advertises: OpenMLS 0.9's defaults
+/// plus the role extension. Key packages and a creator's leaf use it, so any
 /// ABI 20 device can join a record group. Since ABI 23 (L2-1) it also lists
 /// the pad extension, which RFC 9420 requires of any extension a key
 /// package carries; nothing requires it of other leaves or of the group.
 /// Since ABI 28 (B6) it also lists the call-group marker, which a call
 /// group requires, so an older key package cannot be added to one.
 pub(super) fn leaf_capabilities() -> Capabilities {
+    capabilities_with(&[
+        role_type(),
+        ExtensionType::Unknown(crate::l2::PAD_EXTENSION_TYPE),
+        ExtensionType::Unknown(crate::b6::CALL_EXTENSION_TYPE),
+    ])
+}
+
+/// OpenMLS 0.9's default capabilities with `extensions`. OpenMLS 0.10 no
+/// longer fills an unset list (only the version), so the versions,
+/// ciphersuites and credential types 0.9 filled in are spelled out, in its
+/// order: leaf bytes stay what every earlier build sent
+/// (`tests/fixtures/openmls-0.9` checks them against a 0.9 key package).
+pub(crate) fn capabilities_with(extensions: &[ExtensionType]) -> Capabilities {
     Capabilities::new(
-        None,
-        None,
+        Some(&[ProtocolVersion::Mls10]),
         Some(&[
-            role_type(),
-            ExtensionType::Unknown(crate::l2::PAD_EXTENSION_TYPE),
-            ExtensionType::Unknown(crate::b6::CALL_EXTENSION_TYPE),
+            Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519,
+            Ciphersuite::MLS_128_DHKEMP256_AES128GCM_SHA256_P256,
+            Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519,
         ]),
+        Some(extensions),
         None,
-        None,
+        Some(&[CredentialType::Basic]),
     )
 }
 

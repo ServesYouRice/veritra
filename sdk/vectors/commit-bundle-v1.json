@@ -1,0 +1,99 @@
+{
+  "bundles": [
+    {
+      "encoded": "{\"version\":1,\"epoch\":0}",
+      "name": "new_group_alone",
+      "request_json": {
+        "epoch": 0,
+        "idempotency_key": "idem-1"
+      },
+      "update_only": false
+    },
+    {
+      "encoded": "{\"version\":1,\"epoch\":1,\"commit\":\"AQID+g==\",\"welcome\":\"CQgH\",\"added\":[{\"account_id\":\"acct-b\",\"device_id\":\"dev-b\"}]}",
+      "name": "add_one",
+      "request_json": {
+        "added": [
+          {
+            "account_id": "acct-b",
+            "device_id": "dev-b"
+          }
+        ],
+        "commit": "AQID+g==",
+        "epoch": 1,
+        "idempotency_key": "idem-1",
+        "welcome": "CQgH"
+      },
+      "update_only": false
+    },
+    {
+      "encoded": "{\"version\":1,\"epoch\":7,\"commit\":\"//////8=\",\"removed\":[{\"account_id\":\"acct-a\",\"device_id\":\"dev-a\"}],\"revocation_device_id\":\"dev-a\"}",
+      "name": "remove_revoked",
+      "request_json": {
+        "commit": "//////8=",
+        "epoch": 7,
+        "idempotency_key": "idem-1",
+        "removed": [
+          {
+            "account_id": "acct-a",
+            "device_id": "dev-a"
+          }
+        ],
+        "revocation_device_id": "dev-a"
+      },
+      "update_only": false
+    },
+    {
+      "encoded": "{\"version\":1,\"epoch\":12,\"commit\":\"Kg==\"}",
+      "name": "self_update",
+      "request_json": {
+        "commit": "Kg==",
+        "epoch": 12,
+        "idempotency_key": "idem-1"
+      },
+      "update_only": true
+    },
+    {
+      "encoded": "{\"version\":1,\"epoch\":3,\"commit\":\"AQ==\",\"role_change\":true}",
+      "name": "role_change",
+      "request_json": {
+        "commit": "AQ==",
+        "epoch": 3,
+        "idempotency_key": "idem-1",
+        "role_change": true
+      },
+      "update_only": false
+    },
+    {
+      "encoded": "{\"version\":1,\"epoch\":2,\"commit\":\"BQUFBQ==\",\"welcome\":\"BgY=\",\"added\":[{\"account_id\":\"acct-b\",\"device_id\":\"dev-b\"}],\"removed\":[{\"account_id\":\"acct-a\",\"device_id\":\"dev-a\"}]}",
+      "name": "add_and_remove",
+      "request_json": {
+        "added": [
+          {
+            "account_id": "acct-b",
+            "device_id": "dev-b"
+          }
+        ],
+        "commit": "BQUFBQ==",
+        "epoch": 2,
+        "idempotency_key": "idem-1",
+        "removed": [
+          {
+            "account_id": "acct-a",
+            "device_id": "dev-a"
+          }
+        ],
+        "welcome": "BgY="
+      },
+      "update_only": false
+    }
+  ],
+  "description": "D28 commit bundles (docs/sdk.md M1): the outbox encoding byte for byte, the request JSON for idempotency key idem-1, and inputs both decoders refuse.",
+  "rejects": [
+    "[]",
+    "{\"version\":2,\"epoch\":1}",
+    "{\"version\":1}",
+    "{\"version\":1,\"epoch\":1.5}",
+    "{\"version\":1,\"epoch\":\"1\"}"
+  ]
+}

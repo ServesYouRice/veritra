@@ -583,6 +583,8 @@
   "roleAdmin": "Administrator",
   "roleModerator": "Moderator",
   "roleMember": "Član",
+  "memberServiceLabel": "Servis",
+  "senderServiceLabel": "{name} (servis)",
   "detailsYou": "Vi",
   "detailsJoined": "Član od {date}",
   "detailsRemoveMember": "Ukloni {label}",

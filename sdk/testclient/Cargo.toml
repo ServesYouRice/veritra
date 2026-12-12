@@ -1,0 +1,20 @@
+[package]
+name = "veritra_sdk_testclient"
+version = "0.1.0"
+description = "Veritra SDK M3 test client for the demo e2e run (never shipped)"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "veritra-sdk-testclient"
+path = "src/main.rs"
+
+[features]
+# Off by default, so a workspace build never opens the SDK gate (sdk.md §6).
+unreviewed-demo = ["veritra_sdk/unreviewed-demo"]
+
+[dependencies]
+veritra_sdk = { path = "../core" }
+serde_json = "=1.0.154"

@@ -1805,15 +1805,18 @@ class _MessageList extends StatelessWidget {
   /// Names a sender from the loaded roster when possible, falling back to a
   /// shortened account ID. Server-supplied display metadata, not a verified
   /// identity claim.
-  String _senderLabel(String accountId) {
+  String _senderLabel(AppLocalizations l10n, String accountId) {
     final member = state
         .membersFor(conversationId)
         .where((item) => item.accountId == accountId)
         .firstOrNull;
     // W11: the sender's shared display name first; the username stays what
     // identifies them (member lists show both).
-    return state.profiles?.account(accountId)?.name ??
+    final name = state.profiles?.account(accountId)?.name ??
         accountLabel(accountId, member?.username);
+    // M6/D139: a bot carries the server's "service" label on every message;
+    // it is a label, not a verification.
+    return member?.isService == true ? l10n.senderServiceLabel(name) : name;
   }
 
   static bool _isClusterable(
@@ -2111,7 +2114,7 @@ class _MessageList extends StatelessWidget {
                     : senderAccountId,
                 senderLabel: local?.c7Former == C7FormerMark.unnamed
                     ? context.l10n.channelHistoryFormerMemberUnnamed
-                    : _senderLabel(senderAccountId),
+                    : _senderLabel(context.l10n, senderAccountId),
                 onLoadVoiceNote: state.attachmentsAvailable
                     ? (entry, inMemory) => decryptVoiceNote(state, entry,
                         conversationId: conversationId, inMemory: inMemory)

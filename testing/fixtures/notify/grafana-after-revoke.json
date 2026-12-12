@@ -1,0 +1,29 @@
+[
+  {
+    "annotations": {
+      "summary": "after revoke: memory pressure"
+    },
+    "endsAt": "2026-12-05T18:00:00.000Z",
+    "fingerprint": "9f00aa11bb22cc33",
+    "receivers": [
+      {
+        "name": "grafana-default-email"
+      }
+    ],
+    "startsAt": "2026-12-05T16:40:00.000Z",
+    "status": {
+      "inhibitedBy": [],
+      "silencedBy": [],
+      "state": "active"
+    },
+    "updatedAt": "2026-12-05T16:41:00.000Z",
+    "generatorURL": "https://example.grafana.net/alerting/grafana/disk-full/view",
+    "labels": {
+      "alertname": "DiskAlmostFull",
+      "grafana_folder": "vps",
+      "service": "api",
+      "severity": "critical",
+      "instance": "vps-1"
+    }
+  }
+]

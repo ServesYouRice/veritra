@@ -64,13 +64,13 @@ case ${RUSTC_STUB:-ok} in
   garbage) echo "not rustc output"; exit 0 ;;
 esac
 cat <<'EOF'
-rustc 1.91.0 (f8297e351 2025-10-28)
+rustc 1.94.0 (4a4ef493e 2026-03-02)
 binary: rustc
-commit-hash: f8297e351a40c1439a467bbbb6879088047f50b3
-commit-date: 2025-10-28
+commit-hash: 4a4ef493e3a1488c6e321570238084b38948f6db
+commit-date: 2026-03-02
 host: x86_64-unknown-linux-gnu
-release: 1.91.0
-LLVM version: 21.1.2
+release: 1.94.0
+LLVM version: 21.1.8
 EOF
 """
 
@@ -253,8 +253,8 @@ def test_clean_build_records_checked_provenance(scratch: Scratch) -> None:
         assert lines[0] == f"source_revision={head}", (platform, lines)
         assert lines[1] == f"cargo_lock_sha256={lock_hash}", (platform, lines)
         assert lines[2] == "source_tree_dirty=false", (platform, lines)
-        assert lines[3].startswith("rustc 1.91.0 "), (platform, lines)
-        assert "release: 1.91.0" in lines, (platform, lines)
+        assert lines[3].startswith("rustc 1.94.0 "), (platform, lines)
+        assert "release: 1.94.0" in lines, (platform, lines)
 
 
 @with_scratch

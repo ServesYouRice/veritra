@@ -71,12 +71,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install pinned Rust toolchain
         run: |
-          rustup toolchain install 1.91.0 --profile minimal --component rustfmt,clippy
-          rustup default 1.91.0
+          rustup toolchain install 1.94.0 --profile minimal --component rustfmt,clippy
+          rustup default 1.94.0
       - run: cargo test --release --locked
         working-directory: crypto/rust
       - run: cargo fmt --check && cargo clippy --all-targets -- -D warnings
         working-directory: crypto/rust
+      # Phase-3 SDK workspace (D139, D140): lock drift, tests, lints.
+      - run: sh scripts/check-sdk.sh test && sh scripts/check-sdk.sh lint
 
   mobile:
     runs-on: ubuntu-latest
@@ -94,8 +96,8 @@ jobs:
           cache: true
       - name: Install pinned Rust Android targets
         run: |
-          rustup toolchain install 1.91.0 --profile minimal
-          rustup target add --toolchain 1.91.0 aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          rustup toolchain install 1.94.0 --profile minimal
+          rustup target add --toolchain 1.94.0 aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
       - name: Build and verify Android crypto libraries
         run: |
           sh scripts/build-mobile-crypto.sh android
@@ -207,8 +209,8 @@ jobs:
           cache: true
       - name: Install pinned Rust iOS targets
         run: |
-          rustup toolchain install 1.91.0 --profile minimal
-          rustup target add --toolchain 1.91.0 aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
+          rustup toolchain install 1.94.0 --profile minimal
+          rustup target add --toolchain 1.94.0 aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
       - name: Build and verify iOS crypto XCFramework
         run: |
           sh scripts/build-mobile-crypto.sh ios
@@ -257,7 +259,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libsecret-1-dev liblzma-dev libnotify-dev libayatana-appindicator3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       - name: Install pinned Rust
-        run: rustup toolchain install 1.91.0 --profile minimal
+        run: rustup toolchain install 1.94.0 --profile minimal
       - name: Build the Linux crypto library
         run: sh scripts/build-desktop-crypto.sh linux
       - run: flutter pub get --enforce-lockfile
@@ -288,7 +290,7 @@ jobs:
         with:
           go-version-file: .go-version
       - name: Install pinned Rust
-        run: rustup toolchain install 1.91.0 --profile minimal
+        run: rustup toolchain install 1.94.0 --profile minimal
       - name: Build the Windows crypto library
         run: ./scripts/build-desktop-crypto.ps1
         shell: pwsh
@@ -326,8 +328,8 @@ jobs:
           cache: true
       - name: Install pinned Rust macOS targets
         run: |
-          rustup toolchain install 1.91.0 --profile minimal
-          rustup target add --toolchain 1.91.0 aarch64-apple-darwin x86_64-apple-darwin
+          rustup toolchain install 1.94.0 --profile minimal
+          rustup target add --toolchain 1.94.0 aarch64-apple-darwin x86_64-apple-darwin
       - name: Build the macOS crypto library
         run: sh scripts/build-desktop-crypto.sh macos
       - run: flutter pub get --enforce-lockfile
@@ -388,6 +390,22 @@ jobs:
       - name: Stop deployment
         if: always()
         run: docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.build.yml down --volumes
+
+  notify-image:
+    # veritra-notify (M7, D139): the image builds from the committed tree.
+    # Build only: an unreviewed bot is never pushed (D05/D20).
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v3
+      - name: Build the bot image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v6
+        with:
+          context: .
+          file: sdk/notify/Dockerfile
+          push: false
+          build-args: COMMIT=${{ github.sha }}
 
   licenses:
     runs-on: ubuntu-latest

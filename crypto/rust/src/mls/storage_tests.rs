@@ -264,7 +264,7 @@ fn every_operation_touches_only_its_own_owners() {
 #[test]
 fn no_standalone_key_pair_survives_any_device_operation() {
     // The design expected `clear_pending_commit` to leak the staged leaf's
-    // key pair. In OpenMLS 0.9.2 a commit's path keys live inside the
+    // key pair. In OpenMLS (0.9.2, 0.10.0-rc.1) a commit's path keys live inside the
     // staged commit (the group state record), never as standalone pairs.
     let (alice, bob, mut alice_group, mut bob_group) = pair(b"conv_leak");
     let check = |device: &MlsDevice| {
@@ -365,7 +365,7 @@ fn the_scope_guard_refuses_other_groups_and_unscoped_calls() {
     alice.encrypt(&mut other, b"fine").unwrap();
 }
 
-/// Drives every storage method OpenMLS 0.9.2 can call without draft
+/// Drives every storage method OpenMLS (0.9.2, 0.10.0-rc.1) can call without draft
 /// features, by category, and checks each was routed (the flat twin check
 /// runs after every write and delete).
 #[test]
@@ -410,7 +410,7 @@ fn every_storage_method_is_routed() {
             panic!("expected a proposal");
         };
         g.store_pending_proposal(alice.provider.storage(), *queued)?;
-        // OpenMLS 0.9.2 never calls this getter itself.
+        // OpenMLS (0.9.2, 0.10.0-rc.1) never calls this getter itself.
         let refs = alice
             .provider
             .storage()

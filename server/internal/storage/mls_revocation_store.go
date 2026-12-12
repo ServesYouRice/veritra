@@ -24,13 +24,15 @@ func mlsLegacyLeafEvidence(conversation, device string) string {
 
 // mlsRevocationEligibleDevice is true when device (SQL text: a column) may
 // commit revocation r (SQL text: a table alias): it is not the revoked
-// device, it is not revoked itself, its account is a member of the
-// conversation and it has a leaf in the group: in a rostered group (card
+// device, it is not revoked itself, its account is a person (a service
+// account's device never stages commits, M6) and a member of the
+// conversation, and it has a leaf in the group: in a rostered group (card
 // I51) it is an active group device, and in a legacy group (no roster,
 // which records no leaves) it shows evidence of one
-// (mlsLegacyLeafEvidence).
+// (mlsLegacyLeafEvidence). A service device still has to confirm.
 func mlsRevocationEligibleDevice(r, device string) string {
 	return `EXISTS (SELECT 1 FROM devices ed
+		JOIN accounts ea ON ea.id = ed.account_id AND ea.kind = 'person'
 		JOIN memberships em ON em.account_id = ed.account_id AND em.conversation_id = ` + r + `.conversation_id
 		WHERE ed.id = ` + device + ` AND ed.revoked_at IS NULL AND ed.id <> ` + r + `.revoked_device_id
 		  AND (EXISTS (SELECT 1 FROM conversation_mls_devices er WHERE er.conversation_id = ` + r + `.conversation_id

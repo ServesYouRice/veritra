@@ -128,6 +128,46 @@ Future<void> _open(WidgetTester tester, AppState state) async {
 }
 
 void main() {
+  test('a member parses the server-authored service kind', () {
+    final bot = ConversationMember.fromJson(<String, Object?>{
+      'account_id': 'acct_bot',
+      'role': 'member',
+      'username': 'alerts',
+      'kind': 'service',
+    });
+    expect(bot.isService, isTrue);
+    for (final kind in <Object?>[null, 'person', 'admin', 1]) {
+      final member = ConversationMember.fromJson(<String, Object?>{
+        'account_id': 'acct_x',
+        if (kind != null) 'kind': kind,
+      });
+      expect(member.isService, isFalse, reason: '$kind');
+    }
+  });
+
+  testWidgets('a bot in the member list carries the service label', (
+    tester,
+  ) async {
+    final api = _Api()
+      ..members = <ConversationMember>[
+        ConversationMember(accountId: 'acct_me', role: 'owner'),
+        ConversationMember(
+          accountId: 'acct_bot',
+          role: 'member',
+          username: 'alerts',
+          kind: 'service',
+        ),
+      ];
+    final state = _state(api, <Conversation>[_group()]);
+    state.membersByConversation['conv_1'] = api.members;
+    await _open(tester, state);
+    await tester.scrollUntilVisible(find.text('@alerts'), 200);
+    expect(
+      find.textContaining(englishL10n.memberServiceLabel),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a chat of two leads with the person and the three actions', (
     tester,
   ) async {

@@ -1,0 +1,314 @@
+{
+  "classify": [
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "decoded",
+        "text": "hi",
+        "type": "text"
+      },
+      "name": "v1_text",
+      "padded_hex": "56415031000000747b2276223a312c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a226869227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "expires_at_ms": 1893456000000,
+        "outcome": "decoded",
+        "text": "hi",
+        "type": "text"
+      },
+      "name": "v2_text_with_expiry_and_frank",
+      "padded_hex": "56415031000000b27b2276223a322c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22657870697265735f6174223a313839333435363030303030302c22626f6479223a7b2274657874223a226869222c22656e746974696573223a5b5d7d2c226672616e6b223a7b226b223a2241414141227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "decoded",
+        "text": "hi",
+        "type": "text"
+      },
+      "name": "v2_expiry_out_of_range_is_absent",
+      "padded_hex": "56415031000000917b2276223a322c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22657870697265735f6174223a3235333430323330303739393030312c22626f6479223a7b2274657874223a226869227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "decoded",
+        "text": "re",
+        "type": "reply"
+      },
+      "name": "v2_reply",
+      "padded_hex": "56415031000000917b2276223a322c2274797065223a227265706c79222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a227265222c227265706c795f746f5f6964223a226465762d623a6163742d30227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "invalid"
+      },
+      "name": "v1_extra_key",
+      "padded_hex": "564150310000007a7b2276223a312c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a226869227d2c2278223a317da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "invalid"
+      },
+      "name": "v1_extra_body_key",
+      "padded_hex": "564150310000007a7b2276223a312c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a226869222c2278223a317d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "invalid"
+      },
+      "name": "v1_float_version",
+      "padded_hex": "56415031000000767b2276223a312e302c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a226869227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "invalid"
+      },
+      "name": "text_not_a_string",
+      "padded_hex": "56415031000000717b2276223a312c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a357d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "hidden": true,
+        "outcome": "unsupported"
+      },
+      "name": "v3_unsupported",
+      "padded_hex": "56415031000000777b2276223a332c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c2268696464656e223a747275652c22626f6479223a7b7d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "hidden": false,
+        "outcome": "unsupported"
+      },
+      "name": "unknown_type_unsupported",
+      "padded_hex": "564150310000006c7b2276223a322c2274797065223a22737469636b6572222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b7d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "invalid"
+      },
+      "name": "channel_outside_community",
+      "padded_hex": "56415031000000867b2276223a322c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c226368616e6e656c5f6964223a226368222c22626f6479223a7b2274657874223a226869227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-2",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "invalid"
+      },
+      "name": "wrong_conversation",
+      "padded_hex": "56415031000000747b2276223a312c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a226869227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-b"
+      },
+      "expected": {
+        "outcome": "invalid"
+      },
+      "name": "wrong_sender",
+      "padded_hex": "56415031000000747b2276223a312c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a226869227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-2",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "invalid"
+      },
+      "name": "wrong_action",
+      "padded_hex": "56415031000000747b2276223a312c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a226869227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "invalid"
+      },
+      "name": "zero_length",
+      "padded_hex": "56415031000000007b2276223a312c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a226869227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "invalid"
+      },
+      "name": "length_past_end",
+      "padded_hex": "564150310000012c7b2276223a312c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a226869227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "invalid"
+      },
+      "name": "bad_magic",
+      "padded_hex": "56415032000000747b2276223a312c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a226869227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "invalid"
+      },
+      "name": "bad_utf8",
+      "padded_hex": "56415031000000747b2276223a312c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f64657669ff655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a226869227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    },
+    {
+      "context": {
+        "action_id": "act-1",
+        "conversation_id": "conv-1",
+        "sender_device_id": "dev-a"
+      },
+      "expected": {
+        "outcome": "invalid"
+      },
+      "name": "not_a_bucket",
+      "padded_hex": "56415031000000747b2276223a312c2274797065223a2274657874222c22636f6e766572736174696f6e5f6964223a22636f6e762d31222c2273656e6465725f6465766963655f6964223a226465762d61222c22616374696f6e5f6964223a226163742d31222c22626f6479223a7b2274657874223a226869227d7da5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+    }
+  ],
+  "context": {
+    "action_id": "act-1",
+    "conversation_id": "conv-1",
+    "sender_device_id": "dev-a"
+  },
+  "description": "VAP1 application payloads (docs/sdk.md M1). encode: inner JSON and framed length for each text-family input; the padding is random and not part of the vector. classify: framed bytes and the outcome both clients must reach (decoded, unsupported or invalid; no channel, not a community group).",
+  "encode": [
+    {
+      "framed_length": 256,
+      "inner_json": "{\"v\":1,\"type\":\"text\",\"conversation_id\":\"conv-1\",\"sender_device_id\":\"dev-a\",\"action_id\":\"act-1\",\"body\":{\"text\":\"hello\"}}",
+      "name": "text",
+      "reaction": "",
+      "target": "",
+      "text": "hello",
+      "type": "text"
+    },
+    {
+      "framed_length": 256,
+      "inner_json": "{\"v\":1,\"type\":\"text\",\"conversation_id\":\"conv-1\",\"sender_device_id\":\"dev-a\",\"action_id\":\"act-1\",\"body\":{\"text\":\"a\\\"b\\\\c\\n\\t\\u0001/é😀\"}}",
+      "name": "text_escapes",
+      "reaction": "",
+      "target": "",
+      "text": "a\"b\\c\n\t\u0001/é😀",
+      "type": "text"
+    },
+    {
+      "framed_length": 512,
+      "inner_json": "{\"v\":1,\"type\":\"text\",\"conversation_id\":\"conv-1\",\"sender_device_id\":\"dev-a\",\"action_id\":\"act-1\",\"body\":{\"text\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"}}",
+      "name": "text_two_buckets",
+      "reaction": "",
+      "target": "",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "type": "text"
+    },
+    {
+      "framed_length": 256,
+      "inner_json": "{\"v\":1,\"type\":\"reply\",\"conversation_id\":\"conv-1\",\"sender_device_id\":\"dev-a\",\"action_id\":\"act-1\",\"body\":{\"text\":\"re\",\"reply_to_id\":\"dev-b:act-0\"}}",
+      "name": "reply",
+      "reaction": "",
+      "target": "dev-b:act-0",
+      "text": "re",
+      "type": "reply"
+    },
+    {
+      "framed_length": 256,
+      "inner_json": "{\"v\":1,\"type\":\"edit\",\"conversation_id\":\"conv-1\",\"sender_device_id\":\"dev-a\",\"action_id\":\"act-1\",\"body\":{\"message_id\":\"dev-a:act-0\",\"text\":\"new\"}}",
+      "name": "edit",
+      "reaction": "",
+      "target": "dev-a:act-0",
+      "text": "new",
+      "type": "edit"
+    },
+    {
+      "framed_length": 256,
+      "inner_json": "{\"v\":1,\"type\":\"delete\",\"conversation_id\":\"conv-1\",\"sender_device_id\":\"dev-a\",\"action_id\":\"act-1\",\"body\":{\"message_id\":\"dev-a:act-0\"}}",
+      "name": "delete",
+      "reaction": "",
+      "target": "dev-a:act-0",
+      "text": "",
+      "type": "delete"
+    },
+    {
+      "framed_length": 256,
+      "inner_json": "{\"v\":1,\"type\":\"reaction\",\"conversation_id\":\"conv-1\",\"sender_device_id\":\"dev-a\",\"action_id\":\"act-1\",\"body\":{\"message_id\":\"dev-b:act-0\",\"reaction\":\"👍\"}}",
+      "name": "reaction",
+      "reaction": "👍",
+      "target": "dev-b:act-0",
+      "text": "",
+      "type": "reaction"
+    }
+  ]
+}

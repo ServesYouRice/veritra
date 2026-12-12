@@ -1,6 +1,6 @@
 //! D70 S1: OpenMLS storage split by owner.
 //!
-//! [`PartitionedStorage`] implements the OpenMLS 0.9.2 storage trait by
+//! [`PartitionedStorage`] implements the OpenMLS (0.9.2, 0.10.0-rc.1) storage trait by
 //! delegating each call to one inner [`MemoryStorage`]:
 //!
 //! - `device`: the signature key pair and PSKs (unused today);

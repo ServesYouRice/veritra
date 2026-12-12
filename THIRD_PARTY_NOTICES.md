@@ -40,17 +40,18 @@ This project is licensed AGPL-3.0-or-later. Dependency licenses must be compatib
 | `window_manager` 0.5.2 | Hide-to-tray on close, show/focus, and window focus state on desktop | MIT | Direct Flutter dependency, exact version. Brings `screen_retriever` 0.2.2 (MIT) and its platform packages. No network use. |
 | `local_notifier` 0.1.6 | Windows toast (and Linux/macOS) notifications built on the device after decryption | MIT | Direct Flutter dependency, exact version. Brings `uuid` 4.6.0 (MIT). Creates a Start menu shortcut on Windows, which toasts need. Linux needs `libnotify`. No network use. |
 | `aes-gcm` 0.11.1 | Authenticated encryption for platform-wrapped MLS state, attachment, and backup chunks | Apache-2.0 OR MIT | Exact version pinned; does not replace MLS message protection. |
-| `ed25519-dalek` 3.0.0 | Signs the K0 recovery-enrollment proof with the Ed25519 key derived from the recovery key, and checks L1 device-list signatures | BSD-3-Clause | Exact version pinned (`=3.0.0` in `crypto/rust/Cargo.toml`; this line said 2.2.0 until 2026-11-12, the version D78 first approved); direct dependency approved in D78 (the 2.x line is still in the graph through `openmls_basic_credential` and `openmls_rust_crypto`). |
-| `x25519-dalek` 3.0.0 | L2-3 designated-verifier franking: each device's dedicated X25519 franking key and the static-DH tag an instance owner checks with its report key | BSD-3-Clause | Exact version pinned, `default-features = false`, features `static_secrets` (an empty flag that exposes `StaticSecret`) and `zeroize`; owner-approved 2026-11-12 after research. Already compiled through `x-wing` (with `zeroize`), so no new crate is built; uses the already-locked `curve25519-dalek` 5.0.0. No advisories. Low-order and all-zero results and non-canonical keys are refused in `crypto/rust/src/l2_frank.rs`, not by the crate. |
-| `openmls` 0.9.2 | MLS 1.0 group state and message processing | MIT | Exact version pinned in `crypto/rust/Cargo.lock`; sensitive debug features are disabled. |
-| `openmls_basic_credential` 0.6.0 | Basic MLS credential signing keys | MIT | Exact version pinned; used to bind the application device identity to MLS credentials. |
-| `openmls_rust_crypto` 0.6.0 | RustCrypto provider for OpenMLS | MIT | Exact version pinned; native provider core only, pending platform-secure persistence review. |
-| `openmls_traits` 0.6.0 | OpenMLS provider and storage traits | MIT | Exact version pinned. |
+| `ed25519-dalek` 3.0.0 | Signs the K0 recovery-enrollment proof with the Ed25519 key derived from the recovery key, and checks L1 device-list signatures | BSD-3-Clause | Exact version pinned (`=3.0.0` in `crypto/rust/Cargo.toml`; this line said 2.2.0 until 2026-11-12, the version D78 first approved); direct dependency approved in D78. Since 2026-12-06 (D144) the 2.x line is gone: `openmls_basic_credential` and `openmls_rust_crypto` 0.7.0-rc.1 use 3.0.0 too. |
+| `x25519-dalek` 3.0.0 | L2-3 designated-verifier franking: each device's dedicated X25519 franking key and the static-DH tag an instance owner checks with its report key | BSD-3-Clause | Exact version pinned, `default-features = false`, features `static_secrets` (an empty flag that exposes `StaticSecret`) and `zeroize`; owner-approved 2026-11-12 after research. Also used by `hpke-rs-rust-crypto` 0.8 (OpenMLS 0.10.0-rc.1; through `x-wing` before 2026-12-06); uses the already-locked `curve25519-dalek` 5.1.0 (5.0.0 until 2026-12-06, RUSTSEC-2026-0620), now the only copy. No advisories. Low-order and all-zero results and non-canonical keys are refused in `crypto/rust/src/l2_frank.rs`, not by the crate. |
+| `openmls` 0.10.0-rc.1 | MLS 1.0 group state and message processing | MIT | Exact version pinned in `crypto/rust/Cargo.lock`; sensitive debug features are disabled. A release candidate, pinned by owner decision D144 (2026-12-06; 0.9.2 before) to drop `curve25519-dalek` 4.1.3; replace with 0.10.0 when it ships. Maintained by the OpenMLS project (Phoenix R&D / Cryspen); the SRLabs audit funded by the Sovereign Tech Agency covered earlier releases (fixes in 0.7.3/0.8.1), not this one. Not yanked; no advisory against it. Needs Rust 1.94. Brings `maybe-async` 0.2.11 (MIT, a proc macro for its sync/async traits) and `syn` 3 (MIT OR Apache-2.0, build time). |
+| `openmls_basic_credential` 0.7.0-rc.1 | Basic MLS credential signing keys | MIT | Exact version pinned (0.6.0 before D144); used to bind the application device identity to MLS credentials. Release candidate, as `openmls`. |
+| `openmls_rust_crypto` 0.7.0-rc.1 | RustCrypto provider for OpenMLS | MIT | Exact version pinned (0.6.0 before D144); native provider core only, pending platform-secure persistence review. Release candidate, as `openmls`. Brings `hpke-rs` 0.8.1 (MPL-2.0, Cryspen; file-level copyleft, unmodified) and RustCrypto's elliptic-curve 0.14 family (`p256`, `p384`, `k256` 0.14, `primefield`, `wnaf`, `serdect`; Apache-2.0 OR MIT). |
+| `openmls_traits` 0.7.0-rc.1 | OpenMLS provider and storage traits | MIT | Exact version pinned (0.6.0 before D144). Release candidate, as `openmls`. |
 | `serde_json` 1.0.154 | Serializes a key-package hash reference into the storage key OpenMLS's memory storage uses, for a direct lookup | MIT OR Apache-2.0 | Exact version pinned; direct dependency approved in D76 (already in the graph through `openmls_memory_storage`). |
 | `sha2` 0.11.1 | SHA-256 enrollment key-package commitment | Apache-2.0 OR MIT | Exact version pinned; used only to bind the public key package into the signed enrollment proof. |
 | `tls_codec` 0.5.0 | RFC 9420 TLS presentation-language encoding | MIT | Exact version pinned for MLS transport serialization. |
-| `voprf` 0.5.0 | L2-3 sealed sender tokens: the RFC 9497 POPRF client (ristretto255-SHA512) that blinds token nonces and checks the server's proof | MIT | Exact version pinned, `default-features = false`, feature `ristretto255-ciphersuite` only (D123). Brings `derive-where` 1.6.0 (MIT OR Apache-2.0) and `displaydoc` 0.2.5 (MIT OR Apache-2.0), both build-time macros; enables `hash2curve` and `voprf` on the already-locked `elliptic-curve` 0.13.8 and uses the already-locked `curve25519-dalek` 4.1.3 and `sha2` 0.10.9. No published audit of 0.5.0 itself (the 2021 NCC Group review of opaque-ke covered a pre-RFC voprf). |
-| `rand_core` 0.6.4 | OS randomness (`getrandom`) for the token nonces and blinds | MIT OR Apache-2.0 | Exact version pinned; already in the graph with the same features through `ed25519-dalek` 2, now named directly for `voprf`'s RNG traits. |
+| `voprf` 0.6.0-pre.2 | L2-3 sealed sender tokens: the RFC 9497 POPRF client (ristretto255-SHA512) that blinds token nonces and checks the server's proof | MIT | Exact version pinned, `default-features = false`, feature `ristretto255-ciphersuite` only (D123; 0.5.0 until D144). A pre-release by owner decision D144; replace with 0.6.0 when it ships. Maintained by Kevin Lewi (facebook/voprf); not yanked, no advisory. Brings `derive-where` and `displaydoc` (MIT OR Apache-2.0, build-time macros) and `hash2curve` 0.14.0 (RustCrypto, Apache-2.0 OR MIT); uses the already-locked `elliptic-curve` 0.14.3, `curve25519-dalek` 5.1.0 and `sha2` 0.11.1. No published audit of any voprf release (the 2021 NCC Group review of opaque-ke covered a pre-RFC voprf). |
+| `rand_core` 0.10.1 | The RNG traits `voprf` 0.6 takes | MIT OR Apache-2.0 | Exact version pinned, no default features (0.6.4 with `getrandom` until D144). Already in the graph through `rand` 0.10 and `chacha20` 0.10. |
+| `getrandom` 0.4.3 | OS randomness (`SysRng`) for the token nonces and blinds | MIT OR Apache-2.0 | Exact version pinned, feature `sys_rng` (D144). Already in the graph with that feature through `crypto-bigint` 0.7 and `rand` 0.10; rust-random project. |
 | Flutter SDK | Mobile client framework | BSD-3-Clause | Toolchain, not vendored. |
 
 ## Mobile Localization Dependencies
@@ -137,6 +138,35 @@ that is never built, so the 14 libcrux crates behind it leave `Cargo.lock`.
 The locked graph now holds 195 third-party packages, all with declared
 licenses; `cargo audit` needs one exception (RUSTSEC-2026-0387, see
 `crypto/rust/audit-policy.json`).
+
+SDK dependency review (2026-12-05, D139/D140; phase-3 SDK in `sdk/`, root
+`Cargo.lock`): the SDK links the crypto core as a path dependency, and
+`scripts/check-sdk-lock.py` keeps every crate the core builds with at the
+version `crypto/rust/Cargo.lock` locks, so the review above covers them. Crates
+the SDK adds of its own:
+
+| Crate | Used for | License | Notes |
+|---|---|---|---|
+| `base64` 0.22.1 | Standard base64 of commit-bundle and envelope fields, as the server and the Dart client write them (`veritra_sdk`) | MIT OR Apache-2.0 | Exact version pinned in `sdk/core/Cargo.toml`; no dependencies of its own; no advisories. |
+| `serde` 1.0.228 (with `derive`) | The SDK's sealed session state and the bot's storm-guard state as JSON | MIT OR Apache-2.0 | Same version the core already locks; `derive` adds `serde_derive` 1.0.228, also already in the core's graph. |
+| `ureq` 2.12.1 | The SDK's and the bot's blocking HTTPS client (D141): Veritra API, and the bot's read-only Grafana, GitHub and Healthchecks polls | MIT OR Apache-2.0 | Exact version, `default-features = false`, feature `tls` only (no compression, cookies, JSON or proxy features). Brings `rustls` 0.23.48 (Apache-2.0 OR ISC OR MIT), `ring` 0.17.14 (Apache-2.0 AND ISC), `rustls-webpki` 0.103.17 and `untrusted` 0.9.0 (ISC), `rustls-pki-types` 1.16.0, `url` 2.5.9, `idna` 1.1.0, `percent-encoding`, `form_urlencoded`, `once_cell`, `log`, `smallvec`, `utf8_iter`, `utf_types` (MIT OR Apache-2.0), the ICU4X normalizer crates (`icu_*`, `zerovec`, `yoke`, `zerofrom`, `zerotrie`, `tinystr`, `litemap`, `writeable`, `potential_utf`; Unicode-3.0), `synstructure` (MIT), `stable_deref_trait`, and `webpki-roots` 0.26.11/1.0.12 (CDLA-Permissive-2.0: the Mozilla CA list as data; new to the project, permissive, compatible with AGPL distribution with its notice kept). No advisories at review. Owner's default in D106 accepts SDK-owned transport dependencies after this review. |
+
+Together with `aes-gcm`, `sha2` and `getrandom` (already listed above, same versions)
+these are every crate the SDK and `veritra-notify` add; `cargo audit` runs on
+the root `Cargo.lock` too (`scripts/audit-rust.sh`).
+
+D144 update (2026-12-06, OpenMLS 0.10.0-rc.1 / hpke-rs 0.8.1 / voprf
+0.6.0-pre.2): the placeholder is gone, since hpke-rs 0.8 locks patched
+libcrux versions; its libcrux backend and 16 libcrux crates behind it
+(Cryspen, Apache-2.0) sit in `Cargo.lock` but are never built, and
+`scripts/audit-rust.sh` fails if they enter the build graph. hpke-rs 0.8
+builds `libcrux-sha3` 0.0.12 with `libcrux-intrinsics`, `-platform`,
+`-secrets` and `-traits` (Apache-2.0) and `hax-lib` (Apache-2.0).
+`curve25519-dalek` 4.1.3, `ed25519-dalek` and `x25519-dalek` 2, `x-wing`,
+`ml-kem`, `ml-dsa`, `crypto-bigint` 0.5.5 and `rand_core` 0.6 left the
+graph. The locked graph holds 175 third-party packages, all with declared
+licenses from the same SPDX set as above; `cargo audit` needs no
+exception.
 
 Go dependency review (2026-07-29): `go-licenses` reported MIT licenses for
 `webpush-go`, `go-humanize`, `golang-jwt/jwt`, and `modernc.org/libc`, and

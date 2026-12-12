@@ -124,7 +124,7 @@ func (s *Store) ReserveRecoveryEnrollment(ctx context.Context, username string) 
 	}
 	accountID := RecoveryDecoyAccountID(key, username)
 	var realID string
-	err = s.db.QueryRowContext(ctx, `SELECT id FROM accounts WHERE username = ? AND status = 'active' AND deleted_at IS NULL`, domain.NormalizeUsername(username)).Scan(&realID)
+	err = s.db.QueryRowContext(ctx, `SELECT id FROM accounts WHERE username = ? AND kind = 'person' AND status = 'active' AND deleted_at IS NULL`, domain.NormalizeUsername(username)).Scan(&realID)
 	switch {
 	case err == nil:
 		accountID = realID
@@ -161,7 +161,7 @@ func (s *Store) RecoveryClaimRecord(ctx context.Context, accountID string) (Reco
 	err := s.db.QueryRowContext(ctx, `
 		SELECT a.password_hash, k.auth_public_key
 		FROM accounts a LEFT JOIN account_recovery_keys k ON k.account_id = a.id
-		WHERE a.id = ? AND a.status = 'active' AND a.deleted_at IS NULL`, accountID).
+		WHERE a.id = ? AND a.kind = 'person' AND a.status = 'active' AND a.deleted_at IS NULL`, accountID).
 		Scan(&record.PasswordHash, &record.AuthPublicKey)
 	if errors.Is(err, sql.ErrNoRows) {
 		return RecoveryClaimRecord{}, ErrUnauthorized

@@ -20,8 +20,10 @@ if [ "$actual_audit_version" != "$expected_audit_version" ]; then
   exit 1
 fi
 tree=$(cd "$CRATE" && cargo tree --locked --target all -e normal --prefix none)
-# hpke-rs-libcrux and libcrux-kem carry the excepted RUSTSEC-2026-0330/0331;
-# they may sit in Cargo.lock but must never be built.
+# hpke-rs 0.8 names its libcrux backend as an optional dependency, so
+# hpke-rs-libcrux, libcrux-kem and the libcrux AEADs sit in Cargo.lock (the
+# libcrux-kem versions of RUSTSEC-2026-0330/0331 no longer); Veritra uses the
+# RustCrypto backend and they must never be built.
 for package in libcrux-aes libcrux-aesgcm libcrux-chacha20poly1305 hpke-rs-libcrux libcrux-kem; do
   if printf '%s\n' "$tree" | grep -q "^${package} v"; then
     echo "Rust audit exception is unsafe: ${package} entered the build graph" >&2
@@ -51,3 +53,19 @@ sh "$ROOT/scripts/check-rust-audit-expiry.sh" --lockfile "$LOCKFILE" --cargo-tre
 # checker-produced option list, then pass each option as a quoted argument.
 set -- $ignore_flags
 cargo audit --file "$LOCKFILE" "$@"
+
+# The phase-3 SDK workspace (D140) has its own lockfile at the root: the same
+# build-graph guards, exception scopes and audit apply to it.
+SDK_LOCKFILE="$ROOT/Cargo.lock"
+if [ -f "$SDK_LOCKFILE" ]; then
+  sdk_tree=$(cd "$ROOT" && cargo tree --workspace --locked --target all -e normal --prefix none)
+  for package in libcrux-aes libcrux-aesgcm libcrux-chacha20poly1305 hpke-rs-libcrux libcrux-kem; do
+    if printf '%s\n' "$sdk_tree" | grep -q "^${package} v"; then
+      echo "Rust audit exception is unsafe: ${package} entered the SDK build graph" >&2
+      exit 1
+    fi
+  done
+  cd "$ROOT"
+  sh "$ROOT/scripts/check-rust-audit-expiry.sh" --lockfile "$SDK_LOCKFILE" --cargo-tree-dir "$ROOT"
+  cargo audit --file "$SDK_LOCKFILE" "$@"
+fi
