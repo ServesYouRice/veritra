@@ -1346,7 +1346,7 @@ Stage 1. Every later change is listed here for the G25 reviewer.
 
 - **Owner decisions on the post-quantum branch (2026-12-07, D146; no ABI,
   migration or schema change):** the server verifies ML-DSA-87 with Go
-  1.27's standard `crypto/mldsa` (`.go-version` 1.27.4), cross-checked in
+  1.27's standard `crypto/mldsa` (`.go-version` 1.27.5), cross-checked in
   tests against circl's `mldsa87`; the deploy smoke client signs its owner
   enrollment with ML-DSA-87. Groups stay inside the measured 1,000-leaf
   tree (the 16 MiB handshake cap) because the server refuses to start when
