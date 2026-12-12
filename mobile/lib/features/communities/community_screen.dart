@@ -665,11 +665,26 @@ class _ChannelTile extends StatelessWidget {
           : topic == null
               ? null
               : Text(topic!, maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: hasUnread
-          ? StatusDot(
-              semanticsLabel: context.l10n.chatListUnreadSpoken(unreadCount),
-            )
-          : null,
+      // The edit button stays visible: a long-press alone is invisible to
+      // most people, to a mouse and to screen readers.
+      trailing: !hasUnread && onEdit == null
+          ? null
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (hasUnread)
+                  StatusDot(
+                    semanticsLabel:
+                        context.l10n.chatListUnreadSpoken(unreadCount),
+                  ),
+                if (onEdit != null)
+                  IconButton(
+                    tooltip: context.l10n.channelEditInfo,
+                    onPressed: onEdit,
+                    icon: const Icon(Icons.edit_outlined),
+                  ),
+              ],
+            ),
       onLongPress: onEdit,
       onTap: id == null
           ? null
