@@ -283,12 +283,12 @@ ThemeData _buildTheme(Brightness brightness) {
       selectedIconTheme: IconThemeData(color: scheme.primary),
       unselectedIconTheme: IconThemeData(color: scheme.onSurfaceVariant),
       // From the text theme, so the labels use the app's font.
-      selectedLabelTextStyle: textTheme.labelMedium?.copyWith(
+      selectedLabelTextStyle: base.textTheme.labelMedium?.copyWith(
         fontSize: 12,
         fontWeight: FontWeight.w600,
         color: scheme.primary,
       ),
-      unselectedLabelTextStyle: textTheme.labelMedium?.copyWith(
+      unselectedLabelTextStyle: base.textTheme.labelMedium?.copyWith(
         fontSize: 12,
         fontWeight: FontWeight.w500,
         color: scheme.onSurfaceVariant,
