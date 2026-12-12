@@ -93,9 +93,13 @@ class _TestState extends AppState {
   @override
   Future<List<MessageSearchHit>> searchMessages(
     String query, {
-    int limit = 50,
+    String? conversationId,
   }) async =>
-      searchHits;
+      // Models the store: the scope is applied by the query.
+      searchHits
+          .where((hit) =>
+              conversationId == null || hit.conversationId == conversationId)
+          .toList();
 }
 
 _TestState _makeState({

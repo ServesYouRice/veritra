@@ -129,6 +129,12 @@ class _SearchScreenState extends State<SearchScreen> {
     });
   }
 
+  void _setScope(bool thisChat) {
+    if (_scopeToConversation == thisChat) return;
+    setState(() => _scopeToConversation = thisChat);
+    unawaited(_search(query.text));
+  }
+
   Future<void> _search(String value) async {
     final generation = ++_generation;
     final trimmed = value.trim();
@@ -142,7 +148,11 @@ class _SearchScreenState extends State<SearchScreen> {
     }
     if (mode == _SearchMode.messages) {
       try {
-        final hits = await widget.state.searchMessages(trimmed);
+        // "This chat" is asked of the store, before its result limit.
+        final hits = await widget.state.searchMessages(
+          trimmed,
+          conversationId: _scopeToConversation ? widget.conversationId : null,
+        );
         if (!mounted || generation != _generation) return;
         setState(() {
           messageHits = hits;
@@ -341,15 +351,13 @@ class _SearchScreenState extends State<SearchScreen> {
                     key: const Key('search-scope-this-chat'),
                     label: Text(context.l10n.chatSearchThisChat),
                     selected: _scopeToConversation,
-                    onSelected: (_) =>
-                        setState(() => _scopeToConversation = true),
+                    onSelected: (_) => _setScope(true),
                   ),
                   ChoiceChip(
                     key: const Key('search-scope-all-chats'),
                     label: Text(context.l10n.chatSearchAllChats),
                     selected: !_scopeToConversation,
-                    onSelected: (_) =>
-                        setState(() => _scopeToConversation = false),
+                    onSelected: (_) => _setScope(false),
                   ),
                 ],
               ),
@@ -375,11 +383,7 @@ class _SearchScreenState extends State<SearchScreen> {
         message: context.l10n.searchMessagesIntroMessage,
       );
     }
-    final visibleHits = _scopeToConversation && widget.conversationId != null
-        ? messageHits
-            .where((hit) => hit.conversationId == widget.conversationId)
-            .toList(growable: false)
-        : messageHits;
+    final visibleHits = messageHits;
     if (visibleHits.isEmpty) {
       return EmptyState(
         icon: Icons.search_off,
