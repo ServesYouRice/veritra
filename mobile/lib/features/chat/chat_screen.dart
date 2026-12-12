@@ -2119,12 +2119,6 @@ class _MessageList extends StatelessWidget {
                     ? (entry, inMemory) => decryptVoiceNote(state, entry,
                         conversationId: conversationId, inMemory: inMemory)
                     : null,
-                onLoadImagePreview: state.attachmentsAvailable
-                    ? (entry) => state.loadAttachment(
-                          entry,
-                          conversationId: conversationId,
-                        )
-                    : null,
                 onOpenAttachment: state.attachmentsAvailable
                     ? (entry) => openAttachment(
                           context,
@@ -2655,7 +2649,6 @@ class _MessageBubble extends StatelessWidget {
     this.tick,
     this.onActions,
     this.onOpenAttachment,
-    this.onLoadImagePreview,
     this.onLoadVoiceNote,
     this.onMention,
     this.starred = false,
@@ -2693,9 +2686,6 @@ class _MessageBubble extends StatelessWidget {
 
   /// Opens one attachment of an attachment message.
   final void Function(AttachmentEntry entry)? onOpenAttachment;
-
-  /// Loads decrypted image bytes for inline thumbnails on accepted chats.
-  final Future<Uint8List> Function(AttachmentEntry entry)? onLoadImagePreview;
 
   /// Decrypts a voice note for inline playback, in memory when the player
   /// can take bytes and the note is small, else to a temporary file.
@@ -2886,11 +2876,6 @@ class _MessageBubble extends StatelessWidget {
         else
           AttachmentTile(
             entry: entry,
-            loadPreview: onLoadImagePreview != null &&
-                    entry.isImage &&
-                    entry.opensFromMemory
-                ? () => onLoadImagePreview!(entry)
-                : null,
             onOpen: onOpenAttachment == null
                 ? null
                 : () => onOpenAttachment!(entry),
