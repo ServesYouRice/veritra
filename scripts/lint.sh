@@ -13,7 +13,7 @@ go_lint='unformatted="$(gofmt -l .)" || { echo "gofmt failed" >&2; exit 1; }; if
 if command -v go >/dev/null 2>&1; then
   (cd "$ROOT/server" && sh -c "$go_lint")
 else
-  docker run --rm -v "$ROOT:/workspace" -w /workspace/server "golang:${GO_VERSION}@sha256:7af425da11f4fc1a9308eb704369e3f6d1c44e35bac0f874a59ade3f20fdc07e" sh -c "$go_lint"
+  docker run --rm -v "$ROOT:/workspace" -w /workspace/server "golang:${GO_VERSION}@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f" sh -c "$go_lint"
 fi
 
 if command -v cargo >/dev/null 2>&1; then
