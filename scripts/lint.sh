@@ -4,6 +4,7 @@ set -eu
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 sh "$ROOT/scripts/check-go-toolchain.sh"
 GO_VERSION="$(tr -d '[:space:]' < "$ROOT/.go-version")"
+sh "$ROOT/scripts/check-conflict-markers.sh"
 
 # Keep gofmt and go vet as distinct checks so a formatting failure does not mask
 # vet output (and vice versa); each reports its own result. The child shell has
