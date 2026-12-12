@@ -3530,6 +3530,7 @@ END''');
   Future<List<MessageSearchHit>> searchMessages(
     String query, {
     int limit = 50,
+    String? conversationId,
   }) async {
     final terms = searchTerms(query);
     if (terms.isEmpty) return const <MessageSearchHit>[];
@@ -3544,10 +3545,12 @@ END''');
         'WHERE $_searchTable MATCH ? AND m.kind = \'text\' '
         'AND m.deleted_at IS NULL '
         'AND (m.expires_at IS NULL OR m.expires_at > ?) '
+        '${conversationId == null ? '' : 'AND m.conversation_id = ? '}'
         'ORDER BY m.created_at DESC, m.key DESC LIMIT ?',
         variables: [
           Variable<String>(ftsQueryFor(terms)),
           Variable<int>(DateTime.now().toUtc().millisecondsSinceEpoch),
+          if (conversationId != null) Variable<String>(conversationId),
           Variable<int>(limit),
         ],
       ).get();

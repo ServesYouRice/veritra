@@ -71,6 +71,12 @@ String? chatPreviewLine(
   return l10n.chatPreviewFrom(_senderName(state, conversation, row), body);
 }
 
+/// The chat-row line for an unsent draft: the same rules as a sent message's
+/// first words (bidi controls dropped, length capped), and a draft holding a
+/// `||spoiler||` shows the usual hidden-spoiler line, never its text.
+String chatDraftPreviewText(AppLocalizations l10n, String draft) =>
+    draft.contains('||') ? l10n.w8HiddenSpoiler : _firstWords(draft);
+
 String _firstWords(String text) {
   final collapsed = text
       .replaceAll(_bidiControls, '')

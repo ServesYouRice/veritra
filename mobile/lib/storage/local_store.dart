@@ -1211,7 +1211,13 @@ abstract class LocalStore {
   /// Message text this device holds that contains every word of [query],
   /// newest first (W10). Answered from the encrypted local database; nothing
   /// about the query reaches the server.
-  Future<List<MessageSearchHit>> searchMessages(String query, {int limit = 50});
+  /// Newest first. [conversationId] limits the search to one conversation
+  /// before [limit] applies, so a busy other chat cannot crowd it out.
+  Future<List<MessageSearchHit>> searchMessages(
+    String query, {
+    int limit = 50,
+    String? conversationId,
+  });
 
   /// Unsent composer drafts by conversation. They are message text before
   /// encryption: kept only in the encrypted database, never in a backup, and
@@ -3132,8 +3138,9 @@ class MemoryLocalStore implements LocalStore {
   Future<List<MessageSearchHit>> searchMessages(
     String query, {
     int limit = 50,
+    String? conversationId,
   }) async =>
-      _history.search(query, limit);
+      _history.search(query, limit, conversationId: conversationId);
 
   @override
   Future<Map<String, StoredDraft>> loadDrafts() async =>
@@ -3737,12 +3744,17 @@ class _MemoryMessageHistory {
     return touched;
   }
 
-  List<MessageSearchHit> search(String query, int limit) {
+  List<MessageSearchHit> search(
+    String query,
+    int limit, {
+    String? conversationId,
+  }) {
     final terms = searchTerms(query);
     if (terms.isEmpty) return const <MessageSearchHit>[];
     final nowMs = DateTime.now().toUtc().millisecondsSinceEpoch;
     final found = _messages.values.where(
       (item) =>
+          (conversationId == null || item.conversationId == conversationId) &&
           (item.expiresAt == null || item.expiresAt! > nowMs) &&
           item.kind == LocalMessageKind.text &&
           item.body != null &&
@@ -5027,8 +5039,13 @@ class SecureLocalStore implements LocalStore {
   Future<List<MessageSearchHit>> searchMessages(
     String query, {
     int limit = 50,
+    String? conversationId,
   }) async =>
-      (await _database()).searchMessages(query, limit: limit);
+      (await _database()).searchMessages(
+        query,
+        limit: limit,
+        conversationId: conversationId,
+      );
 
   @override
   Future<Map<String, StoredDraft>> loadDrafts() async => {

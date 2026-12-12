@@ -31,6 +31,12 @@ class WelcomeChoices extends StatelessWidget {
         FilledButton.icon(
           key: const ValueKey<String>('welcome-invite'),
           onPressed: onInvite,
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(
+              horizontal: BoneSpacing.lg,
+              vertical: 14,
+            ),
+          ),
           icon: const Icon(Icons.card_giftcard_outlined),
           label: Text(l10n.welcomeHaveInvite),
         ),
@@ -38,6 +44,12 @@ class WelcomeChoices extends StatelessWidget {
         OutlinedButton.icon(
           key: const ValueKey<String>('welcome-account'),
           onPressed: onAccount,
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(
+              horizontal: BoneSpacing.lg,
+              vertical: 14,
+            ),
+          ),
           icon: const Icon(Icons.login),
           label: Text(l10n.welcomeHaveAccount),
         ),

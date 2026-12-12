@@ -216,12 +216,14 @@ ThemeData _buildTheme(Brightness brightness) {
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(BoneRadii.lg),
-        side: BorderSide(color: scheme.outlineVariant),
+        side: BorderSide(color: BoneColors.hairline(brightness)),
       ),
       margin: EdgeInsets.zero,
     ),
     chipTheme: ChipThemeData(
       backgroundColor: scheme.surfaceContainerHigh,
+      // Chips are controls (filters, scope, mentions): their edge keeps the
+      // 3:1 control contrast (WCAG 1.4.11), not the decorative hairline.
       side: BorderSide(color: scheme.outlineVariant),
       labelStyle: textTheme.labelSmall,
       shape: RoundedRectangleBorder(
@@ -274,6 +276,24 @@ ThemeData _buildTheme(Brightness brightness) {
             : textTheme.labelSmall,
       ),
     ),
+    navigationRailTheme: NavigationRailThemeData(
+      backgroundColor: scheme.surface,
+      indicatorColor: BoneColors.navActiveFill(brightness),
+      minWidth: 88,
+      selectedIconTheme: IconThemeData(color: scheme.primary),
+      unselectedIconTheme: IconThemeData(color: scheme.onSurfaceVariant),
+      // From the text theme, so the labels use the app's font.
+      selectedLabelTextStyle: base.textTheme.labelMedium?.copyWith(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: scheme.primary,
+      ),
+      unselectedLabelTextStyle: base.textTheme.labelMedium?.copyWith(
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+        color: scheme.onSurfaceVariant,
+      ),
+    ),
     listTileTheme: ListTileThemeData(
       titleTextStyle: textTheme.labelLarge,
       subtitleTextStyle: textTheme.bodySmall,
@@ -281,7 +301,7 @@ ThemeData _buildTheme(Brightness brightness) {
       minVerticalPadding: BoneSpacing.md,
     ),
     dividerTheme: DividerThemeData(
-      color: scheme.outlineVariant,
+      color: BoneColors.hairline(brightness),
       space: 1,
       thickness: 1,
     ),

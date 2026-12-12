@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/app_state.dart';
 import '../../core/attachments.dart';
 import '../../ui/format.dart';
+import '../../ui/motion.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets/bar_action.dart';
 import '../../ui/widgets/large_title_bar.dart';
@@ -32,8 +33,8 @@ Future<void> openAttachment(
 }) async {
   if (entry.isImage) {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => AttachmentImageScreen(
+      sharedAxisRoute<void>(
+        (_) => AttachmentImageScreen(
           state: state,
           entry: entry,
           conversationId: conversationId,

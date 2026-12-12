@@ -147,6 +147,47 @@ void main() {
     }
   });
 
+  testWidgets('a tab with unread messages says so to a screen reader', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    final state = AppState(
+      apiClientFactory: (_) => ApiClient(baseUrl: 'https://localhost:8080'),
+      cryptoService: TestOnlyCryptoService(),
+      localStore: MemoryLocalStore(),
+      syncServiceFactory: (_, __) => _TestSyncService(),
+    )
+      ..lifecycle = SessionLifecycle.ready
+      ..session = const Session(
+        baseUrl: 'https://localhost:8080',
+        token: 'owner-token',
+        accountId: 'acct_owner',
+        deviceId: 'dev_owner',
+        username: 'owner',
+      )
+      ..conversations = <Conversation>[
+        Conversation(
+          id: 'conv_channel',
+          kind: 'community_channel',
+          channelId: 'chan_1',
+          unreadCount: 2,
+        ),
+      ];
+    addTearDown(state.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: veritraLightTheme(),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: AppShell(state: state),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.bySemanticsLabel(RegExp('Unread messages')), findsOneWidget);
+    semantics.dispose();
+  });
+
   test('the micro type remains readable at the accessibility floor', () {
     expect(BoneType.micro.fontSize, 12.5);
   });

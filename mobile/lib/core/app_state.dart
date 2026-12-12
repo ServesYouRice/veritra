@@ -4059,8 +4059,12 @@ class AppState extends ChangeNotifier
 
   /// Messages this device holds that match [query] (W10). Answered from the
   /// encrypted local database: no request is made and nothing is sent.
-  Future<List<MessageSearchHit>> searchMessages(String query) =>
-      localStore.searchMessages(query);
+  /// [conversationId] searches that one conversation only.
+  Future<List<MessageSearchHit>> searchMessages(
+    String query, {
+    String? conversationId,
+  }) =>
+      localStore.searchMessages(query, conversationId: conversationId);
 
   /// Best-effort read of the server's mute. Silent on failure: an unknown
   /// mute state must not block opening a conversation.
