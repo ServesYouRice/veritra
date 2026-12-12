@@ -1,0 +1,278 @@
+diff --git a/mobile/test/c0_shared_group_routing_test.dart b/mobile/test/c0_shared_group_routing_test.dart
+--- a/mobile/test/c0_shared_group_routing_test.dart
++++ b/mobile/test/c0_shared_group_routing_test.dart
+@@ -1,3 +1,8 @@
++import 'dart:async';
++import 'package:private_messenger/core/link_preview_service.dart';
++import 'package:private_messenger/crypto/link_preview.dart';
++import 'package:flutter/material.dart' hide Channel;
++import 'package:private_messenger/features/chat/chat_screen.dart';
+ import 'package:flutter_test/flutter_test.dart';
+ import 'package:private_messenger/core/api_client.dart';
+ import 'package:private_messenger/core/app_state.dart';
+@@ -62,6 +67,49 @@
+ void main() {
+   TestWidgetsFlutterBinding.ensureInitialized();
+ 
++  test('review pending preview keeps its original channel', () async {
++    final crypto = _Mls();
++    final state = _state(crypto);
++    addTearDown(state.dispose);
++    final previews = _Previews();
++    state.linkPreviews = previews;
++    state.channelsByCommunity = {
++      'comm': [_channel('chan_a', 'open'), _channel('chan_b', 'open')]
++    };
++    state.selectChannel('shared', 'chan_a');
++    final sent = state.sendMessageTo('shared', 'see https://github.com/a/b');
++    expect(previews.texts, hasLength(1));
++    state.selectChannel('shared', 'chan_b');
++    previews.gate.complete(null);
++    await sent;
++    print(
++        'REVIEW channel at submit = chan_a, channel at encryption = ${crypto.routed}');
++    expect(crypto.routed, [('shared', 'chan_a', 1)]);
++  });
++  testWidgets('review drafts stay in their own channel', (tester) async {
++    final state = _state(_Mls());
++    addTearDown(state.dispose);
++    state.channelsByCommunity = {
++      'comm': [_channel('chan_a', 'open'), _channel('chan_b', 'open')]
++    };
++    state.selectChannel('shared', 'chan_a');
++    Widget chat() =>
++        MaterialApp(home: ChatScreen(state: state, conversationId: 'shared'));
++    await tester.pumpWidget(chat());
++    await tester.pumpAndSettle();
++    await tester.enterText(
++        find.byType(TextField).last, 'local draft for first channel');
++    await tester.pump(const Duration(seconds: 1));
++    await tester.pumpWidget(const SizedBox());
++    state.selectChannel('shared', 'chan_b');
++    await tester.pumpWidget(chat());
++    await tester.pumpAndSettle();
++    final count = find.text('local draft for first channel').evaluate().length;
++    print('REVIEW A draft visible in reopened B = $count');
++    await tester.pumpWidget(const SizedBox());
++    expect(count, 0);
++  });
++
+   group('models', () {
+     test('a community with the shared layout names its group', () {
+       final shared = Community.fromJson(<String, Object?>{
+@@ -318,3 +366,16 @@
+   @override
+   Future<void> dispose() async {}
+ }
++
++class _Previews extends LinkPreviewService {
++  final List<String> texts = <String>[];
++  final List<LinkPreviewMode> modes = <LinkPreviewMode>[];
++  final Completer<LinkPreview?> gate = Completer<LinkPreview?>();
++
++  @override
++  Future<LinkPreview?> build(String text, LinkPreviewMode mode) {
++    texts.add(text);
++    modes.add(mode);
++    return gate.future;
++  }
++}
+diff --git a/mobile/test/message_search_test.dart b/mobile/test/message_search_test.dart
+--- a/mobile/test/message_search_test.dart
++++ b/mobile/test/message_search_test.dart
+@@ -521,7 +521,7 @@
+     late _SearchApi api;
+     late AppState state;
+ 
+-    Future<void> start() async {
++    Future<void> start({String? channelId}) async {
+       store = MemoryLocalStore();
+       await store.saveSession(
+         const Session(
+@@ -552,13 +552,14 @@
+           ),
+           cursor: 1,
+           messageEffects: <MessageEffect>[
+-            const InsertMessageEffect(
++            InsertMessageEffect(
+               key: 'dev_peer:a',
+               conversationId: 'conv_1',
+               senderAccountId: 'acct_peer',
+               senderDeviceId: 'dev_peer',
+               kind: LocalMessageKind.text,
+               body: 'The launch code is swordfish',
++              channelId: channelId,
+               createdAt: 1,
+               state: LocalMessageState.received,
+             ),
+@@ -648,6 +649,82 @@
+       state.dispose();
+     });
+ 
++    testWidgets(
++        'review search protects message text independently of row previews',
++        (tester) async {
++      await start();
++      addTearDown(state.dispose);
++      await state.setShowChatPreviews(false);
++      expect(state.screenGuardChats, isTrue);
++      await tester.pumpWidget(app(SearchScreen(state: state)));
++      await tester.enterText(find.byType(TextField), 'swordfish');
++      await tester.pump(const Duration(milliseconds: 400));
++      await tester.pumpAndSettle();
++      expect(find.textContaining('launch code', findRichText: true),
++          findsOneWidget);
++      print(
++          'REVIEW search has plaintext, screen guard requested = ${state.isScreenGuardActive}');
++      expect(state.isScreenGuardActive, isTrue);
++    });
++    testWidgets('review message search opens the source channel',
++        (tester) async {
++      await start(channelId: 'chan_a');
++      addTearDown(state.dispose);
++      state.conversations = [
++        Conversation(
++            id: 'conv_1', kind: 'community_shared', communityId: 'comm')
++      ];
++      state.channelsByCommunity = {
++        'comm': [
++          for (final id in ['chan_a', 'chan_b'])
++            Channel(
++                id: id,
++                name: id,
++                communityId: 'comm',
++                kind: 'open',
++                conversationId: 'conv_1',
++                layoutGeneration: 1)
++        ]
++      };
++      expect((await store.loadMessages('conv_1')).single.channelId, 'chan_a');
++      state.selectChannel('conv_1', 'chan_b');
++      await tester.pumpWidget(app(SearchScreen(state: state)));
++      await tester.enterText(find.byType(TextField), 'swordfish');
++      await tester.pump(const Duration(milliseconds: 400));
++      await tester.pumpAndSettle();
++      await tester
++          .tap(find.textContaining('launch code', findRichText: true).last);
++      await tester.pumpAndSettle();
++      expect(find.byType(ChatScreen), findsOneWidget);
++      print(
++          'REVIEW hit from A, selected channel = ${state.selectedChannelFor("conv_1")}');
++      expect(state.selectedChannelFor('conv_1'), 'chan_a');
++    });
++    testWidgets('review stale result after local delete', (tester) async {
++      await start();
++      await tester.pumpWidget(app(SearchScreen(state: state)));
++      await tester.enterText(find.byType(TextField), 'swordfish');
++      await tester.pump(const Duration(milliseconds: 400));
++      await tester.pumpAndSettle();
++      expect(find.textContaining('launch code', findRichText: true),
++          findsOneWidget);
++      final msg = (await store.loadMessages('conv_1')).single;
++      expect(await state.deleteMessageForMe(msg), isTrue);
++      await state.finishDeleteForMe(msg.key);
++      await tester.pumpAndSettle();
++      expect(await state.searchMessages('swordfish'), isEmpty);
++      final stale = find
++          .textContaining('launch code', findRichText: true)
++          .evaluate()
++          .length;
++      print(
++          'REVIEW current search after delete = empty, previous snippet visible count = $stale');
++      await tester.pumpWidget(const SizedBox());
++      state.dispose();
++      expect(stale, 0,
++          reason: 'Delete for me must remove a displayed search snippet');
++    });
++
+     testWidgets('tapping a result opens that chat at the message', (
+       tester,
+     ) async {
+diff --git a/server/cmd/messenger-server/review_backup_test.go b/server/cmd/messenger-server/review_backup_test.go
+new file mode 100644
+--- /dev/null
++++ b/server/cmd/messenger-server/review_backup_test.go
+@@ -0,0 +1,34 @@
++package main
++
++import (
++	"bytes"
++	"context"
++	"path/filepath"
++	"private-messenger/server/internal/storage"
++	"testing"
++)
++
++func TestReviewBackupCompleteness(t *testing.T) {
++	source := seedInstance(t, "review")
++	full := makeBackup(t, source)
++	target := seedInstance(t, "target")
++	ctx := context.Background()
++	var output bytes.Buffer
++	if err := verifyBackup(ctx, target, []string{full}, &output); err != nil {
++		t.Fatal(err)
++	}
++	raw := filepath.Join(t.TempDir(), "standalone.db")
++	if err := copyFile(filepath.Join(full, "database.db"), raw, 0600); err != nil {
++		t.Fatal(err)
++	}
++	refs, _, err := storage.ListDatabaseBlobReferences(ctx, raw)
++	if err != nil || len(refs) != 1 {
++		t.Fatalf("unexpected fixture %v %d", err, len(refs))
++	}
++	output.Reset()
++	err = verifyBackup(ctx, target, []string{raw}, &output)
++	t.Logf("Full archive passed. Raw database with %d blob reference and zero files, drill error = %v", len(refs), err)
++	if err == nil {
++		t.Error("Incomplete backup received a successful verification")
++	}
++}
+diff --git a/mobile/test/review_pin_test.dart b/mobile/test/review_pin_test.dart
+new file mode 100644
+--- /dev/null
++++ b/mobile/test/review_pin_test.dart
+@@ -0,0 +1,44 @@
++import 'package:flutter_test/flutter_test.dart';
++import 'package:private_messenger/core/device_lists.dart';
++import 'package:private_messenger/storage/local_store.dart';
++
++class _Unavailable implements DeviceListSource {
++  @override
++  Future<DeviceListPage?> fetchDeviceList(String accountId,
++          {required int after}) async =>
++      throw StateError('Offline test');
++}
++
++class _Unused implements DeviceListVerifier {
++  @override
++  dynamic noSuchMethod(Invocation i) => throw StateError('not used');
++}
++
++void main() {
++  test('review pin retained, add waits during failed refresh', () async {
++    final store = MemoryLocalStore();
++    final pin = DeviceListPin(
++        accountId: 'account',
++        version: 1,
++        listHash: List.filled(32, 1),
++        listId: List.filled(32, 2),
++        headStatement: [1],
++        conflict: false,
++        checkedAt: 1,
++        keys: [
++          DeviceListKeyRow(
++              deviceId: 'device'.codeUnits,
++              signingKey: List.filled(32, 3),
++              addedVersion: 1,
++              removedVersion: 0)
++        ]);
++    expect(await store.saveDeviceListPin(pin, expectedVersion: null), true);
++    final pins = DeviceListPins(
++        store: store, source: _Unavailable(), verifier: _Unused());
++    final status = await pins.refresh('account', force: true);
++    final result = await pins.approvedKey('account', 'device');
++    print(
++        'REVIEW refresh = ${status.state}, add key returned during backoff = ${result != null}');
++    expect(result, isNull);
++  });
++}
