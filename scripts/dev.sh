@@ -9,5 +9,5 @@ GO_VERSION="$(tr -d '[:space:]' < "$ROOT/.go-version")"
 if command -v go >/dev/null 2>&1; then
   (cd "$ROOT/server" && PRIVATE_MESSENGER_ENV=development go run ./cmd/messenger-server serve)
 else
-  docker run --rm -it -p 127.0.0.1:8080:8080 -v "$ROOT:/workspace" -w /workspace/server -e PRIVATE_MESSENGER_ENV=development -e PRIVATE_MESSENGER_ADDR=:8080 -e PRIVATE_MESSENGER_DATA_DIR=/workspace/data "golang:${GO_VERSION}@sha256:7af425da11f4fc1a9308eb704369e3f6d1c44e35bac0f874a59ade3f20fdc07e" go run ./cmd/messenger-server serve
+  docker run --rm -it -p 127.0.0.1:8080:8080 -v "$ROOT:/workspace" -w /workspace/server -e PRIVATE_MESSENGER_ENV=development -e PRIVATE_MESSENGER_ADDR=:8080 -e PRIVATE_MESSENGER_DATA_DIR=/workspace/data "golang:${GO_VERSION}@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f" go run ./cmd/messenger-server serve
 fi
