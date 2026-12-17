@@ -175,7 +175,7 @@ D145 update (2026-12-06, the post-quantum MLS suite
 `openmls_basic_credential` and `openmls_rust_crypto` brings nine RustCrypto
 crates into the build graph, all `Apache-2.0 OR MIT` with both licence texts
 shipped: `ml-dsa` 0.1.3 (`RustCrypto/signatures`), `ml-kem` 0.3.4,
-`module-lattice` 0.2.4 and `x-wing` 0.1.1 (`RustCrypto/KEMs`), `kem` 0.3.0
+`module-lattice` 0.2.7 and `x-wing` 0.1.1 (`RustCrypto/KEMs`), `kem` 0.3.0
 (`RustCrypto/traits`), `sha3` 0.12.0 (`RustCrypto/hashes`), `keccak` 0.2.2
 (`RustCrypto/sponges`), `shake` 0.1.0 (`RustCrypto/XOFs`) and `sponge-cursor`
 0.1.0 (`RustCrypto/utils`). None has an independent audit (the `ml-dsa`,
