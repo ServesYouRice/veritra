@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"private-messenger/server/migrations"
 )
 
 // K0-R known limit, closed (migration 0096): a legacy group's leaf evidence
@@ -196,7 +194,10 @@ func TestMigration0096SeedsLegacyEvidenceFromRetainedMessages(t *testing.T) {
 			t.Fatalf("seed %q: %v", statement[:40], err)
 		}
 	}
-	if err := store.Migrate(ctx, migrations.FS); err != nil {
+	// Only through 0096: the seed holds a pre-D145 recovery request with a
+	// 32-byte key, which 0098 refuses (d145_migration_test.go).
+	through0096, _ := migrationsUpTo(t, "0096")
+	if err := store.Migrate(ctx, through0096); err != nil {
 		t.Fatal(err)
 	}
 	has := func(conversation, device string) bool {

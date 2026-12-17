@@ -76,17 +76,31 @@ class ApiClientRoomApi implements RoomApi {
   @override
   Future<List<RoomCommitRecord>> commits(String callId, {required int after}) =>
       _guard(() async {
-        final json = await client.roomCommits(token(), callId, after: after);
-        return [
-          for (final row in (json['commits'] as List? ?? const []).cast<Map>())
-            RoomCommitRecord(
+        // The server stops a page at 4 MiB of commits and Welcomes and says
+        // `more` (D146); follow it for a few pages, then leave the rest to
+        // the next refresh.
+        final records = <RoomCommitRecord>[];
+        var cursor = after;
+        for (var page = 0; page < _maxCommitPages; page++) {
+          final json = await client.roomCommits(token(), callId, after: cursor);
+          for (final row
+              in (json['commits'] as List? ?? const []).cast<Map>()) {
+            records.add(RoomCommitRecord(
               epoch: (row['epoch'] as num).toInt(),
               committerDeviceId: row['committer_device_id'] as String,
               commit: _bytes(row['commit']),
               welcome: _optionalBytes(row['welcome']),
-            ),
-        ];
+            ));
+          }
+          if (json['more'] != true || records.isEmpty) break;
+          final last = records.last.epoch;
+          if (last <= cursor) break;
+          cursor = last;
+        }
+        return records;
       });
+
+  static const _maxCommitPages = 8;
 
   @override
   Future<int> sendCommit(

@@ -7,8 +7,8 @@ import (
 	"testing"
 )
 
-// moveVector is testing/vectors/c7-move-v1.json, made by
-// testing/vectors/c7-move-v1.py: the 128-byte wrap of a C7 move and the
+// moveVector is testing/vectors/c7-move-v2.json, made by
+// testing/vectors/c7-move-v2.py: the 128-byte wrap of a C7 move and the
 // compact move record that carries it. Rust and Dart check it too.
 type moveVector struct {
 	Valid []struct {
@@ -74,7 +74,7 @@ func decodeMoveWrap(b []byte) (moveWrap, error) {
 
 func TestMoveWrapVector(t *testing.T) {
 	var v moveVector
-	load(t, "c7-move-v1.json", &v)
+	load(t, "c7-move-v2.json", &v)
 	if len(v.Valid) == 0 || len(v.Invalid) == 0 || len(v.Mismatched) == 0 {
 		t.Fatal("vector has no cases")
 	}
@@ -96,7 +96,7 @@ func TestMoveWrapVector(t *testing.T) {
 	// The compact move record, rebuilt from its fields.
 	r := v.Record
 	var compact []byte
-	compact = append(compact, 1)
+	compact = append(compact, recordVersion)
 	compact = binary.BigEndian.AppendUint32(compact, r.Seq)
 	compact = append(compact, unhex(t, r.Prev)...)
 	compact = append(compact, r.Mode, r.Reason)
@@ -106,7 +106,7 @@ func TestMoveWrapVector(t *testing.T) {
 	compact = binary.BigEndian.AppendUint16(compact, uint16(len(r.CloseGroup)))
 	compact = append(compact, r.CloseGroup...)
 	compact = append(compact, unhex(t, r.Wrap)...)
-	if r.Reason != 2 || len(compact) != r.Length || len(compact) != 143+2+len(r.CloseGroup)+128 ||
+	if r.Reason != 2 || len(compact) != r.Length || len(compact) != compactBytes+2+len(r.CloseGroup)+128 ||
 		!bytes.Equal(compact, unhex(t, r.Compact)) {
 		t.Fatal("compact move record")
 	}

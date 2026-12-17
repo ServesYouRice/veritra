@@ -24,11 +24,12 @@ const int c7PastGenerationLimit = 64;
 /// `u64 E_cur | key_commit[32] | u64 E_prev | CHK_prev[32]`, zero-padded.
 const int c7EntryBytes = 128;
 
-/// A sealed `history_sync` slot: commitment, nonce, 640-byte plaintext, tag.
-const int c7SlotBytes = 700;
-
-/// `head record (512) | generation entry (128)`.
+/// `head record (5120 since record version 2, D145) | generation entry (128)`.
 const int c7SlotPlainBytes = c7RecordBytes + c7EntryBytes;
+
+/// A sealed `history_sync` slot: commitment, nonce, plaintext, tag (5308
+/// bytes since D145; 700 before).
+const int c7SlotBytes = 32 + 12 + c7SlotPlainBytes + 16;
 
 Uint8List _b64(Object? value) => base64Decode(value! as String);
 

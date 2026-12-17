@@ -6,25 +6,36 @@ import (
 	"crypto/sha256"
 	"errors"
 	"testing"
+
+	"private-messenger/server/internal/devicesig"
 )
 
 // These tests build statements with the package's own Encode and Sign, and
 // also check the byte layout and the hash and signed-message constructions
 // against independent byte-by-byte builders written from the design
 // (docs/designs/L1-approved-device-list.md, "List format (VDL1)"), so a change
-// to either side shows. The shared vector file testing/vectors/l1-device-list-v1.json
-// belongs to L1-1 (crypto core); when it lands, a Go test over it belongs here.
+// to either side shows. The shared vector testing/vectors/l1-device-list-v3.json
+// is checked in vector_test.go.
 
+// actor is a signer: a device with its ML-DSA-87 key (D145), or the
+// recovery key with its Ed25519 key. priv signs the exact signed message.
 type actor struct {
 	id   string
-	pub  ed25519.PublicKey
-	priv ed25519.PrivateKey
+	pub  []byte
+	priv func(message []byte) []byte
 }
 
 func newActor(id string, seedByte byte) actor {
-	seed := bytes.Repeat([]byte{seedByte}, ed25519.SeedSize)
-	priv := ed25519.NewKeyFromSeed(seed)
-	return actor{id: id, pub: priv.Public().(ed25519.PublicKey), priv: priv}
+	var seed [devicesig.SeedSize]byte
+	copy(seed[:], bytes.Repeat([]byte{seedByte}, devicesig.SeedSize))
+	signer := devicesig.NewSigner(seed)
+	return actor{id: id, pub: signer.PublicKey(), priv: signer.Sign}
+}
+
+// newRecoveryActor is the recovery key, which stays Ed25519.
+func newRecoveryActor(seedByte byte) actor {
+	priv := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{seedByte}, ed25519.SeedSize))
+	return actor{pub: priv.Public().(ed25519.PublicKey), priv: func(message []byte) []byte { return ed25519.Sign(priv, message) }}
 }
 
 func (a actor) entry() Entry { return Entry{DeviceID: a.id, SigningKey: a.pub} }
@@ -118,7 +129,7 @@ func TestLayoutHashAndSignedMessageMatchTheDesign(t *testing.T) {
 
 	// The body, written out field by field.
 	want := []byte("VDL1")
-	want = append(want, 1)
+	want = append(want, 3)
 	want = append(want, 0, byte(len(testAccount)))
 	want = append(want, testAccount...)
 	want = append(want, 0, 0, 0, 0, 0, 0, 0, 1)
@@ -128,7 +139,8 @@ func TestLayoutHashAndSignedMessageMatchTheDesign(t *testing.T) {
 	want = append(want, 0, byte(len(a.id)))
 	want = append(want, a.id...)
 	want = append(want, a.pub...)
-	want = append(want, 0)
+	want = append(want, 0) // no recovery key
+	want = append(want, 0) // no franking keys (the section is always there)
 	bodyBytes := bytes.Clone(want)
 	if !bytes.HasPrefix(raw, bodyBytes) {
 		t.Fatalf("body bytes differ:\n got %x\nwant %x", raw[:len(bodyBytes)], bodyBytes)
@@ -148,16 +160,16 @@ func TestLayoutHashAndSignedMessageMatchTheDesign(t *testing.T) {
 	message = append(message, digest[:]...)
 	message = append(message, 1, 0, byte(len(a.id)))
 	message = append(message, a.id...)
-	if !ed25519.Verify(a.pub, message, statement.Signature) {
+	if !devicesig.Verify(a.pub, message, statement.Signature) {
 		t.Fatal("signature does not verify over the design's signed message")
 	}
-	// Signature trailer: kind, lp(device id), 64 bytes.
+	// Signature trailer: kind, lp(device id), a 4627-byte ML-DSA-87 signature.
 	tail := raw[len(bodyBytes):]
-	if len(tail) != 1+2+len(a.id)+64 || tail[0] != 1 {
+	if len(tail) != 1+2+len(a.id)+devicesig.SignatureSize || tail[0] != 1 {
 		t.Fatalf("trailer layout: %x", tail)
 	}
 	// A recovery-key signature has an empty signer id.
-	rk := newActor("", 9)
+	rk := newRecoveryActor(9)
 	recovery := Body{AccountID: testAccount, Version: 2, PrevHash: bytes.Repeat([]byte{1}, 32), Change: ChangeRecovery, Entries: []Entry{a.entry()}, RecoveryKey: rk.pub}
 	rraw := Sign(recovery, SignerRecoveryKey, "", rk.priv)
 	rst := mustParse(t, rraw)
@@ -180,7 +192,9 @@ func TestParseIsStrict(t *testing.T) {
 		"truncated":         good[:len(good)-1],
 		"trailing byte":     append(bytes.Clone(good), 0),
 		"bad magic":         append([]byte("VDL2"), good[4:]...),
-		"bad format":        func() []byte { m := bytes.Clone(good); m[4] = 2; return m }(),
+		"format 1":          func() []byte { m := bytes.Clone(good); m[4] = 1; return m }(),
+		"format 2":          func() []byte { m := bytes.Clone(good); m[4] = 2; return m }(),
+		"format 4":          func() []byte { m := bytes.Clone(good); m[4] = 4; return m }(),
 		"unsorted entries":  withEntries(ChangeMigrationGenesis, []Entry{b.entry(), a.entry()}, 1, zeroHash(), nil),
 		"repeated id":       withEntries(ChangeMigrationGenesis, []Entry{a.entry(), a.entry()}, 1, zeroHash(), nil),
 		"repeated key":      withEntries(ChangeMigrationGenesis, []Entry{a.entry(), {DeviceID: "dev_b", SigningKey: a.pub}}, 1, zeroHash(), nil),
@@ -191,13 +205,14 @@ func TestParseIsStrict(t *testing.T) {
 		"change 0":          withEntries(0, sorted(a), 1, zeroHash(), nil),
 		"change 7":          withEntries(7, sorted(a), 1, zeroHash(), nil),
 		"short key":         withEntries(ChangeGenesis, []Entry{{DeviceID: "dev_a", SigningKey: []byte{1}}}, 1, zeroHash(), nil),
+		"Ed25519-size key":  withEntries(ChangeGenesis, []Entry{{DeviceID: "dev_a", SigningKey: make([]byte, 32)}}, 1, zeroHash(), nil),
 	}
 	for name, raw := range cases {
 		if _, err := Parse(raw); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: Parse = %v, want ErrMalformed", name, err)
 		}
 	}
-	// 16 entries are fine; the 4 KiB limit is on the whole statement.
+	// 16 entries are fine; the 56 KiB limit is on the whole statement.
 	if _, err := Parse(withEntries(ChangeMigrationGenesis, manyEntries(16), 1, zeroHash(), nil)); err != nil {
 		t.Errorf("16 entries: %v", err)
 	}
@@ -206,17 +221,17 @@ func TestParseIsStrict(t *testing.T) {
 	}
 	// Bad flag value, bad signer kind, a recovery signer that names a device.
 	flag := bytes.Clone(good)
-	flagAt := len(good) - 64 - (1 + 2 + len(a.id)) - 1
+	flagAt := len(good) - devicesig.SignatureSize - (1 + 2 + len(a.id)) - 2
 	flag[flagAt] = 2
 	if _, err := Parse(flag); !errors.Is(err, ErrMalformed) {
 		t.Errorf("recovery flag 2: %v", err)
 	}
 	kind := bytes.Clone(good)
-	kind[len(good)-64-(1+2+len(a.id))] = 3
+	kind[len(good)-devicesig.SignatureSize-(1+2+len(a.id))] = 3
 	if _, err := Parse(kind); !errors.Is(err, ErrMalformed) {
 		t.Errorf("signer kind 3: %v", err)
 	}
-	rk := newActor("", 9)
+	rk := newRecoveryActor(9)
 	namedRecovery := Sign(Body{AccountID: testAccount, Version: 2, PrevHash: bytes.Repeat([]byte{1}, 32), Change: ChangeRecovery, Entries: sorted(a)}, SignerRecoveryKey, "dev_x", rk.priv)
 	if _, err := Parse(namedRecovery); !errors.Is(err, ErrMalformed) {
 		t.Errorf("recovery signer naming a device: %v", err)
@@ -229,16 +244,14 @@ func TestParseIsStrict(t *testing.T) {
 	if _, err := Parse(withEntries(ChangeMigrationGenesis, []Entry{{DeviceID: long[:MaxIDBytes], SigningKey: a.pub}}, 1, zeroHash(), nil)); err != nil {
 		t.Errorf("128-byte device id: %v", err)
 	}
-	// A listed key or recovery key that is not a usable point is refused: a
+	// A recovery key that is not a usable Ed25519 point is refused: a
 	// small-order point, a non-canonical encoding, and bytes that are not on
-	// the curve.
+	// the curve. (A device key is ML-DSA-87, where every 2592-byte string
+	// is an encoding; the length is checked above.)
 	smallOrder := append([]byte{1}, make([]byte, 31)...)
 	nonCanonical := bytes.Repeat([]byte{0xff}, 32)
 	nonCanonical[31] = 0x7f // y = 2^255 - 1, over the field prime
 	for name, key := range map[string][]byte{"small order": smallOrder, "non-canonical": nonCanonical} {
-		if _, err := Parse(withEntries(ChangeMigrationGenesis, []Entry{{DeviceID: "dev_a", SigningKey: key}}, 1, zeroHash(), nil)); !errors.Is(err, ErrMalformed) {
-			t.Errorf("%s signing key: %v", name, err)
-		}
 		if _, err := Parse(withEntries(ChangeRecoveryKey, sorted(a), 2, bytes.Repeat([]byte{1}, 32), key)); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s recovery key: %v", name, err)
 		}
@@ -266,7 +279,7 @@ func manyEntries(n int) []Entry {
 
 func TestChainEveryChangeKind(t *testing.T) {
 	a, b, c, d := newActor("dev_a", 1), newActor("dev_b", 2), newActor("dev_c", 3), newActor("dev_d", 4)
-	rk1, rk2 := newActor("", 11), newActor("", 12)
+	rk1, rk2 := newRecoveryActor(11), newRecoveryActor(12)
 	chain := newChain(t)
 
 	// 1 genesis.
@@ -289,7 +302,7 @@ func TestChainEveryChangeKind(t *testing.T) {
 
 func TestChainRuleViolations(t *testing.T) {
 	a, b, c, x := newActor("dev_a", 1), newActor("dev_b", 2), newActor("dev_c", 3), newActor("dev_x", 7)
-	rk, rkOther := newActor("", 11), newActor("", 12)
+	rk, rkOther := newRecoveryActor(11), newRecoveryActor(12)
 	build := func() *chainFixture {
 		chain := newChain(t)
 		chain.accept(Sign(chain.next(ChangeGenesis, sorted(a), nil), SignerDevice, a.id, a.priv))
@@ -412,7 +425,7 @@ func TestChainRuleViolations(t *testing.T) {
 
 func TestNoReturn(t *testing.T) {
 	a, b, c := newActor("dev_a", 1), newActor("dev_b", 2), newActor("dev_c", 3)
-	rk := newActor("", 11)
+	rk := newRecoveryActor(11)
 	chain := newChain(t)
 	sign := func(body Body, signer actor) []byte { return Sign(body, SignerDevice, signer.id, signer.priv) }
 	chain.accept(sign(chain.next(ChangeGenesis, sorted(a), nil), a))
@@ -442,7 +455,7 @@ func TestHashExcludesSignatureAndSignatureCoversBody(t *testing.T) {
 	a := newActor("dev_a", 1)
 	body := Body{AccountID: testAccount, Version: 1, PrevHash: zeroHash(), CreatedAtMs: 5, Change: ChangeGenesis, Entries: sorted(a)}
 	first := mustParse(t, Sign(body, SignerDevice, a.id, a.priv))
-	// Ed25519 is deterministic; flip the signature to prove the hash ignores it.
+	// Signing is deterministic; flip the signature to prove the hash ignores it.
 	altered := bytes.Clone(first.Raw)
 	altered[len(altered)-1] ^= 1
 	second := mustParse(t, altered)
@@ -459,7 +472,7 @@ func TestHashExcludesSignatureAndSignatureCoversBody(t *testing.T) {
 	}
 	// The signer kind and id are signed too.
 	rebound := bytes.Clone(first.Raw)
-	copy(rebound[len(rebound)-64-len(a.id):], "dev_b")
+	copy(rebound[len(rebound)-devicesig.SignatureSize-len(a.id):], "dev_b")
 	if mustParse(t, rebound).VerifySignature(a.pub) {
 		t.Fatal("the signature does not cover the signer id")
 	}

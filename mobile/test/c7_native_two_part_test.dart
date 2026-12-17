@@ -106,8 +106,8 @@ void main() {
     // MLS carries only the reference; the body is a channel-sized blob and
     // the private group names its own channel in the clear metadata.
     final body = sent.sealedBody!;
-    expect((body.length - 124) % 256, 0);
-    expect(body.length, greaterThan(124));
+    expect((body.length - c7BodyFraming) % 256, 0);
+    expect(body.length, greaterThan(c7BodyFraming));
     expect((sent.cryptoMetadata as Map)['channel_id'], _channel);
     final opened = await bob.service.processApplicationMessage(
       bob.envelopeFrom(alice, sent),
@@ -255,7 +255,7 @@ class _Client {
         accountId: accountId,
         keyPackage:
             (await service.createReplenishmentKeyPackages(count: 1)).single,
-        ciphersuite: 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519',
+        ciphersuite: 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
         expiresAt: DateTime.now().add(const Duration(days: 1)),
       );
 

@@ -1,7 +1,7 @@
 // C7 history logic that needs no native call and no storage: the record
 // codecs, the ordering table, the window check and the sender-key rule.
 // Design: docs/designs/C7-channel-history.md revision 7. Vectors:
-// testing/vectors/c7-primitives-v1.json and c7-ordering-v1.json.
+// testing/vectors/c7-primitives-v2.json and c7-ordering-v2.json.
 //
 // Nothing here is wired into send, receive or the database yet. The caller
 // (a later step) feeds it records that already passed the checks the table
@@ -10,10 +10,18 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'mls_limits.dart';
 import 'sha256.dart';
 
-const int c7RecordBytes = 512;
-const int c7CompactBytes = 143;
+/// Record version 2 (D145): the signature is ML-DSA-87
+/// ([deviceSignatureBytes]). Version 1 (Ed25519) is refused.
+const int c7RecordVersion = 2;
+
+/// The full form, zero-padded (at most 5044 bytes used since version 2).
+const int c7RecordBytes = 5120;
+
+/// `1 + 4 + 32 + 1 + 1 + 8 + 32 + 4627`.
+const int c7CompactBytes = 4706;
 const int c7MoveWrapBytes = 128;
 const int c7SeqLimit = 0xffffffff;
 
@@ -148,7 +156,7 @@ final class C7Record {
         reason > c7ReasonMove ||
         this.prev.length != 32 ||
         this.chkCommit.length != 32 ||
-        this.sig.length != 64) {
+        this.sig.length != deviceSignatureBytes) {
       throw const FormatException('invalid C7 record');
     }
   }
@@ -188,10 +196,10 @@ final class C7Record {
     return out.takeBytes();
   }
 
-  /// Full form, zero-padded to 512 bytes (at most 481 used).
+  /// Full form, zero-padded to [c7RecordBytes] (at most 5044 used).
   Uint8List encode() {
     final out = BytesBuilder(copy: false)
-      ..addByte(1)
+      ..addByte(c7RecordVersion)
       ..add(signedFields())
       ..add(sig);
     final bytes = out.takeBytes();
@@ -201,15 +209,17 @@ final class C7Record {
     return Uint8List(c7RecordBytes)..setRange(0, bytes.length, bytes);
   }
 
-  /// `sha256` of the 512-byte form: the next record's `prev`.
+  /// `sha256` of the [c7RecordBytes] form: the next record's `prev`.
   Uint8List hash() => sha256(encode());
 
   static C7Record decode(List<int> bytes) {
     if (bytes.length != c7RecordBytes) {
-      throw const FormatException('C7 record must be 512 bytes');
+      throw const FormatException('C7 record must be $c7RecordBytes bytes');
     }
     final reader = _Reader(Uint8List.fromList(bytes));
-    if (reader.u8() != 1) throw const FormatException('C7 record version');
+    if (reader.u8() != c7RecordVersion) {
+      throw const FormatException('C7 record version');
+    }
     final record = C7Record(
       communityId: reader.lpId(),
       channelId: reader.lpId(),
@@ -223,7 +233,7 @@ final class C7Record {
       closeEpoch: reader.u64(),
       chkCommit: reader.take(32),
       actorDeviceId: reader.lpId(),
-      sig: reader.take(64),
+      sig: reader.take(deviceSignatureBytes),
     );
     reader.zeroRest();
     return record;
@@ -248,7 +258,7 @@ final class C7RecordContext {
   final List<int> actorDeviceId;
 }
 
-/// A record as it travels in its channel message (143 bytes; a move adds
+/// A record as it travels in its channel message ([c7CompactBytes]; a move adds
 /// `lp(close_group_id)` and a 128-byte wrap).
 final class C7CompactRecord {
   /// A record this device proposes. [key] is the new `CHK` when [mode] is
@@ -276,7 +286,7 @@ final class C7CompactRecord {
         reason > c7ReasonMove ||
         this.prev.length != 32 ||
         this.key.length != 32 ||
-        this.sig.length != 64 ||
+        this.sig.length != deviceSignatureBytes ||
         (reason == c7ReasonMove) != (this.closeGroupId != null) ||
         (reason == c7ReasonMove) != (this.wrap != null) ||
         (this.wrap != null && this.wrap!.length != c7MoveWrapBytes)) {
@@ -310,14 +320,16 @@ final class C7CompactRecord {
 
   static C7CompactRecord decode(List<int> bytes) {
     final reader = _Reader(Uint8List.fromList(bytes));
-    if (reader.u8() != 1) throw const FormatException('C7 record version');
+    if (reader.u8() != c7RecordVersion) {
+      throw const FormatException('C7 record version');
+    }
     final seq = reader.u32();
     final prev = reader.take(32);
     final mode = reader.u8();
     final reason = reader.u8();
     final closeEpoch = reader.u64();
     final key = reader.take(32);
-    final sig = reader.take(64);
+    final sig = reader.take(deviceSignatureBytes);
     Uint8List? closeGroupId;
     Uint8List? wrap;
     if (reason == c7ReasonMove) {
@@ -346,7 +358,7 @@ final class C7CompactRecord {
   /// `u8 version | u32 seq | prev | u8 mode | u8 reason | u64 close_epoch |
   /// key | sig`, and for a move `lp(close_group_id) | wrap`.
   Uint8List encode() {
-    final out = BytesBuilder(copy: false)..addByte(1);
+    final out = BytesBuilder(copy: false)..addByte(c7RecordVersion);
     _putU32(out, seq);
     out
       ..add(prev)
@@ -392,7 +404,7 @@ enum C7Status { ok, keyless, unsure, closed }
 enum C7Source { proposalLive, proposalHistory, report }
 
 /// What the table needs of a valid record. [hash] is the hash of the full
-/// 512-byte form (`C7Record.hash()`); the table never looks inside it.
+/// [c7RecordBytes] form (`C7Record.hash()`); the table never looks inside it.
 final class C7Entry {
   C7Entry({
     required this.seq,
@@ -773,7 +785,7 @@ Uint8List c7HistoryChangeInnerJson({
 /// CHK_prev[32] | lp(prev_group_id) | u64 E_prev_close`, zero-padded. Every
 /// other move carries 128 random bytes, which [decodeFor] refuses: a move
 /// whose wrap is refused has no wrap, a gap and never a leak. Vector:
-/// testing/vectors/c7-move-v1.json. Nothing sends or reads a move yet.
+/// testing/vectors/c7-move-v2.json. Nothing sends or reads a move yet.
 final class C7MoveWrap {
   C7MoveWrap({
     required this.prevEpoch,

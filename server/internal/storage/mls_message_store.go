@@ -29,7 +29,7 @@ func (s *Store) CreateMLSMessage(ctx context.Context, input CreateMLSMessageInpu
 	input.Kind = strings.TrimSpace(input.Kind)
 	input.IdempotencyKey = strings.TrimSpace(input.IdempotencyKey)
 	if input.ConversationID == "" || input.SenderAccountID == "" || input.SenderDeviceID == "" ||
-		(input.Kind != "welcome" && input.Kind != "commit") || len(input.Payload) == 0 || len(input.Payload) > 4*1024*1024 ||
+		(input.Kind != "welcome" && input.Kind != "commit") || len(input.Payload) == 0 || len(input.Payload) > MaxMLSHandshake ||
 		input.IdempotencyKey == "" || len(input.IdempotencyKey) > 128 ||
 		(input.Kind == "welcome" && input.RecipientDeviceID == "") || input.RecipientDeviceID == input.SenderDeviceID ||
 		(input.RevocationDeviceID != "" && (input.Kind != "commit" || input.RecipientDeviceID != "")) {
@@ -192,7 +192,20 @@ func (s *Store) MLSMessage(ctx context.Context, id, accountID, deviceID string) 
 	return message, err
 }
 
+// MLSMessagePageBytes bounds the payload bytes of one page of MLS messages
+// (D146): at most one 16 MiB commit or Welcome, so a page as JSON stays
+// inside the app's 24 MiB reply cap and the server never holds 200 of them
+// at once. A page always holds at least one message.
+const MLSMessagePageBytes = MaxMLSHandshake
+
 func (s *Store) ListMLSMessages(ctx context.Context, accountID, deviceID string, afterEventID int64, limit int) ([]domain.MLSMessage, error) {
+	messages, _, err := s.ListMLSMessagesPage(ctx, accountID, deviceID, afterEventID, limit)
+	return messages, err
+}
+
+// ListMLSMessagesPage is ListMLSMessages that also reports whether the page
+// stopped at MLSMessagePageBytes with messages left before limit.
+func (s *Store) ListMLSMessagesPage(ctx context.Context, accountID, deviceID string, afterEventID int64, limit int) ([]domain.MLSMessage, bool, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
@@ -205,18 +218,23 @@ func (s *Store) ListMLSMessages(ctx context.Context, accountID, deviceID string,
 		WHERE mm.sync_event_id > ? AND (mm.recipient_device_id = ? OR (mm.recipient_device_id IS NULL AND `+mlsJoinFilterMessage+`))
 		ORDER BY mm.sync_event_id LIMIT ?`, accountID, afterEventID, deviceID, deviceID, limit)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	result := make([]domain.MLSMessage, 0)
+	total := 0
 	for rows.Next() {
 		message, err := scanMLSMessage(rows)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
+		if len(result) > 0 && total+len(message.Payload) > MLSMessagePageBytes {
+			return result, true, nil
+		}
+		total += len(message.Payload)
 		result = append(result, message)
 	}
-	return result, rows.Err()
+	return result, false, rows.Err()
 }
 
 type mlsMessageScanner interface {

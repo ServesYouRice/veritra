@@ -11,6 +11,7 @@ import (
 
 	"private-messenger/server/internal/auth"
 	"private-messenger/server/internal/devicelist"
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/domain"
 	"private-messenger/server/internal/realtime"
 	"private-messenger/server/internal/storage"
@@ -187,7 +188,7 @@ func (a *API) claimAccountRecovery(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_device_key_package")
 		return
 	}
-	if len(req.SigningKey) != ed25519.PublicKeySize || len(req.ChallengeSignature) != ed25519.SignatureSize || len(req.RecoverySignature) != ed25519.SignatureSize {
+	if len(req.SigningKey) != devicesig.PublicKeySize || len(req.ChallengeSignature) != devicesig.SignatureSize || len(req.RecoverySignature) != ed25519.SignatureSize {
 		writeError(w, http.StatusBadRequest, "invalid_enrollment")
 		return
 	}
@@ -196,7 +197,7 @@ func (a *API) claimAccountRecovery(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_enrollment")
 		return
 	}
-	if !ed25519.Verify(ed25519.PublicKey(req.SigningKey), enrollmentProofMessage(reservation.Challenge, req.SigningKey, req.DeviceKeyPackage), req.ChallengeSignature) {
+	if !devicesig.Verify(req.SigningKey, enrollmentProofMessage(reservation.Challenge, req.SigningKey, req.DeviceKeyPackage), req.ChallengeSignature) {
 		writeError(w, http.StatusBadRequest, "invalid_enrollment")
 		return
 	}

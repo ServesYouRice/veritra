@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 import 'package:private_messenger/storage/encrypted_database.dart';
 
 /// Round 8 integration: C7 numbered its columns 41 and 42, L2-3 its step 43.
@@ -48,7 +49,7 @@ void main() {
         keys: <DeviceListKeyRow>[
           DeviceListKeyRow(
             deviceId: utf8.encode('dev_b'),
-            signingKey: List<int>.filled(32, 2),
+            signingKey: List<int>.filled(deviceSigningKeyBytes, 2),
             addedVersion: 1,
             removedVersion: 0,
             frankKey: List<int>.filled(32, 3),

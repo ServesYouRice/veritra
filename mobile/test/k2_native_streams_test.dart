@@ -71,12 +71,13 @@ void main() {
   test(
     'malformed owned native read frames are wiped before decoder throws',
     () {
+      // PK2R frame version 2 (D145); version 1 is refused.
       Uint8List valid() => Uint8List.fromList([
             80,
             75,
             50,
             82,
-            1,
+            2,
             0,
             25,
             0,
@@ -96,7 +97,8 @@ void main() {
           ]);
       final malformed = <Uint8List>[
         valid()..[0] = 0,
-        valid()..[4] = 2,
+        valid()..[4] = 1,
+        valid()..[4] = 3,
         valid()..[6] = 24,
         Uint8List.fromList([0xa5, 0x5a]),
         Uint8List(1024 * 1024 + 33)..fillRange(0, 1024 * 1024 + 33, 0xa5),

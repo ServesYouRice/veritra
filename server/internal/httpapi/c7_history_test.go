@@ -95,10 +95,14 @@ func TestC7HistoryHTTPSealedBodyAndRoutes(t *testing.T) {
 		}
 		return doJSON(t, handler, http.MethodPost, "/api/v1/messages/envelopes", ownerToken, payload)
 	}
-	if status, body := send("odd", bytes.Repeat([]byte{1}, 381)); status != http.StatusBadRequest || !strings.Contains(string(body), "invalid_sealed_body") {
-		t.Fatalf("odd-sized body status=%d body=%s", status, body)
+	// A channel body is 4687 + 256k bytes (D145: 60 bytes of seal and an
+	// ML-DSA-87 signature around the padded VAP1); the old 124 + 256 is refused.
+	for name, size := range map[string]int{"odd": 4687 + 257, "classical": 124 + 256} {
+		if status, body := send(name, bytes.Repeat([]byte{1}, size)); status != http.StatusBadRequest || !strings.Contains(string(body), "invalid_sealed_body") {
+			t.Fatalf("%s-sized body status=%d body=%s", name, status, body)
+		}
 	}
-	status, body = send("ok", bytes.Repeat([]byte{2}, 380))
+	status, body = send("ok", bytes.Repeat([]byte{2}, 4687+256))
 	if status != http.StatusCreated {
 		t.Fatalf("send with body status=%d body=%s", status, body)
 	}

@@ -147,7 +147,7 @@ type NewDeviceKeyPackage struct {
 	ExpiresAt   time.Time
 }
 
-const openMLSCiphersuite = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519"
+const openMLSCiphersuite = "MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87"
 
 func insertInitialDeviceKeyPackage(ctx context.Context, tx *sql.Tx, deviceID string, keyPackage []byte, createdAt string) error {
 	id, err := domain.NewID("kp")

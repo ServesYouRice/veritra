@@ -6,7 +6,7 @@ extension InviteAnchorSql on EncryptedLocalDatabase {
     conversation_id TEXT PRIMARY KEY NOT NULL,
     account_id TEXT NOT NULL,
     device_id TEXT NOT NULL,
-    signing_key BLOB NOT NULL CHECK(length(signing_key) = 32)
+    signing_key BLOB NOT NULL CHECK(length(signing_key) = $deviceSigningKeyBytes)
   )''');
 
   Future<void> writeInviteAnchor(InviteAnchor anchor) => customStatement(

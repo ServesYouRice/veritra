@@ -2836,6 +2836,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get apiErrorConversationMemberLimit => 'Овај разговор је пун.';
 
   @override
+  String get apiErrorChannelLimit =>
+      'Ова заједница већ има највише канала које може да има (128).';
+
+  @override
   String get apiErrorConflict =>
       'Ово се у међувремену променило на серверу. Освежите и покушајте поново.';
 
@@ -8615,6 +8619,10 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get apiErrorConversationMemberLimit => 'Ovaj razgovor je pun.';
+
+  @override
+  String get apiErrorChannelLimit =>
+      'Ova zajednica već ima najviše kanala koje može da ima (128).';
 
   @override
   String get apiErrorConflict =>

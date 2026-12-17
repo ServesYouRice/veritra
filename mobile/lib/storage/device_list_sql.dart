@@ -17,6 +17,10 @@ part of 'encrypted_database.dart';
 //   this device judged it. A conversation is held while any row is not
 //   `approved` (the approval hold); a conversation with no rows was never
 //   audited and is judged before it is used.
+//
+// Schema 45 (D145) rebuilds these tables and `local_invite_anchors` for
+// ML-DSA-87 device keys (2592 bytes) and L1 format 3 statements (up to
+// 56 KiB); see [_rebuildForPostQuantumKeys].
 
 extension DeviceListSql on EncryptedLocalDatabase {
   Future<void> _createDeviceLists() async {
@@ -28,7 +32,7 @@ extension DeviceListSql on EncryptedLocalDatabase {
       'list_hash BLOB NOT NULL CHECK(length(list_hash) = 32), '
       'list_id BLOB NOT NULL CHECK(length(list_id) = 32), '
       'head_statement BLOB NOT NULL '
-      'CHECK(length(head_statement) BETWEEN 1 AND 4096), '
+      'CHECK(length(head_statement) BETWEEN 1 AND $deviceListMaxStatementBytes), '
       "state TEXT NOT NULL CHECK(state IN ('ok', 'conflict')), "
       'checked_at INTEGER NOT NULL, '
       'recovery_key BLOB CHECK(recovery_key IS NULL OR '
@@ -38,7 +42,8 @@ extension DeviceListSql on EncryptedLocalDatabase {
       'CREATE TABLE IF NOT EXISTS local_device_list_keys ('
       'account_id TEXT NOT NULL, '
       'device_id BLOB NOT NULL CHECK(length(device_id) BETWEEN 1 AND 128), '
-      'signing_key BLOB NOT NULL CHECK(length(signing_key) = 32), '
+      'signing_key BLOB NOT NULL '
+      'CHECK(length(signing_key) = $deviceSigningKeyBytes), '
       'added_version INTEGER NOT NULL CHECK(added_version >= 1), '
       'removed_version INTEGER NOT NULL CHECK(removed_version >= 0), '
       'PRIMARY KEY (account_id, device_id, signing_key))',
@@ -58,12 +63,86 @@ extension DeviceListSql on EncryptedLocalDatabase {
       'CHECK(length(conversation_id) BETWEEN 1 AND 128), '
       'account_id BLOB NOT NULL CHECK(length(account_id) BETWEEN 1 AND 128), '
       'device_id BLOB NOT NULL CHECK(length(device_id) BETWEEN 1 AND 128), '
-      'signing_key BLOB NOT NULL CHECK(length(signing_key) = 32), '
+      'signing_key BLOB NOT NULL '
+      'CHECK(length(signing_key) = $deviceSigningKeyBytes), '
       "verdict TEXT NOT NULL CHECK(verdict IN "
       "('approved', 'removed', 'unapproved', 'checking')), "
       'updated_at INTEGER NOT NULL, '
       'PRIMARY KEY (conversation_id, account_id, device_id))',
     );
+  }
+
+  /// Local schema 45 (D145): rebuilds the device-list tables and the invite
+  /// anchors, made for 32-byte Ed25519 keys and 4 KiB statements, with the
+  /// ML-DSA-87 sizes and the columns schema 43 added. A row is copied only
+  /// when it meets the new checks: a key of [deviceSigningKeyBytes], and for
+  /// a pin, every pair of its account copied too (a conflict goes with its
+  /// pin). A store from before D145 holds no such row, so its pins, leaf
+  /// verdicts and anchors go: they name Ed25519 keys and L1 statements of
+  /// format 1 or 2, which crypto ABI 29 refuses. A group from before has no
+  /// leaf rows afterwards and is judged before it is next used, as after
+  /// schema 26. Runs inside the upgrade transaction.
+  Future<void> _rebuildForPostQuantumKeys() async {
+    const tables = [
+      'local_device_list_heads',
+      'local_device_list_keys',
+      'local_device_list_conflicts',
+      'local_approval_leaves',
+      'local_invite_anchors',
+    ];
+    // A schema-43 draft store may lack pinned_at until _repairSchema43 runs
+    // after the ladder; both adds are idempotent, so every old table has
+    // the columns copied below.
+    await _addDeviceListFrankKey();
+    await _addDeviceListPinnedAt();
+    for (final table in tables) {
+      await customStatement('DROP TABLE IF EXISTS ${table}_d145');
+      await customStatement('ALTER TABLE $table RENAME TO ${table}_d145');
+    }
+    await _createDeviceLists();
+    await _addDeviceListFrankKey();
+    await _addDeviceListPinnedAt();
+    await _createInviteAnchors();
+    const keyFits = 'length(signing_key) = $deviceSigningKeyBytes';
+    // The accounts whose every pair fits; only their pins are kept.
+    const whole = 'account_id NOT IN (SELECT account_id FROM '
+        'local_device_list_keys_d145 WHERE NOT ($keyFits))';
+    await customStatement(
+      'INSERT INTO local_device_list_heads (account_id, version, list_hash, '
+      'list_id, head_statement, state, checked_at, recovery_key, pinned_at) '
+      'SELECT account_id, version, list_hash, list_id, head_statement, state, '
+      'checked_at, recovery_key, pinned_at FROM local_device_list_heads_d145 '
+      'WHERE $whole AND length(head_statement) <= $deviceListMaxStatementBytes',
+    );
+    await customStatement(
+      'INSERT INTO local_device_list_keys (account_id, device_id, signing_key, '
+      'added_version, removed_version, frank_key) '
+      'SELECT account_id, device_id, signing_key, added_version, '
+      'removed_version, frank_key FROM local_device_list_keys_d145 '
+      'WHERE account_id IN (SELECT account_id FROM local_device_list_heads)',
+    );
+    await customStatement(
+      'INSERT INTO local_device_list_conflicts (account_id, version, '
+      'pinned_statement, other_statement, recorded_at) '
+      'SELECT account_id, version, pinned_statement, other_statement, '
+      'recorded_at FROM local_device_list_conflicts_d145 '
+      'WHERE account_id IN (SELECT account_id FROM local_device_list_heads)',
+    );
+    await customStatement(
+      'INSERT INTO local_approval_leaves (conversation_id, account_id, '
+      'device_id, signing_key, verdict, updated_at) '
+      'SELECT conversation_id, account_id, device_id, signing_key, verdict, '
+      'updated_at FROM local_approval_leaves_d145 WHERE $keyFits',
+    );
+    await customStatement(
+      'INSERT INTO local_invite_anchors (conversation_id, account_id, '
+      'device_id, signing_key) '
+      'SELECT conversation_id, account_id, device_id, signing_key '
+      'FROM local_invite_anchors_d145 WHERE $keyFits',
+    );
+    for (final table in tables) {
+      await customStatement('DROP TABLE ${table}_d145');
+    }
   }
 
   Future<void> _clearDeviceLists() async {

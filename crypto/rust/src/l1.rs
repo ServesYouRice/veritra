@@ -9,24 +9,30 @@
 //!
 //! ```text
 //! lp(x) = u16 big-endian length | x          integers are big-endian
-//! body  = "VDL1" | u8 format=1 | lp(account_id) | u64 version | [32] prev_hash
+//! body  = "VDL1" | u8 format=3 | lp(account_id) | u64 version | [32] prev_hash
 //!         | u64 created_at_ms | u8 change | u8 count (1..16)
-//!         | count x ( lp(device_id) | [32] signing_key )    sorted by id bytes
+//!         | count x ( lp(device_id) | [2592] signing_key )  sorted by id bytes
 //!         | u8 has_recovery | [32] recovery_key (only when has_recovery = 1)
-//!         [ | u8 n (1..count) | n x ( lp(device_id) | [32] frank_key ) ]
-//!                             format 2 only; sorted by id, ids listed
+//!         | u8 n (0..count) | n x ( lp(device_id) | [32] frank_key )
+//!                                               sorted by id, ids listed
 //! statement = body | u8 signer_kind | lp(signer device_id, empty for kind 2)
-//!             | [64] signature
+//!             | signature   ([4627] ML-DSA-87 for kind 1, [64] Ed25519 for kind 2)
 //! signed message = "veritra-l1-device-list-sig-v1" | SHA-256(body)
 //!                  | u8 signer_kind | lp(signer device_id)
 //! list_hash(v)   = SHA-256("veritra-l1-device-list-hash-v1" | body)
 //! ```
 //!
-//! Format 2 (L2-3, ABI 26) adds the last section: each listed device's
-//! X25519 franking key (`crate::l2_frank`). A body with no franking key is
-//! written as format 1, byte for byte the earlier format, so every format-1
-//! statement and the format-1 vector stay valid; a format-2 body always
-//! names at least one key. A device's franking key is fixed: once a version
+//! Format 3 (D145, ABI 29) is the only format. A device's signing key is its
+//! MLS credential key, which since D145 is ML-DSA-87 (`crate::device_sig`):
+//! 2592-byte keys and 4627-byte signatures. The recovery key that signs
+//! change 4 is not an MLS key and stays Ed25519 (`crate::recovery`; its
+//! post-quantum design is separate). Formats 1 and 2 (Ed25519 device keys,
+//! ABI 14 and 26) are refused as malformed: nothing was released, so no
+//! chain written in them is kept (`docs/demo.md` resets demo data).
+//!
+//! The last section lists each device's X25519 franking key
+//! (`crate::l2_frank`, L2-3); it is always present and may be empty. A
+//! device's franking key is fixed: once a version
 //! lists it, no later version may change or drop it while the device stays
 //! listed. It is set by the device itself, in its genesis (1 or 6), in its
 //! recovery version (4) or in change 7, which sets only the signer's own key
@@ -50,14 +56,24 @@ use sha2::{Digest, Sha256};
 pub const LABEL_SIG: &[u8] = b"veritra-l1-device-list-sig-v1";
 pub const LABEL_HASH: &[u8] = b"veritra-l1-device-list-hash-v1";
 pub const MAGIC: &[u8; 4] = b"VDL1";
-pub const FORMAT: u8 = 1;
-/// The format of a body that lists at least one franking key.
-pub const FORMAT_FRANK: u8 = 2;
-/// Largest whole statement.
-pub const MAX_STATEMENT_BYTES: usize = 4096;
+/// The one format (D145): ML-DSA-87 device keys, franking section always
+/// present. Formats 1 and 2 are refused.
+pub const FORMAT: u8 = 3;
+/// Largest whole statement. The largest valid one (128-byte account and
+/// device ids, 16 devices with their 2592-byte keys and franking keys, a
+/// recovery key, a device signer) is 51,121 bytes; 56 KiB leaves margin and
+/// still fits the u16 length that chains carry each statement under.
+pub const MAX_STATEMENT_BYTES: usize = 56 * 1024;
+const _: () = assert!(MAX_STATEMENT_BYTES <= u16::MAX as usize);
 pub const MAX_ENTRIES: usize = 16;
+/// A listed device's signing key: its ML-DSA-87 MLS credential key.
+pub const SIGNING_KEY_BYTES: usize = crate::device_sig::PUBLIC_KEY_BYTES;
+/// A device's signature (signer kind 1).
+pub const DEVICE_SIGNATURE_BYTES: usize = crate::device_sig::SIGNATURE_BYTES;
+/// The recovery and franking keys (Ed25519 and X25519).
 pub const KEY_BYTES: usize = 32;
-pub const SIGNATURE_BYTES: usize = 64;
+/// The recovery key's Ed25519 signature (signer kind 2).
+pub const RECOVERY_SIGNATURE_BYTES: usize = 64;
 pub const HASH_BYTES: usize = 32;
 /// Most pairs a caller may hand over as history.
 pub const MAX_HISTORY_PAIRS: usize = 1024;
@@ -128,7 +144,7 @@ impl Change {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Pair {
     pub device_id: Vec<u8>,
-    pub signing_key: [u8; KEY_BYTES],
+    pub signing_key: [u8; SIGNING_KEY_BYTES],
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -151,9 +167,17 @@ impl Signer {
             Self::Recovery => &[],
         }
     }
+
+    /// The length of this signer's signature.
+    pub fn signature_len(&self) -> usize {
+        match self {
+            Self::Device(_) => DEVICE_SIGNATURE_BYTES,
+            Self::Recovery => RECOVERY_SIGNATURE_BYTES,
+        }
+    }
 }
 
-/// A listed device's X25519 franking key (format 2).
+/// A listed device's X25519 franking key.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FrankKey {
     pub device_id: Vec<u8>,
@@ -170,7 +194,7 @@ pub struct Body {
     pub change: Change,
     pub entries: Vec<Pair>,
     pub recovery_key: Option<[u8; KEY_BYTES]>,
-    /// Sorted by id; every id is listed in `entries`. Empty in format 1.
+    /// Sorted by id; every id is listed in `entries`. May be empty.
     pub frank_keys: Vec<FrankKey>,
 }
 
@@ -189,7 +213,8 @@ impl Body {
 pub struct Statement {
     pub body: Body,
     pub signer: Signer,
-    pub signature: [u8; SIGNATURE_BYTES],
+    /// [`Signer::signature_len`] bytes.
+    pub signature: Vec<u8>,
     raw: Vec<u8>,
     body_len: usize,
 }
@@ -219,13 +244,9 @@ fn put_lp(out: &mut Vec<u8>, value: &[u8]) -> Result<(), L1Error> {
 
 /// The canonical body bytes. Refuses what [`parse_body`] would refuse.
 pub fn encode_body(body: &Body) -> Result<Vec<u8>, L1Error> {
-    let mut out = Vec::with_capacity(512);
+    let mut out = Vec::with_capacity(4096);
     out.extend_from_slice(MAGIC);
-    out.push(if body.frank_keys.is_empty() {
-        FORMAT
-    } else {
-        FORMAT_FRANK
-    });
+    out.push(FORMAT);
     put_lp(&mut out, &body.account_id)?;
     out.extend_from_slice(&body.version.to_be_bytes());
     out.extend_from_slice(&body.prev_hash);
@@ -243,12 +264,10 @@ pub fn encode_body(body: &Body) -> Result<Vec<u8>, L1Error> {
             out.extend_from_slice(key);
         }
     }
-    if !body.frank_keys.is_empty() {
-        out.push(u8::try_from(body.frank_keys.len()).map_err(|_| L1Error::Malformed)?);
-        for frank in &body.frank_keys {
-            put_lp(&mut out, &frank.device_id)?;
-            out.extend_from_slice(&frank.key);
-        }
+    out.push(u8::try_from(body.frank_keys.len()).map_err(|_| L1Error::Malformed)?);
+    for frank in &body.frank_keys {
+        put_lp(&mut out, &frank.device_id)?;
+        out.extend_from_slice(&frank.key);
     }
     // Whatever was built must read back as itself.
     let (parsed, used) = parse_body_prefix(&out)?;
@@ -263,9 +282,12 @@ pub fn encode_body(body: &Body) -> Result<Vec<u8>, L1Error> {
 pub fn assemble_statement(
     body: &[u8],
     signer: &Signer,
-    signature: &[u8; SIGNATURE_BYTES],
+    signature: &[u8],
 ) -> Result<Vec<u8>, L1Error> {
-    let mut out = Vec::with_capacity(body.len() + 1 + 2 + signer.id().len() + SIGNATURE_BYTES);
+    if signature.len() != signer.signature_len() {
+        return Err(L1Error::Malformed);
+    }
+    let mut out = Vec::with_capacity(body.len() + 1 + 2 + signer.id().len() + signature.len());
     out.extend_from_slice(body);
     out.push(signer.kind());
     put_lp(&mut out, signer.id())?;
@@ -313,8 +335,9 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// A listed key must be a canonical, valid, non-small-order Ed25519 point:
-/// a key the strict verifier would refuse can never sign for its device.
+/// The recovery key must be a canonical, valid, non-small-order Ed25519
+/// point: a key the strict verifier would refuse can never sign. (A device
+/// key is ML-DSA-87, whose every 2592-byte encoding is a key.)
 fn check_key(key: &[u8; KEY_BYTES]) -> Result<(), L1Error> {
     let verifying = VerifyingKey::from_bytes(key).map_err(|_| L1Error::Malformed)?;
     if verifying.is_weak() || verifying.to_bytes() != *key {
@@ -328,8 +351,7 @@ fn parse_body_prefix(bytes: &[u8]) -> Result<(Body, usize), L1Error> {
     if reader.take(4)? != MAGIC {
         return Err(L1Error::Malformed);
     }
-    let format = reader.byte()?;
-    if format != FORMAT && format != FORMAT_FRANK {
+    if reader.byte()? != FORMAT {
         return Err(L1Error::Malformed);
     }
     let account_id = reader.lp(1, crate::MAX_ACCOUNT_ID_BYTES)?.to_vec();
@@ -347,8 +369,7 @@ fn parse_body_prefix(bytes: &[u8]) -> Result<(Body, usize), L1Error> {
     let mut entries: Vec<Pair> = Vec::with_capacity(count);
     for _ in 0..count {
         let device_id = reader.lp(1, crate::MAX_DEVICE_ID_BYTES)?.to_vec();
-        let signing_key: [u8; KEY_BYTES] = reader.array()?;
-        check_key(&signing_key)?;
+        let signing_key: [u8; SIGNING_KEY_BYTES] = reader.array()?;
         // Strictly ascending ids: sorted and unique in one comparison.
         if entries
             .last()
@@ -374,28 +395,25 @@ fn parse_body_prefix(bytes: &[u8]) -> Result<(Body, usize), L1Error> {
         _ => return Err(L1Error::Malformed),
     };
     let mut frank_keys: Vec<FrankKey> = Vec::new();
-    if format == FORMAT_FRANK {
-        // At least one key (a body with none is format 1), at most one per
-        // listed device.
-        let n = usize::from(reader.byte()?);
-        if n == 0 || n > entries.len() {
+    // At most one key per listed device.
+    let n = usize::from(reader.byte()?);
+    if n > entries.len() {
+        return Err(L1Error::Malformed);
+    }
+    for _ in 0..n {
+        let device_id = reader.lp(1, crate::MAX_DEVICE_ID_BYTES)?.to_vec();
+        let key: [u8; KEY_BYTES] = reader.array()?;
+        // Canonical and not of low order, as the tag computation needs.
+        crate::l2_frank::check_public(&key).map_err(|_| L1Error::Malformed)?;
+        if frank_keys
+            .last()
+            .is_some_and(|last| last.device_id >= device_id)
+            || !entries.iter().any(|pair| pair.device_id == device_id)
+            || frank_keys.iter().any(|frank| frank.key == key)
+        {
             return Err(L1Error::Malformed);
         }
-        for _ in 0..n {
-            let device_id = reader.lp(1, crate::MAX_DEVICE_ID_BYTES)?.to_vec();
-            let key: [u8; KEY_BYTES] = reader.array()?;
-            // Canonical and not of low order, as the tag computation needs.
-            crate::l2_frank::check_public(&key).map_err(|_| L1Error::Malformed)?;
-            if frank_keys
-                .last()
-                .is_some_and(|last| last.device_id >= device_id)
-                || !entries.iter().any(|pair| pair.device_id == device_id)
-                || frank_keys.iter().any(|frank| frank.key == key)
-            {
-                return Err(L1Error::Malformed);
-            }
-            frank_keys.push(FrankKey { device_id, key });
-        }
+        frank_keys.push(FrankKey { device_id, key });
     }
     // Genesis and recovery bodies are versions of a chain: version 1 is a
     // genesis and only version 1 is.
@@ -447,7 +465,7 @@ pub fn parse_statement(bytes: &[u8]) -> Result<Statement, L1Error> {
         }
         _ => return Err(L1Error::Malformed),
     };
-    let signature = reader.array()?;
+    let signature = reader.take(signer.signature_len())?.to_vec();
     if reader.offset != bytes.len() {
         return Err(L1Error::Malformed);
     }
@@ -480,16 +498,38 @@ pub fn signed_message(body: &[u8], signer: &Signer) -> Result<Vec<u8>, L1Error> 
     Ok(out)
 }
 
-fn verify_signature(key: &[u8; KEY_BYTES], statement: &Statement) -> Result<(), L1Error> {
+/// The key a step's rules name: a listed device's ML-DSA-87 key, or the
+/// previous version's Ed25519 recovery key.
+enum Verifier<'a> {
+    Device(&'a [u8; SIGNING_KEY_BYTES]),
+    Recovery([u8; KEY_BYTES]),
+}
+
+fn verify_signature(verifier: Verifier<'_>, statement: &Statement) -> Result<(), L1Error> {
     let message = signed_message(statement.body_bytes(), &statement.signer)?;
-    let key = VerifyingKey::from_bytes(key).map_err(|_| L1Error::Signature)?;
-    key.verify_strict(&message, &Signature::from_bytes(&statement.signature))
-        .map_err(|_| L1Error::Signature)
+    match (verifier, &statement.signer) {
+        (Verifier::Device(key), Signer::Device(_)) => {
+            crate::device_sig::verify(key, &message, &statement.signature)
+                .then_some(())
+                .ok_or(L1Error::Signature)
+        }
+        (Verifier::Recovery(key), Signer::Recovery) => {
+            let key = VerifyingKey::from_bytes(&key).map_err(|_| L1Error::Signature)?;
+            let signature: &[u8; RECOVERY_SIGNATURE_BYTES] = statement
+                .signature
+                .as_slice()
+                .try_into()
+                .map_err(|_| L1Error::Signature)?;
+            key.verify_strict(&message, &Signature::from_bytes(signature))
+                .map_err(|_| L1Error::Signature)
+        }
+        _ => Err(L1Error::Rule),
+    }
 }
 
 // ---- the rules -------------------------------------------------------------
 
-fn key_of<'a>(entries: &'a [Pair], id: &[u8]) -> Option<&'a [u8; KEY_BYTES]> {
+fn key_of<'a>(entries: &'a [Pair], id: &[u8]) -> Option<&'a [u8; SIGNING_KEY_BYTES]> {
     entries
         .iter()
         .find(|pair| pair.device_id == id)
@@ -558,9 +598,9 @@ pub fn check_step(
     }
     let verifier = match (&body.change, &next.signer) {
         (Change::Add, Signer::Device(id)) => {
-            let key = *key_of(before, id).ok_or(L1Error::Rule)?;
+            let key = key_of(before, id).ok_or(L1Error::Rule)?;
             // The signer stays listed, with the same key.
-            if key_of(after, id) != Some(&key) || !same_recovery {
+            if key_of(after, id) != Some(key) || !same_recovery {
                 return Err(L1Error::Rule);
             }
             // Exactly one pair more, and it is new to the chain. It starts
@@ -574,10 +614,10 @@ pub fn check_step(
             {
                 return Err(L1Error::Rule);
             }
-            key
+            Verifier::Device(key)
         }
         (Change::Remove, Signer::Device(id)) => {
-            let key = *key_of(before, id).ok_or(L1Error::Rule)?;
+            let key = key_of(before, id).ok_or(L1Error::Rule)?;
             // A strict subset of `prev` (the signer may remove itself); the
             // list is never empty (a body cannot be).
             if after.len() >= before.len()
@@ -586,25 +626,25 @@ pub fn check_step(
             {
                 return Err(L1Error::Rule);
             }
-            key
+            Verifier::Device(key)
         }
         (Change::Recovery, Signer::Recovery) => {
             let key = prev.body.recovery_key.ok_or(L1Error::Rule)?;
             if after.len() != 1 || !same_recovery || seen_before(&ever, &after[0]) {
                 return Err(L1Error::Rule);
             }
-            key
+            Verifier::Recovery(key)
         }
         (Change::RecoveryKey, Signer::Device(id)) => {
-            let key = *key_of(before, id).ok_or(L1Error::Rule)?;
+            let key = key_of(before, id).ok_or(L1Error::Rule)?;
             // The entries stay and the recovery key actually changes.
             if !unchanged || same_recovery {
                 return Err(L1Error::Rule);
             }
-            key
+            Verifier::Device(key)
         }
         (Change::FrankKey, Signer::Device(id)) => {
-            let key = *key_of(before, id).ok_or(L1Error::Rule)?;
+            let key = key_of(before, id).ok_or(L1Error::Rule)?;
             // Only the signer's own franking key changes, from none to some;
             // the entries, the recovery key and every other key stay.
             if !unchanged
@@ -615,11 +655,11 @@ pub fn check_step(
             {
                 return Err(L1Error::Rule);
             }
-            key
+            Verifier::Device(key)
         }
         _ => return Err(L1Error::Rule),
     };
-    verify_signature(&verifier, next)
+    verify_signature(verifier, next)
 }
 
 fn check_genesis(prev: Option<&Statement>, next: &Statement) -> Result<(), L1Error> {
@@ -634,7 +674,7 @@ fn check_genesis(prev: Option<&Statement>, next: &Statement) -> Result<(), L1Err
     let Signer::Device(id) = &next.signer else {
         return Err(L1Error::Rule);
     };
-    let key = *key_of(&body.entries, id).ok_or(L1Error::Rule)?;
+    let key = key_of(&body.entries, id).ok_or(L1Error::Rule)?;
     if body.change == Change::Genesis && body.entries.len() != 1 {
         return Err(L1Error::Rule);
     }
@@ -643,7 +683,7 @@ fn check_genesis(prev: Option<&Statement>, next: &Statement) -> Result<(), L1Err
     if body.frank_keys.iter().any(|frank| frank.device_id != *id) {
         return Err(L1Error::Rule);
     }
-    verify_signature(&key, next)
+    verify_signature(Verifier::Device(key), next)
 }
 
 /// A pair a chain listed, with the versions that added and removed it
@@ -728,7 +768,7 @@ pub fn check_chain(
 /// ```text
 /// u8 1 | u8 change | u8 signer_kind | lp(signer id) | u64 version
 ///   | [32] list_hash | [32] prev_hash | u64 created_at_ms | lp(account_id)
-///   | u8 count | count x (lp(device_id) | [32] key) | u8 has_recovery
+///   | u8 count | count x (lp(device_id) | [2592] key) | u8 has_recovery
 ///   | [32] recovery_key (when has_recovery = 1)
 ///   | u8 n | n x (lp(device_id) | [32] frank_key)       (n may be 0)
 /// ```
@@ -766,7 +806,7 @@ pub fn encode_summary(statement: &Statement) -> Result<Vec<u8>, L1Error> {
 ///
 /// ```text
 /// summary(head) | [32] list_id | u16 n
-///   | n x (lp(device_id) | [32] key | u64 added_version | u64 removed_version
+///   | n x (lp(device_id) | [2592] key | u64 added_version | u64 removed_version
 ///          | u8 has_frank_key | [32] frank_key (when has_frank_key = 1))
 /// ```
 pub fn encode_chain_result(result: &ChainResult) -> Result<Vec<u8>, L1Error> {
@@ -793,7 +833,7 @@ pub fn encode_chain_result(result: &ChainResult) -> Result<Vec<u8>, L1Error> {
     Ok(out)
 }
 
-/// Reads `u16 n | n x (lp(device_id) | [32] key)`; empty input is no pairs.
+/// Reads `u16 n | n x (lp(device_id) | [2592] key)`; empty input is no pairs.
 /// Keys are not point-checked here: history only ever excludes.
 pub fn decode_pairs(bytes: &[u8]) -> Result<Vec<Pair>, L1Error> {
     if bytes.is_empty() {
@@ -836,7 +876,7 @@ pub fn decode_chain(bytes: &[u8]) -> Result<Vec<Statement>, L1Error> {
 
 /// The leaves of a group as the C ABI hands them out (`pm_crypto_group_members`
 /// and the commit calls): `u16 n | n x (lp(account_id) | lp(device_id) |
-/// [32] signing_key)`. `n` may be 0.
+/// [2592] signing_key)`. `n` may be 0.
 pub fn encode_leaf_pairs(leaves: &[(Vec<u8>, Vec<u8>, Vec<u8>)]) -> Result<Vec<u8>, L1Error> {
     let mut out = Vec::new();
     out.extend_from_slice(
@@ -847,7 +887,7 @@ pub fn encode_leaf_pairs(leaves: &[(Vec<u8>, Vec<u8>, Vec<u8>)]) -> Result<Vec<u
     for (account_id, device_id, key) in leaves {
         put_lp(&mut out, account_id)?;
         put_lp(&mut out, device_id)?;
-        if key.len() != KEY_BYTES {
+        if key.len() != SIGNING_KEY_BYTES {
             return Err(L1Error::Malformed);
         }
         out.extend_from_slice(key);
@@ -860,5 +900,5 @@ pub fn encode_leaf_pairs(leaves: &[(Vec<u8>, Vec<u8>, Vec<u8>)]) -> Result<Vec<u
 mod tests;
 
 #[cfg(test)]
-#[path = "l1_v2_tests.rs"]
-mod v2_tests;
+#[path = "l1_frank_tests.rs"]
+mod frank_tests;

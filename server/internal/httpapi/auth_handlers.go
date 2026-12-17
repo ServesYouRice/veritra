@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/binary"
@@ -15,6 +14,7 @@ import (
 
 	"private-messenger/server/internal/auth"
 	"private-messenger/server/internal/devicelist"
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/domain"
 	"private-messenger/server/internal/realtime"
 	"private-messenger/server/internal/storage"
@@ -523,7 +523,7 @@ func (a *API) verifyEnrollment(
 	keyPackage []byte,
 	signature []byte,
 ) (storage.EnrollmentReservation, bool) {
-	if len(signingKey) != ed25519.PublicKeySize || len(signature) != ed25519.SignatureSize {
+	if len(signingKey) != devicesig.PublicKeySize || len(signature) != devicesig.SignatureSize {
 		return storage.EnrollmentReservation{}, false
 	}
 	reservation, err := a.Store.EnrollmentReservation(r.Context(), reservationID)
@@ -531,7 +531,7 @@ func (a *API) verifyEnrollment(
 		return storage.EnrollmentReservation{}, false
 	}
 	proof := enrollmentProofMessage(reservation.Challenge, signingKey, keyPackage)
-	if !ed25519.Verify(ed25519.PublicKey(signingKey), proof, signature) {
+	if !devicesig.Verify(signingKey, proof, signature) {
 		return storage.EnrollmentReservation{}, false
 	}
 	return reservation, true
@@ -708,15 +708,15 @@ func (a *API) claimDeviceLink(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_device_key_package")
 		return
 	}
-	if len(req.SigningKey) != ed25519.PublicKeySize || len(req.ChallengeSignature) != ed25519.SignatureSize || len(req.TranscriptHash) != sha256.Size || len(req.ClaimTag) != sha256.Size {
+	if len(req.SigningKey) != devicesig.PublicKeySize || len(req.ChallengeSignature) != devicesig.SignatureSize || len(req.TranscriptHash) != sha256.Size || len(req.ClaimTag) != sha256.Size {
 		writeError(w, http.StatusBadRequest, "invalid_enrollment")
 		return
 	}
 	reservation, err := a.Store.DeviceLinkEnrollment(
 		r.Context(), req.Code, req.EnrollmentReservationID,
 	)
-	if err != nil || !ed25519.Verify(
-		ed25519.PublicKey(req.SigningKey),
+	if err != nil || !devicesig.Verify(
+		req.SigningKey,
 		enrollmentProofMessage(reservation.Challenge, req.SigningKey, req.DeviceKeyPackage),
 		req.ChallengeSignature,
 	) {

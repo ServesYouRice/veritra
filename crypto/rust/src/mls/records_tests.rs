@@ -11,6 +11,8 @@ use openmls::prelude::{
 use std::collections::HashMap;
 
 const KEY: [u8; 32] = [0x55; 32];
+/// How many values of the per-value cap a group record cannot hold.
+const OVER_GROUP_CAP: u8 = (MAX_GROUP_BYTES / MAX_GROUP_VALUE_BYTES + 1) as u8;
 
 fn device(name: &str) -> MlsDevice {
     MlsDevice::new(
@@ -428,9 +430,9 @@ fn an_oversized_group_names_itself_and_keeps_its_change() {
     let mut group = alice.create_group(b"conv_huge").unwrap();
     table.commit(&mut alice, &KEY);
     alice.encrypt(&mut group, b"dirty").unwrap();
-    // Nine queued proposals of 4 MiB each: every value fits, the record
-    // does not.
-    let padding: Vec<Vec<u8>> = (0..9u8)
+    // Queued proposals of the per-value cap each: every value fits, the
+    // record does not.
+    let padding: Vec<Vec<u8>> = (0..OVER_GROUP_CAP)
         .map(|i| {
             alice
                 .provider
@@ -458,7 +460,7 @@ fn an_oversized_group_names_itself_and_keeps_its_change() {
         summary(&table.commit(&mut alice, &KEY)),
         [(KIND_GROUP, b"conv_huge".to_vec(), true)]
     );
-    // A single value over 4 MiB is over the cap too.
+    // A single value over the per-value cap is over the cap too.
     alice
         .provider
         .storage()
@@ -623,114 +625,20 @@ fn v3_owners(
         .snapshot()
 }
 
+/// D145: the genuine format-2 and format-3 fixtures were sealed by the
+/// classical (Ed25519) build. The migration refuses them like the format-3
+/// reader does (state.rs), so no classical signer or group reaches format 4.
 #[test]
-fn genuine_v3_fixture_migrates_to_records_and_keeps_working() {
-    let sealed = include_bytes!("../../tests/fixtures/state-v3/source.bin");
-    let old = v3_owners(sealed, b"acct_fixture3", b"dev_src", &V3_KEY, 51);
-    let (mut source, dropped) =
-        MlsDevice::migrate_v3(b"acct_fixture3", b"dev_src", &V3_KEY, 51, sealed).unwrap();
-    // The inactive group is dropped and counted; nothing else is.
-    assert_eq!(dropped, old["group:conv_gamma"].len());
-    let mut expected = old.clone();
-    expected.remove("group:conv_gamma");
-    assert_eq!(source.provider.storage().snapshot(), expected);
-
-    // The first seal emits every record; the table then restores.
-    let mut table = SealedTable {
-        generation: 51,
-        ..Default::default()
-    };
-    let set = table.commit(&mut source, &V3_KEY);
-    let mut kinds: Vec<u8> = set.changes.iter().map(|change| change.kind).collect();
-    kinds.sort();
+fn genuine_classical_fixtures_are_refused_by_the_migration() {
+    let v2 = include_bytes!("../../tests/fixtures/state-v2/source.bin");
+    let v3 = include_bytes!("../../tests/fixtures/state-v3/source.bin");
     assert_eq!(
-        kinds,
-        [
-            KIND_DEVICE,
-            KIND_GROUP,
-            KIND_GROUP,
-            KIND_KEY_PACKAGE,
-            KIND_KEY_PACKAGE
-        ]
-    );
-    assert!(set.changes.iter().all(|change| change.sealed.is_some()));
-    assert_eq!(table.generation, 52);
-    let source = table
-        .restore(b"acct_fixture3", b"dev_src", &V3_KEY)
-        .unwrap();
-    assert_eq!(source.provider.storage().snapshot(), expected);
-    // Its two K2 transfers are protocol v3, dropped on load (L1-3).
-    assert_eq!(source.pending_transfers.len(), 0);
-    assert_eq!(
-        source.signing_public_key(),
-        include_bytes!("../../tests/fixtures/state-v3/source-public.bin")
-    );
-
-    // The staged commit merges and the peer follows; both ways work.
-    let (peer, _) = MlsDevice::restore_state(
-        b"acct_peer3",
-        b"dev_peer",
-        &[0x74; 32],
-        52,
-        include_bytes!("../../tests/fixtures/state-v3/peer.bin"),
-    )
-    .unwrap();
-    let mut alpha = source.load_group(b"conv_alpha").unwrap();
-    assert!(source.has_pending_commit(&alpha));
-    source.merge_pending_commit(&mut alpha).unwrap();
-    let mut peer_alpha = peer.load_group(b"conv_alpha").unwrap();
-    peer.process_commit(
-        &mut peer_alpha,
-        include_bytes!("../../tests/fixtures/state-v3/staged-update.bin"),
-    )
-    .unwrap();
-    let message = source.encrypt(&mut alpha, b"synthetic-v4-out").unwrap();
-    assert_eq!(
-        peer.decrypt(&mut peer_alpha, &message, b"acct_fixture3", b"dev_src")
-            .unwrap(),
-        b"synthetic-v4-out"
-    );
-    let reply = peer.encrypt(&mut peer_alpha, b"synthetic-v4-in").unwrap();
-    assert_eq!(
-        source
-            .decrypt(&mut alpha, &reply, b"acct_peer3", b"dev_peer")
-            .unwrap(),
-        b"synthetic-v4-in"
-    );
-    let mut beta = source.load_group(b"conv_beta").unwrap();
-    assert_eq!(
-        source
-            .decrypt(
-                &mut beta,
-                include_bytes!("../../tests/fixtures/state-v3/peer-next.bin"),
-                b"acct_peer3",
-                b"dev_peer"
-            )
-            .unwrap(),
-        b"synthetic-beta-after-upgrade"
-    );
-    assert_eq!(
-        source.load_group(b"conv_gamma").map(|_| ()),
+        MlsDevice::migrate_v3(b"acct_fixture", b"dev_old", &[0x71; 32], 41, v2).map(|_| ()),
         Err(MlsError::InvalidState)
     );
-    // An unclaimed key package still opens a Welcome.
-    let unclaimed = include_bytes!("../../tests/fixtures/state-v3/unclaimed-1.bin");
-    let mut fresh = peer.create_group(b"conv_delta").unwrap();
-    let add = peer
-        .add_member(&mut fresh, unclaimed, b"acct_fixture3", b"dev_src")
-        .unwrap();
-    peer.merge_pending_commit(&mut fresh).unwrap();
-    source.join_group(b"conv_delta", &add.welcome).unwrap();
-
-    // The migration is one way: neither reader takes a format-4 root.
     assert_eq!(
-        MlsDevice::restore_state(b"acct_fixture3", b"dev_src", &V3_KEY, 52, &table.root)
-            .map(|_| ()),
-        Err(MlsError::UnsupportedFormat)
-    );
-    assert_eq!(
-        MlsDevice::migrate_v3(b"acct_fixture3", b"dev_src", &V3_KEY, 52, &table.root).map(|_| ()),
-        Err(MlsError::UnsupportedFormat)
+        MlsDevice::migrate_v3(b"acct_fixture3", b"dev_src", &V3_KEY, 51, v3).map(|_| ()),
+        Err(MlsError::InvalidState)
     );
 }
 
@@ -766,9 +674,23 @@ fn migration_requires_the_stored_counter_and_identity() {
 /// the commit only the format-4 path opens the state.
 #[test]
 fn a_crash_at_each_migration_step_leaves_v3_intact_and_reruns() {
-    let sealed = include_bytes!("../../tests/fixtures/state-v3/source.bin");
+    // A format-3 blob of this build (ML-DSA-87, D145) with a live group.
+    let source = device("crash");
+    let peer = device("crash_peer");
+    let mut group = source.create_group(b"conv_crash").unwrap();
+    let add = source
+        .add_member(
+            &mut group,
+            &peer.create_key_package().unwrap(),
+            b"acct_crash_peer",
+            b"dev_crash_peer",
+        )
+        .unwrap();
+    source.merge_pending_commit(&mut group).unwrap();
+    peer.join_group(b"conv_crash", &add.welcome).unwrap();
+    let sealed = &source.seal_state(&V3_KEY, 51).unwrap();
     let migrate = || {
-        MlsDevice::migrate_v3(b"acct_fixture3", b"dev_src", &V3_KEY, 51, sealed)
+        MlsDevice::migrate_v3(b"acct_crash", b"dev_crash", &V3_KEY, 51, sealed)
             .unwrap()
             .0
     };
@@ -801,40 +723,12 @@ fn a_crash_at_each_migration_step_leaves_v3_intact_and_reruns() {
     );
     assert_eq!(
         mixed
-            .restore(b"acct_fixture3", b"dev_src", &V3_KEY)
+            .restore(b"acct_crash", b"dev_crash", &V3_KEY)
             .map(|_| ()),
         Err(MlsError::InvalidState)
     );
     // After the commit, the state opens as records only.
-    assert!(table.restore(b"acct_fixture3", b"dev_src", &V3_KEY).is_ok());
-}
-
-#[test]
-fn genuine_v2_fixture_migrates() {
-    let sealed = include_bytes!("../../tests/fixtures/state-v2/source.bin");
-    let (mut source, dropped) =
-        MlsDevice::migrate_v3(b"acct_fixture", b"dev_old", &[0x71; 32], 41, sealed).unwrap();
-    assert_eq!(dropped, 0);
-    let mut table = SealedTable {
-        generation: 41,
-        ..Default::default()
-    };
-    table.commit(&mut source, &[0x71; 32]);
-    let source = table
-        .restore(b"acct_fixture", b"dev_old", &[0x71; 32])
-        .unwrap();
-    let mut group = source.load_group(b"conv_fixture").unwrap();
-    assert_eq!(
-        source
-            .decrypt(
-                &mut group,
-                include_bytes!("../../tests/fixtures/state-v2/peer-next.bin"),
-                b"acct_peer",
-                b"dev_peer"
-            )
-            .unwrap(),
-        b"synthetic-after-upgrade"
-    );
+    assert!(table.restore(b"acct_crash", b"dev_crash", &V3_KEY).is_ok());
 }
 
 #[test]
@@ -1221,7 +1115,7 @@ fn leaving_an_oversized_group_unblocks_every_other_seal() {
     table.commit(&mut alice, &KEY);
     alice.encrypt(&mut huge, b"huge").unwrap();
     alice.encrypt(&mut small, b"small").unwrap();
-    for i in 0..9u8 {
+    for i in 0..OVER_GROUP_CAP {
         alice
             .provider
             .storage()

@@ -306,9 +306,10 @@ scope lists, `.scope_changed`.
 - Clients show service members with a distinct label. That label is
   server-authored and must never be presented as cryptographic verification.
 - No password. A service device authenticates by signing a server challenge
-  with its MLS credential key (the key the enrollment proof already uses), over
-  a domain-separated message (ABI 9 has no raw-challenge signer)
-  and receives a short-lived token. Nothing long-lived and bearer-shaped is
+  with its MLS credential key (the key the enrollment proof already uses;
+  ML-DSA-87 since D145), over a domain-separated message
+  (`veritra-service-auth-v2`, `crypto/rust/src/service_auth.rs`; ABI 9 had no
+  raw-challenge signer) and receives a short-lived token. Nothing long-lived and bearer-shaped is
   stored on the bot host except the sealed MLS state and its key.
 
 ### Scoped tokens

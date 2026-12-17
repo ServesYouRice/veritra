@@ -490,3 +490,46 @@ func TestManageConversationMemberStillAddsToGroupConversations(t *testing.T) {
 		t.Fatalf("adding a non-community account to a group: %v", err)
 	}
 }
+
+// D146: a community holds at most MaxChannelsPerCommunity channels, so one
+// C7 history_sync naming every channel fits the 1 MiB envelope request.
+func TestCreateChannelRefusesPastTheChannelCap(t *testing.T) {
+	ctx := context.Background()
+	store := newLimitedStore(t, config.Limits{})
+	owner := createTestOwner(t, ctx, store)
+	community, err := store.CreateCommunity(ctx, owner.Account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := func() int {
+		var n int
+		if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM channels WHERE community_id = ?`, community.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for count() < MaxChannelsPerCommunity-1 {
+		id, err := domain.NewID("chan")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.ExecContext(ctx, `INSERT INTO channels(id, community_id, kind, created_at) VALUES(?, ?, 'private', ?)`, id, community.ID, nowString()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, _, err := store.CreateChannelSkippingFullMembers(ctx, community.ID, "", owner.Account.ID); err != nil {
+		t.Fatalf("the last channel under the cap: %v", err)
+	}
+	if got := count(); got != MaxChannelsPerCommunity {
+		t.Fatalf("community has %d channels, want %d", got, MaxChannelsPerCommunity)
+	}
+	if _, _, _, err := store.CreateChannelSkippingFullMembers(ctx, community.ID, "", owner.Account.ID); !errors.Is(err, ErrChannelLimit) {
+		t.Fatalf("channel past the cap: %v", err)
+	}
+	if _, err := store.CreateChannel(ctx, community.ID, "", owner.Account.ID); !errors.Is(err, ErrChannelLimit) {
+		t.Fatalf("legacy channel past the cap: %v", err)
+	}
+	if got := count(); got != MaxChannelsPerCommunity {
+		t.Fatalf("refusals changed the channel count to %d", got)
+	}
+}

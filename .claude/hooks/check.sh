@@ -27,7 +27,7 @@ run_checks() {
     # bucket; vuln.go.dev itself is not reachable from this container.
     # `go run pkg@version` ignores go.mod, so pin the toolchain explicitly.
     (cd server && GOTOOLCHAIN="go$(tr -d '[:space:]' < ../.go-version)" \
-      go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 \
+      go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 \
       -db https://storage.googleapis.com/go-vulndb ./...) &&
     sh scripts/check-rust-audit-expiry.sh --self-test &&
     # Linux desktop demo build (desktop-linux job).

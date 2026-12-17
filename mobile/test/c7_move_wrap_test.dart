@@ -5,12 +5,12 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/crypto/c7_history.dart';
 
-/// testing/vectors/c7-move-v1.json, made by testing/vectors/c7-move-v1.py:
+/// testing/vectors/c7-move-v2.json, made by testing/vectors/c7-move-v2.py:
 /// the 128-byte wrap of a C7 move and the compact move record carrying it.
 /// Rust and Go check the same file. A missing vector fails; it never skips.
 void main() {
   final vector =
-      jsonDecode(File('../testing/vectors/c7-move-v1.json').readAsStringSync())
+      jsonDecode(File('../testing/vectors/c7-move-v2.json').readAsStringSync())
           as Map<String, dynamic>;
 
   Uint8List hex(Object? value) {

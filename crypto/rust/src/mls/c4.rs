@@ -22,7 +22,8 @@ pub const ROLE_EXTENSION_TYPE: u16 = 0xF0C4;
 pub const MAX_ROLE_RECORD_BYTES: usize = 256 * 1024;
 /// Format byte of [`CommitReview::encode`] and [`encode_role_state`].
 /// Format 2 (ABI 24) appends the leaves a leave statement proves gone.
-const REVIEW_FORMAT: u8 = 2;
+/// Format 3 (D145): the signature keys are ML-DSA-87, 2592 bytes.
+const REVIEW_FORMAT: u8 = 3;
 const STATE_FORMAT: u8 = 1;
 
 pub const REVIEW_REMOVED: u8 = 1;
@@ -51,19 +52,14 @@ pub(super) fn leaf_capabilities() -> Capabilities {
     ])
 }
 
-/// OpenMLS 0.9's default capabilities with `extensions`. OpenMLS 0.10 no
-/// longer fills an unset list (only the version), so the versions,
-/// ciphersuites and credential types 0.9 filled in are spelled out, in its
-/// order: leaf bytes stay what every earlier build sent
-/// (`tests/fixtures/openmls-0.9` checks them against a 0.9 key package).
+/// The leaf capabilities with `extensions`: MLS 1.0, the one suite
+/// Veritra uses (D145: `MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87`, no
+/// classical suite) and basic credentials. OpenMLS 0.10 fills an unset list
+/// only with the version, so every list is spelled out.
 pub(crate) fn capabilities_with(extensions: &[ExtensionType]) -> Capabilities {
     Capabilities::new(
         Some(&[ProtocolVersion::Mls10]),
-        Some(&[
-            Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519,
-            Ciphersuite::MLS_128_DHKEMP256_AES128GCM_SHA256_P256,
-            Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519,
-        ]),
+        Some(&[super::CIPHERSUITE]),
         Some(extensions),
         None,
         Some(&[CredentialType::Basic]),
@@ -300,17 +296,17 @@ impl CommitReview {
     }
 
     /// ```text
-    /// u8  format = 2
+    /// u8  format = 3
     /// u8  flags      1 removed, 2 added, 4 removed self, 8 record proposal,
     ///                16 record before present, 32 record after present
     /// u64 new_epoch
-    /// committer      lp16(account) lp16(device) [32] signature key
-    /// u16 n_added    { lp16(account) lp16(device) [32] key }*
+    /// committer      lp16(account) lp16(device) [2592] signature key
+    /// u16 n_added    { lp16(account) lp16(device) [2592] key }*
     /// u16 n_before   { lp16(account) }*   sorted by bytes, distinct
     /// u16 n_after    { lp16(account) }*   sorted by bytes, distinct
     /// u32 len || record_before            len 0 when absent
     /// u32 len || record_after             len 0 when absent
-    /// u16 n_proven   { lp16(account) lp16(device) [32] key }*   (format 2)
+    /// u16 n_proven   { lp16(account) lp16(device) [2592] key }*
     /// ```
     pub fn encode(&self) -> Result<Vec<u8>, MlsError> {
         let mut out = vec![REVIEW_FORMAT, self.flags];
@@ -351,7 +347,7 @@ fn put_count(out: &mut Vec<u8>, count: usize) -> Result<(), MlsError> {
 }
 
 fn put_pair(out: &mut Vec<u8>, pair: &LeafPair) -> Result<(), MlsError> {
-    if pair.signing_key.len() != 32 {
+    if pair.signing_key.len() != crate::device_sig::PUBLIC_KEY_BYTES {
         return Err(MlsError::InvalidIdentity);
     }
     append_transcript_field(out, &pair.account_id)?;

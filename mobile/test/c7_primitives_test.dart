@@ -9,11 +9,11 @@ import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'native_test_env.dart';
 
 /// C7 (ABI 13): the stateless crypto primitives against
-/// testing/vectors/c7-primitives-v1.json, which the Rust core checks too.
+/// testing/vectors/c7-primitives-v2.json, which the Rust core checks too.
 /// Nothing in the app uses them yet. A missing vector fails; it never skips.
 void main() {
   final vector = jsonDecode(
-    File('../testing/vectors/c7-primitives-v1.json').readAsStringSync(),
+    File('../testing/vectors/c7-primitives-v2.json').readAsStringSync(),
   ) as Map<String, dynamic>;
   final inputs = vector['inputs'] as Map<String, dynamic>;
   final outputs = vector['outputs'] as Map<String, dynamic>;
@@ -131,13 +131,14 @@ void main() {
           aad: aad,
           sealed: hex(outputs['sealed_body_hex']),
         )!;
+        // The body is a 4627-byte ML-DSA-87 signature, then the padded VAP1.
         expect(
           opened.signature,
-          hex(inputs['body_plaintext_hex']).sublist(0, 64),
+          hex(inputs['body_plaintext_hex']).sublist(0, 4627),
         );
         expect(
           opened.paddedVap1,
-          hex(inputs['body_plaintext_hex']).sublist(64),
+          hex(inputs['body_plaintext_hex']).sublist(4627),
         );
         // Another key is "not this one", never an error.
         expect(

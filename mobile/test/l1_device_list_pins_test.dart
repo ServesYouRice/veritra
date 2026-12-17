@@ -7,6 +7,7 @@ import 'package:private_messenger/core/device_lists.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:private_messenger/storage/local_store.dart';
 
+import 'l1_test_lists.dart';
 import 'native_test_env.dart';
 
 /// L1-3: the pins, against the shared vector chains and real signatures.
@@ -111,7 +112,7 @@ void main() {
     bindings = NativeCryptoBindings.open(requireNativeCryptoLibrary());
     vector = jsonDecode(
       File(
-        '../testing/vectors/l1-device-list-v1.json',
+        '../testing/vectors/l1-device-list-v3.json',
       ).readAsStringSync(),
     ) as Map<String, dynamic>;
     store = MemoryLocalStore();
@@ -203,7 +204,9 @@ void main() {
       final entries = [alicePair, if (version == 257) bobPair];
       final recoveryKey = version == 1 || (version.isOdd && version != 257)
           ? null
-          : bob.signingPublicKey();
+          // A valid Ed25519 key: the recovery key stays classical under
+          // D145 (a device key is ML-DSA-87), and nothing here signs with it.
+          : rfc8032PublicKey(0);
       Uint8List sign(List<int>? key) => alice.signDeviceList(
             DeviceListBody(
               accountId: idBytes('acct_long'),
@@ -217,7 +220,8 @@ void main() {
             idBytes('dev_alice'),
           );
       final statement = sign(recoveryKey);
-      if (version == 300) fork = sign(carol.signingPublicKey());
+      // The fork names another recovery key.
+      if (version == 300) fork = sign(rfc8032PublicKey(1));
       previous = bindings.checkDeviceListStep(
         expectedAccountId: idBytes('acct_long'),
         prev: chain.lastOrNull,
@@ -840,7 +844,7 @@ void main() {
   test('a franking key lookup tells when the list was first pinned', () async {
     final v2 = jsonDecode(
       File(
-        '../testing/vectors/l1-device-list-v2.json',
+        '../testing/vectors/l1-device-list-frank-v3.json',
       ).readAsStringSync(),
     ) as Map<String, dynamic>;
     final valid = ((v2['outputs'] as Map)['chains'] as List)
@@ -881,7 +885,7 @@ void main() {
   test('a franking key once listed is never another device\'s', () async {
     final v2 = jsonDecode(
       File(
-        '../testing/vectors/l1-device-list-v2.json',
+        '../testing/vectors/l1-device-list-frank-v3.json',
       ).readAsStringSync(),
     ) as Map<String, dynamic>;
     final refused = ((v2['outputs'] as Map)['refused_chains'] as List)

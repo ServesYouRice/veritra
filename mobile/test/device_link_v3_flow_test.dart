@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 import 'package:private_messenger/core/api_client.dart';
 import 'package:private_messenger/core/app_state.dart';
 import 'package:private_messenger/core/device_link_v3_models.dart';
@@ -1053,7 +1054,8 @@ void main() {
       // key; its transcript_hash field is left as the real one.
       w.server.link = <String, Object?>{
         ...w.server.link!,
-        'claimed_signing_key': base64Encode(List<int>.filled(32, 7)),
+        'claimed_signing_key':
+            base64Encode(List<int>.filled(deviceSigningKeyBytes, 7)),
       };
       await w.source.approveActiveDeviceLink(sas);
       expect(w.source.errorFor(Ops.deviceLink), isNotNull);

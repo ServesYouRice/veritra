@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/storage/encrypted_database.dart';
 import 'package:private_messenger/storage/local_store.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -16,7 +17,7 @@ void main() {
         conversationId: 'group',
         accountId: 'alice',
         deviceId: 'phone',
-        signingKey: List.filled(32, 7),
+        signingKey: List.filled(deviceSigningKeyBytes, 7),
       );
       var db = EncryptedLocalDatabase(NativeDatabase(file));
       try {
@@ -59,7 +60,7 @@ void main() {
             conversationId: 'g',
             accountId: 'a',
             deviceId: 'd',
-            signingKey: List.filled(32, 1),
+            signingKey: List.filled(deviceSigningKeyBytes, 1),
           ),
         );
         await db.customStatement('PRAGMA user_version = 31');
@@ -149,7 +150,7 @@ void main() {
         conversationId: 'g',
         accountId: 'a',
         deviceId: 'd',
-        signingKey: List.filled(32, 1),
+        signingKey: List.filled(deviceSigningKeyBytes, 1),
       ),
     );
     await store.saveSession(

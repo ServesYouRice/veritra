@@ -6,7 +6,7 @@ CRATE="$ROOT/crypto/rust"
 
 # The parseable policy approves only the expiring exceptions it lists. The
 # guards below fail if an excepted or optional libcrux crate enters the normal
-# build graph or if Veritra stops pinning the reviewed classical suite.
+# build graph or if Veritra stops pinning the reviewed suite (D145).
 sh "$ROOT/scripts/check-rust-audit-expiry.sh" --self-test
 ignore_flags=$(sh "$ROOT/scripts/check-rust-audit-expiry.sh" --print-ignores)
 expected_audit_version=$(sh "$ROOT/scripts/check-rust-audit-expiry.sh" --print-cargo-audit-version)
@@ -31,9 +31,10 @@ for package in libcrux-aes libcrux-aesgcm libcrux-chacha20poly1305 hpke-rs-libcr
   fi
 done
 
-suite='const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519;'
+# D145: the one suite is the post-quantum MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87.
+suite='pub(crate) const CIPHERSUITE: Ciphersuite = Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87;'
 if ! grep -Fqx "$suite" "$CRATE/src/mls.rs"; then
-  echo "Rust audit exceptions require the reviewed classical MLS ciphersuite" >&2
+  echo "Rust audit exceptions require the reviewed post-quantum MLS ciphersuite (D145)" >&2
   exit 1
 fi
 

@@ -385,8 +385,13 @@ func (a *API) effectiveConversationRole(ctx context.Context, conversationID stri
 }
 
 func readLimitedJSON(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+	return readJSONUpTo(w, r, 1<<20)
+}
+
+// readJSONUpTo is readLimitedJSON for a route whose body may be larger.
+func readJSONUpTo(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, bool) {
 	defer r.Body.Close()
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_body")
 		return nil, false
@@ -646,6 +651,8 @@ func handleStorageError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "mls_commit_bundle_required")
 	case errors.Is(err, storage.ErrMLSChangePending):
 		writeError(w, http.StatusConflict, "mls_change_pending")
+	case errors.Is(err, storage.ErrMLSGroupFull):
+		writeError(w, http.StatusConflict, "mls_group_full")
 	case errors.Is(err, storage.ErrMLSNotInGroup):
 		writeError(w, http.StatusForbidden, "mls_not_in_group")
 	case errors.Is(err, storage.ErrInvalidChannelRoute), errors.Is(err, storage.ErrInvalidEpochMetadata):
@@ -696,6 +703,8 @@ func handleStorageError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "conversation_limit_reached")
 	case errors.Is(err, storage.ErrConversationMemberLimit):
 		writeError(w, http.StatusConflict, "conversation_member_limit_reached")
+	case errors.Is(err, storage.ErrChannelLimit):
+		writeError(w, http.StatusConflict, "channel_limit_reached")
 	default:
 		writeError(w, http.StatusInternalServerError, "storage_error")
 	}
