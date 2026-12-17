@@ -957,7 +957,7 @@ database file). A modified app can keep them; that cannot be prevented.
 | Side | Library | Version | Licence | Notes |
 |---|---|---|---|---|
 | Rust (crypto core) | `voprf` (facebook/voprf) | `=0.6.0-pre.2` (0.5.0 until 2026-12-06, D144), `default-features = false`, `ristretto255-ciphersuite` | MIT | RFC 9497 final. A pre-release, pinned by owner decision D144; replace with 0.6.0 when it ships. Uses `curve25519-dalek` 5, `sha2` 0.11, `elliptic-curve` 0.14 and `hash2curve` 0.14 (RustCrypto, Apache-2.0 OR MIT), and takes `rand_core` 0.10 generators. Brings `derive-where` and `displaydoc` (MIT OR Apache-2.0). The RFC 9497 vectors and the shared exchange vector (a client state written by 0.5.0) pass unchanged. The NCC Group review of opaque-ke (2021) covered a pre-RFC voprf; **no voprf release has a published audit**. |
-| Rust (crypto core) | `rand_core`, `getrandom` | `=0.10.1` (0.6.4 until 2026-12-06), `=0.4.3` feature `sys_rng` | MIT OR Apache-2.0 | The token request's OS randomness: `UnwrapErr(getrandom::SysRng)`, which panics on an OS failure as rand_core 0.6's `OsRng` did (the ABI reports `PM_CRYPTO_PANIC`). Both were already locked with these features. |
+| Rust (crypto core) | `rand_core`, `getrandom` | `=0.10.1` (0.6.4 until 2026-12-06), `=0.4.4` feature `sys_rng` | MIT OR Apache-2.0 | The token request's OS randomness: `UnwrapErr(getrandom::SysRng)`, which panics on an OS failure as rand_core 0.6's `OsRng` did (the ABI reports `PM_CRYPTO_PANIC`). Both were already locked with these features. |
 | Rust (crypto core) | `x25519-dalek` | `=3.0.0`, `default-features = false`, features `static_secrets`, `zeroize` | BSD-3-Clause | Owner-approved 2026-11-12 for the franking key and tags. Uses the already locked `curve25519-dalek` (5.1.0, the only copy since D144). No audit of 3.0.0 itself is known. The Go cross-check uses `golang.org/x/crypto/curve25519` (already a dependency). |
 | Go (server) | `github.com/cloudflare/circl` | `v1.6.5` | BSD-3-Clause | `oprf` package, RFC 9497 vectors in its tests. Brings `github.com/bwesterb/go-ristretto` v1.2.4 (MIT). No published audit of the `oprf` package. |
 
@@ -1376,7 +1376,7 @@ Stage 1. Every later change is listed here for the G25 reviewer.
   - **Keys and signatures.** The device's MLS credential key is ML-DSA-87:
     a 2592-byte public key from a 32-byte seed, 4627-byte signatures, signed
     deterministically (FIPS 204). Every place that used it outside MLS moves
-    with it: `device_sig.rs` (Rust, crate `ml-dsa` 0.1.2, the one OpenMLS
+    with it: `device_sig.rs` (Rust, crate `ml-dsa` 0.1.3, the one OpenMLS
     uses), `server/internal/devicesig` (Go 1.27 standard `crypto/mldsa` since
     D146; tests cross-check it against circl `mldsa87`), and the app's size constants (`mobile/lib/crypto/mls_limits.dart`).
     HPKE inside MLS is ML-KEM-1024 (1568-byte keys). The K0 recovery key,
@@ -1497,7 +1497,7 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     the classical build is refused at activation and left as it was (the
     migration of a format-3 state of this build stays tested in Rust,
     `records_tests.rs`); an existing install must be reset.
-  - **Crates.** `ml-dsa` 0.1.2 is pinned directly; the feature brings
+  - **Crates.** `ml-dsa` 0.1.3 is pinned directly; the feature brings
     `ml-kem`, `module-lattice`, `x-wing`, `kem`, `sha3`, `keccak`, `shake`
     and `sponge-cursor` into the build (`THIRD_PARTY_NOTICES.md`, D145
     update). None has an independent audit. `cargo audit` and the licence
@@ -1508,8 +1508,9 @@ Stage 1. Every later change is listed here for the G25 reviewer.
   `curve25519-dalek` (4.1.3, RUSTSEC-2026-0620; it came only through
   OpenMLS 0.9's `ed25519-dalek` 2 and `x25519-dalek` 2 and through voprf
   0.5), so 5.1.0 is the only one. Pins: `openmls` 0.10.0-rc.1,
-  `openmls_basic_credential`, `openmls_rust_crypto` and `openmls_traits`
-  0.7.0-rc.1, `voprf` 0.6.0-pre.2, `rand_core` 0.10.1 and `getrandom` 0.4.3
+  `openmls_basic_credential` and `openmls_rust_crypto` 0.7.0-rc.1,
+  `openmls_traits` 0.7.0-rc.2, `voprf` 0.6.0-pre.2, `rand_core` 0.10.1 and
+  `getrandom` 0.4.4
   (`sys_rng`) in place of `rand_core` 0.6.4; OpenMLS 0.10 needs Rust 1.94.
   These are release candidates: replace them with the stable releases
   when they ship. Code changes, none visible at the ABI (still 28):
