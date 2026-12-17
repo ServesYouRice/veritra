@@ -138,6 +138,7 @@ and keep each change small. Missing product features are packages in the
 
 | Item | What | Notes |
 |---|---|---|
+| **Owner question (OWN-69): automatic image previews** | Open, not decided. The design branch (#202) showed photos in a chat as soon as they scrolled into view; it was taken out so images still open only on a tap, as on `main`. If built, it would download and open every photo up to 8 MB from anyone in an accepted chat (groups and channels included) with no tap; the server would see when you look at a chat even with read receipts off; photos would be fetched again on each scroll back (data and battery); a flaw in the phone's picture decoder could be hit with no action from you; and the decoded picture can stay in the app's image cache after it scrolls away. Safer forms: off by default, Wi-Fi only, known people only, blurred until tapped, or best, a tiny encrypted thumbnail made by the sender (as link previews already do), so nothing extra is fetched. | Recommendation: do not ship it as first built; if wanted, sender-made thumbnails behind an on/off setting, with an Opus review of the decoder exposure (confidence 80%). Independent review 2026-12-12 confirmed no path in #202 fetches or decrypts an attachment without a tap. Removed code: commit `9b0b3bfa` (`AttachmentTile.loadPreview`) |
 | Workflows after D118 | Resolved 2026-11-21: hosted CI runs on every platform (D135, OWN-19); `release.yml` builds the attested image with GITHUB_TOKEN only | CI on main builds Android, iOS, macOS, Windows and Linux |
 | T42B | Native incoming-call lifecycle (CallKit, PushKit, Android Telecom) | Deferred by D16/D20; design in [`docs/call-platform-design-proposal.md`](docs/call-platform-design-proposal.md) needs the owner's approval when it starts |
 | Long soak and tier M on real hardware | The 2-hour soak was not run here (shared CPU); tier M was rerun on a quieter shared host | Run `scripts/capacity.sh` on the owner's host |
@@ -214,7 +215,7 @@ Recorded decisions that still apply. Full wording of D01–D30 is in Git history
 | D05/D20 | Production stays fail-closed until an independent external review; review, signing and device evidence wait until all three phases are done |
 | D06/D10/D21 | One product, one repo, three phases; local demos first on Android, iOS, Windows, Linux; the Flutter app in `mobile/` serves every platform; desktop is never a fork |
 | D11/D12 | Demo builds use the real MLS path only via `main_demo.dart`, with an unreviewed encryption notice before the workspace opens and in Settings → About; `http://` only for loopback |
-| D14/D15 | Go: latest 1.26 patch (1.26.11). Flutter 3.44.0; `sqlite3` held at 3.5.x until the Flutter pin moves |
+| D14/D15 | Go: latest 1.26 patch (1.26.12). Flutter 3.44.0; `sqlite3` held at 3.5.x until the Flutter pin moves |
 | D18 | Coverage floors only move up (Go 50%, Flutter 43%; measured 60%) |
 | D19 | Embedded chat stays end-to-end encrypted, so phase 3 ships a client SDK |
 | D22/D23/D25 | Message actions are MLS payloads; decrypted text persists at decrypt time; sender credential bound to the envelope (ABI v5) |
