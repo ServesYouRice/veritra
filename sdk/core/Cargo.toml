@@ -18,11 +18,11 @@ private_messenger_crypto = { path = "../../crypto/rust" }
 serde_json = "=1.0.157"
 base64 = "=0.22.1"
 # Already in the core's graph (crypto/rust/Cargo.toml).
-getrandom = { version = "=0.4.3", default-features = false }
+getrandom = { version = "=0.4.4", default-features = false }
 
 # Already in the core's graph (crypto/rust/Cargo.lock), same versions.
 aes-gcm = "=0.11.1"
-sha2 = "=0.11.1"
+sha2 = "=0.11.3"
 serde = { version = "=1.0.228", features = ["derive"] }
 # Blocking HTTPS client (D141): rustls with the bundled Mozilla roots; no
 # compression, no cookies, no proxies beyond what the host environment sets.
