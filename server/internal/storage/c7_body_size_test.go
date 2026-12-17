@@ -35,7 +35,7 @@ func TestC7BodySizeRule(t *testing.T) {
 		t.Fatal("vector has no lengths")
 	}
 	// The crypto library seals up to 508 channels; the server caps N at the
-	// C3 channel limit (c7MaxSyncChannels, design: "N from 1 to C3's limit"),
+	// channel limit of D146 (c7MaxSyncChannels, as the receivers do),
 	// so vector entries above it must be refused by both rules.
 	sawOverCap := false
 	for _, l := range vector.Outputs.Lengths {
@@ -79,8 +79,17 @@ func TestC7BodySizeRule(t *testing.T) {
 	if !c7SyncOnlyBodySize(10763) || c7SyncOnlyBodySize(c7BodyFraming+512) || c7SyncOnlyBodySize(1592) {
 		t.Fatal("sync-only size rule")
 	}
-	// P(500) + 4,687 + 5,308*500: the largest history_sync body, 2,723,199.
-	if !C7BodySizeValid(64512+4687+5308*500, true) || C7BodySizeValid(64512+4687+5308*500, false) {
+	// P(128) + 4,687 + 5,308*128: the largest history_sync body, 701,007. Rust
+	// and the app refuse more channels, so the next size up, 129 channels, is
+	// refused here too although it would fit the 1 MiB request.
+	if c7MaxSyncChannels != 128 {
+		t.Fatalf("history_sync channel cap is %d, want 128 (D146)", c7MaxSyncChannels)
+	}
+	const largest, tooMany = 16896 + 4687 + 5308*128, 17152 + 4687 + 5308*129
+	if largest != 701007 || !C7BodySizeValid(largest, true) || C7BodySizeValid(largest, false) || c7SyncChannels(largest) != 128 {
 		t.Fatal("largest history_sync body")
+	}
+	if C7BodySizeValid(tooMany, true) || c7SyncBodySize(tooMany) || c7SyncChannels(tooMany) != 0 {
+		t.Fatal("history_sync body for 129 channels accepted")
 	}
 }

@@ -1353,9 +1353,13 @@ Stage 1. Every later change is listed here for the G25 reviewer.
   `CONVERSATION_MEMBERS` × `DEVICES_PER_ACCOUNT` exceeds 1,000; the device
   default is 4. A C7 `history_sync` names at most 128 channels
   (`c7::MAX_HISTORY_SYNC_CHANNELS`; 701,007 bytes, 934,676 as base64,
-  inside the 1 MiB envelope request), receivers refuse longer bodies, and
-  the server keeps a community at or under 128 channels (409
-  `channel_limit_reached`). Pages of MLS messages stop at 16 MiB of payload
+  inside the 1 MiB envelope request), receivers and the server refuse longer
+  bodies, and the server keeps a community at or under 128 channels (409
+  `channel_limit_reached`). A departed or revoked device stays a leaf until
+  a commit removes it, so the server also counts the leaves a commit would
+  leave: one that adds devices and would pass 1,000 is refused with 409
+  `mls_group_full`, while a commit that only removes always passes. The app
+  then sends the removals alone and adds the waiting devices after them. Pages of MLS messages stop at 16 MiB of payload
   and pages of room commits at 4 MiB, each with a `more` flag. Research
   notes for the remaining decisions: `docs/designs/PQ-research-*.md` and
   `docs/designs/codeql-alerts-review.md`.

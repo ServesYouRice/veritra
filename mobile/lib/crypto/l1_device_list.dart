@@ -158,8 +158,10 @@ class DeviceListBody {
     if (version < 1 || createdAtMs < 0) {
       throw ArgumentError('A device-list version starts at 1');
     }
-    if (entries.isEmpty || entries.length > 16) {
-      throw ArgumentError('A device list holds 1 to 16 devices');
+    if (entries.isEmpty || entries.length > deviceListMaxEntries) {
+      throw ArgumentError(
+        'A device list holds 1 to $deviceListMaxEntries devices',
+      );
     }
     final sorted = [...entries]
       ..sort((a, b) => _compareBytes(a.deviceId, b.deviceId));
@@ -600,7 +602,7 @@ extension DeviceListBindings on NativeCryptoBindings {
       ],
       (slices) => _output(
         (out) => _l1CheckStep(slices[0], slices[1], slices[2], slices[3], out),
-        maximum: 8192,
+        maximum: deviceListMaxSummaryBytes,
       ),
     );
     final reader = _SummaryReader(summary);

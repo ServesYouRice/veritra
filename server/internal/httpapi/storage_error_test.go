@@ -38,6 +38,7 @@ func TestHandleStorageErrorReportsAdmissionLimits(t *testing.T) {
 		storage.ErrConversationLimit:       "conversation_limit_reached",
 		storage.ErrConversationMemberLimit: "conversation_member_limit_reached",
 		storage.ErrChannelLimit:            "channel_limit_reached",
+		storage.ErrMLSGroupFull:            "mls_group_full",
 	} {
 		recorder := httptest.NewRecorder()
 		handleStorageError(recorder, err)

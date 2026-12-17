@@ -81,6 +81,51 @@ void main() {
       },
     );
 
+    // D146: the server refuses a bundle over the leaf limit whole, so
+    // additions that do not fit must not hold back the removals that would
+    // make room for them.
+    test('409 mls_group_full: the removals go alone, then the additions',
+        () async {
+      final sent = <(int, int)>[];
+      final h = await _Harness.start(
+        fakes: (api, crypto) {
+          api.pendingRemoves.add('conv_a');
+          api.onBundle = (conversationId, bundle) {
+            sent.add((bundle.added.length, bundle.removed.length));
+            // One removal does not make room for what is added with it.
+            if (sent.length == 1) {
+              throw ApiException(409, '{"error":"mls_group_full"}');
+            }
+          };
+        },
+        configure: (state) =>
+            state.mlsRetryBase = const Duration(milliseconds: 200),
+      );
+      await _waitFor(() => h.crypto.completed == 2);
+      expect(sent, <(int, int)>[(1, 1), (0, 1), (1, 0)]);
+      expect(h.crypto.abandoned, 1);
+      expect(
+        h.api.claims,
+        hasLength(2),
+        reason: 'the removal alone claims no key package',
+      );
+      expect(h.state.mlsConversationFailed('conv_a'), isFalse);
+      h.state.dispose();
+    });
+
+    test('409 mls_group_full without a removal waits out its backoff',
+        () async {
+      final h = await _Harness.start(
+        refuse: () => ApiException(409, '{"error":"mls_group_full"}'),
+      );
+      await _waitFor(() => h.api.bundles.isNotEmpty);
+      await h.frames(const Duration(milliseconds: 2500));
+      expect(h.api.claims.length, inInclusiveRange(1, 3));
+      expect(h.api.bundles.length, inInclusiveRange(1, 3));
+      expect(h.state.mlsConversationFailed('conv_a'), isFalse);
+      h.state.dispose();
+    });
+
     test('409 at a new epoch restages without waiting', () async {
       var first = true;
       final h = await _Harness.start(
@@ -1194,7 +1239,10 @@ class _Api extends ApiClient with LegacySyncPageFake {
     if (refusal != null) throw refusal();
     if (bundleFailures.isNotEmpty) throw bundleFailures.removeAt(0);
     serverEpochs[conversationId] = bundle.epoch + 1;
-    pendingAdds.remove(conversationId);
+    // A commit that only removes leaves the additions pending.
+    if (bundle.added.isNotEmpty || bundle.removed.isEmpty) {
+      pendingAdds.remove(conversationId);
+    }
     if (bundle.removed.isNotEmpty) pendingRemoves.remove(conversationId);
     return bundle.epoch + 1;
   }

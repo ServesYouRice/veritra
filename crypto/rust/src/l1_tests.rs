@@ -1472,6 +1472,50 @@ fn the_vector_file_is_what_the_code_produces() {
     assert_eq!(committed, compute(), "regenerate the vector (print_vector)");
 }
 
+/// The largest statement the format allows, and its summary. The app bounds
+/// both buffers with these sizes (`mobile/lib/crypto/mls_limits.dart`:
+/// `deviceListMaxStatementBytes` and `deviceListMaxSummaryBytes`); a cap
+/// below them refuses valid lists.
+#[test]
+fn the_largest_statement_and_summary_have_the_sizes_the_app_allows() {
+    let id = |n: usize| {
+        let mut id = vec![b'd'; crate::MAX_DEVICE_ID_BYTES];
+        id[0] = b'a' + n as u8;
+        id
+    };
+    let mut body = body_of(
+        Change::Add,
+        2,
+        None,
+        1,
+        (0..MAX_ENTRIES)
+            .map(|n| Pair {
+                device_id: id(n),
+                signing_key: [n as u8 + 1; SIGNING_KEY_BYTES],
+            })
+            .collect(),
+        Some(list_public(&K0_ENTROPY)),
+    );
+    body.account_id = vec![b'a'; crate::MAX_ACCOUNT_ID_BYTES];
+    body.prev_hash = [1; HASH_BYTES];
+    body.frank_keys = (0..MAX_ENTRIES)
+        .map(|n| FrankKey {
+            device_id: id(n),
+            key: [n as u8 + 1; KEY_BYTES],
+        })
+        .collect();
+    let bytes = assemble_statement(
+        &encode_body(&body).unwrap(),
+        &Signer::Device(id(0)),
+        &[0; DEVICE_SIGNATURE_BYTES],
+    )
+    .unwrap();
+    assert_eq!(bytes.len(), 51_121);
+    assert!(bytes.len() <= MAX_STATEMENT_BYTES);
+    let statement = parse_statement(&bytes).unwrap();
+    assert_eq!(encode_summary(&statement).unwrap().len(), 46_522);
+}
+
 #[test]
 fn the_vector_chains_verify_step_by_step_and_whole() {
     let vector: Value = serde_json::from_str(VECTOR).unwrap();

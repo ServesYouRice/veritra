@@ -130,6 +130,7 @@
     "mls_commit_bundle_required": "conflict",
     "mls_epoch_conflict": "conflict",
     "mls_epoch_out_of_range": "invalidRequest",
+    "mls_group_full": "conflict",
     "mls_group_legacy": "conflict",
     "mls_not_in_group": "permission",
     "mls_self_update_limit": "rateLimited",

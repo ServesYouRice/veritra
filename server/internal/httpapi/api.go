@@ -651,6 +651,8 @@ func handleStorageError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "mls_commit_bundle_required")
 	case errors.Is(err, storage.ErrMLSChangePending):
 		writeError(w, http.StatusConflict, "mls_change_pending")
+	case errors.Is(err, storage.ErrMLSGroupFull):
+		writeError(w, http.StatusConflict, "mls_group_full")
 	case errors.Is(err, storage.ErrMLSNotInGroup):
 		writeError(w, http.StatusForbidden, "mls_not_in_group")
 	case errors.Is(err, storage.ErrInvalidChannelRoute), errors.Is(err, storage.ErrInvalidEpochMetadata):

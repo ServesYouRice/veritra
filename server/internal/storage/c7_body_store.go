@@ -38,8 +38,11 @@ const (
 	// 12 bytes of framing and nonce, the 5,120-byte record (C7 record v2,
 	// D145) with its 128-byte entry, and the tag.
 	c7SyncSlotBytes = 32 + 12 + 5120 + 128 + 16
-	// c7MaxSyncChannels bounds N in a history_sync body (the C3 channel cap).
-	c7MaxSyncChannels = 500
+	// c7MaxSyncChannels bounds N in a history_sync body (D146), as Rust's
+	// c7::MAX_HISTORY_SYNC_CHANNELS and the app's c7MaxHistorySyncChannels:
+	// a longer body would be stored as delivered and then refused by every
+	// receiver.
+	c7MaxSyncChannels = MaxChannelsPerCommunity
 )
 
 // ErrHistoryRouteOnly answers a legacy edit, delete or page in a community
@@ -57,7 +60,7 @@ func c7ChannelBodySize(n int) bool {
 }
 
 // c7SyncBodySize reports whether n is exactly P(N) + 4,687 + 5,308*N for some
-// 1 <= N <= 500, with P(N) = 256 * ceil((512 + 128*N) / 256).
+// 1 <= N <= 128, with P(N) = 256 * ceil((512 + 128*N) / 256).
 func c7SyncBodySize(n int) bool {
 	return c7SyncChannels(n) > 0
 }

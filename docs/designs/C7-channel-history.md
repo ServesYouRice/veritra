@@ -10,8 +10,9 @@ form 4706 bytes (was 143); a `history_sync` slot is 5308 bytes (60 + 5120
 body fits the 1 MiB envelope request only up to about 135 channels (it was
 500). Owner decision D146: a `history_sync` names at most 128 channels
 (701,007 bytes, 934,676 as base64; `c7::MAX_HISTORY_SYNC_CHANNELS`,
-`c7MaxHistorySyncChannels`), and the server keeps a community at or under
-128 channels (409 `channel_limit_reached`). A create or
+`c7MaxHistorySyncChannels`, and the server's `c7MaxSyncChannels`), and the
+server keeps a community at or under 128 channels (409
+`channel_limit_reached`). A create or
 switch record message is no longer in the 512-byte bucket with short
 posts: its compact record makes it a 6,656-byte VAP1, so the server can
 tell it from a short post by size (the "Size, exactly" and "Message sizes"
