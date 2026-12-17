@@ -21,6 +21,7 @@ import 'package:private_messenger/crypto/c7_import.dart';
 import 'package:private_messenger/storage/encrypted_database.dart'
     show C7FormerMark, LocalMessage, LocalMessageKind, LocalMessageState;
 import 'package:private_messenger/storage/local_store.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 import 'l1_test_lists.dart';
 import 'native_test_env.dart';
@@ -470,8 +471,8 @@ void main() {
         );
     final forged = <String, Uint8List>{
       for (final (actionId, signature) in <(String, List<int>)>[
-        // No signature at all (64 zero bytes).
-        ('forged-zero-signature', Uint8List(64)),
+        // No signature at all (a signature's length of zero bytes).
+        ('forged-zero-signature', Uint8List(deviceSignatureBytes)),
         // Bob's real signature, lifted from his genuine post.
         ('forged-replayed', bobBody.signature),
         // Carol's real signature over her own post, claimed for Bob.
@@ -1889,7 +1890,7 @@ class _Client {
         accountId: accountId,
         keyPackage:
             (await service.createReplenishmentKeyPackages(count: 1)).single,
-        ciphersuite: 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519',
+        ciphersuite: 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
         expiresAt: DateTime.now().add(const Duration(days: 1)),
       );
 

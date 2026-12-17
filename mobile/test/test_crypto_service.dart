@@ -5,20 +5,25 @@ import 'package:private_messenger/core/roles/governance.dart'
     show GovernanceState;
 import 'package:private_messenger/core/sha256.dart';
 import 'package:private_messenger/crypto/crypto_service.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
-/// The device signing key [TestOnlyCryptoService] reports (32 bytes).
+/// The device signing key [TestOnlyCryptoService] reports (an ML-DSA-87
+/// key's size, 2592 bytes, D145).
 final Uint8List testDeviceSigningKey = Uint8List.fromList(
-  List<int>.generate(32, (i) => 0x20 + i),
+  List<int>.generate(deviceSigningKeyBytes, (i) => (0x20 + i) & 0xff),
 );
 
-/// A stand-in for an Ed25519 signature (64 bytes) that depends on the key and
+/// A stand-in for an ML-DSA-87 signature (4627 bytes) that depends on the key and
 /// the message and nothing else: [TestOnlyCryptoService] signs and checks with
 /// it, so tests exercise the app's wiring. The real signature is checked in
 /// `invite_binding_native_test.dart` against the native engine.
 Uint8List fakeInviteSignature(List<int> signingKey, List<int> message) {
   List<int> part(int tag) =>
       sha256(<int>[tag, ...signingKey, ...message]).toList();
-  return Uint8List.fromList(<int>[...part(1), ...part(2)]);
+  return Uint8List.fromList(<int>[
+    for (var tag = 1; tag <= (deviceSignatureBytes + 31) ~/ 32; tag++)
+      ...part(tag),
+  ].sublist(0, deviceSignatureBytes));
 }
 
 class TestOnlyCryptoService

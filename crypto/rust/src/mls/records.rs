@@ -50,8 +50,12 @@ const MAX_RECORD_ID_BYTES: usize = 255;
 pub(crate) const MAX_ROOT_BYTES: usize = 16 * 1024 * 1024;
 pub(crate) const MAX_ROOT_ENTRIES: usize = 200_000;
 pub(crate) const MAX_DEVICE_BYTES: usize = 1024 * 1024;
-pub(crate) const MAX_GROUP_BYTES: usize = 32 * 1024 * 1024;
-pub(crate) const MAX_GROUP_VALUE_BYTES: usize = 4 * 1024 * 1024;
+/// D145 (ML-DSA-87 and ML-KEM-1024 leaves): a 1,000-leaf group record is
+/// about 62 MB, its ratchet tree value about 32 MB (OpenMLS stores it as
+/// JSON), measured by `tests/d145_pq_sizes.rs`; both caps leave about 2x.
+/// They were 32 MiB and 4 MiB with the Ed25519 suite.
+pub(crate) const MAX_GROUP_BYTES: usize = 128 * 1024 * 1024;
+pub(crate) const MAX_GROUP_VALUE_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_GROUP_VALUES: usize = 10_000;
 pub(crate) const MAX_KEY_PACKAGE_BYTES: usize = 256 * 1024;
 /// Largest key-package pool; `create_key_package` refuses beyond it.

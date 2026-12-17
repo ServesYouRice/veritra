@@ -13,6 +13,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"private-messenger/server/internal/devicesig"
 )
 
 // k0RecoveryVector is testing/vectors/k0-recovery-v1.json, the known-answer
@@ -148,7 +150,9 @@ func TestK0RecoveryVectorProof(t *testing.T) {
 	signature := vectorHex(t, "signature_hex", vector.Proof.SignatureHex)
 	authPublic := ed25519.PublicKey(vectorHex(t, "rk_auth_pub_hex", vector.RecoveryKey.RKAuthPubHex))
 	origin := vector.Proof.Origin
-	if len(signingKey) != ed25519.PublicKeySize || len(signature) != ed25519.SignatureSize {
+	// D145: the new device's key is ML-DSA-87; the recovery proof stays an
+	// Ed25519 signature by rk_auth.
+	if len(signingKey) != devicesig.PublicKeySize || len(signature) != ed25519.SignatureSize {
 		t.Fatal("vector signing key or signature has the wrong size")
 	}
 

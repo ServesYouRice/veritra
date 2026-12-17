@@ -4,6 +4,9 @@ Run: python3 -I testing/vectors/device-link-v4.py > testing/vectors/device-link-
 Uses only the standard library (hashlib, hmac), not the Rust code, so the
 Rust test that reads the JSON checks the protocol against a second
 implementation. See docs/designs/L1-3-link-commitment.md.
+
+D145: the signing keys are ML-DSA-87 MLS keys, 2592 bytes. Every field is
+length-prefixed, so only the key bytes changed, not the encoding.
 """
 
 import hashlib
@@ -22,15 +25,16 @@ def hkdf(secret: bytes, label: bytes) -> bytes:
 
 
 VERSION = b"veritra-device-link-v4"
+SIGNING_KEY_BYTES = 2592  # ML-DSA-87 (D145)
 inputs = {
     "origin": b"https://example.test",
     "link_id": b"link_01",
     "account_id": b"acct_01",
     "nonce": bytes([0x11]) * 32,
     "source_device_id": b"dev_old",
-    "source_signing_key": bytes([0x22]) * 32,
+    "source_signing_key": bytes([0x22]) * SIGNING_KEY_BYTES,
     "recipient_device_id": b"dev_new",
-    "recipient_signing_key": bytes([0x33]) * 32,
+    "recipient_signing_key": bytes([0x33]) * SIGNING_KEY_BYTES,
     "transfer_public_key": bytes([0x44]) * 32,
     "secret": bytes([0x55]) * 16,
     "source_random": bytes([0x66]) * 32,

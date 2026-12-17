@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"private-messenger/server/internal/admission"
+	"private-messenger/server/internal/config"
 	"private-messenger/server/internal/domain"
 )
 
@@ -37,6 +38,10 @@ var (
 	// the group still has to remove a device: a pending revocation or a
 	// device whose account left. Those commits go first.
 	ErrMLSChangePending = errors.New("mls group has a pending removal")
+	// ErrMLSGroupFull means a commit that adds devices would leave the group
+	// with more than config.MaxGroupLeaves leaves. Devices that still wait
+	// for their removal count: they are leaves until a commit removes them.
+	ErrMLSGroupFull = errors.New("mls group would exceed its leaf limit")
 	// ErrMLSSelfUpdateLimit means the device already made an update-only
 	// commit in this conversation within the configured interval.
 	ErrMLSSelfUpdateLimit = errors.New("mls self-update submitted too soon")
@@ -61,7 +66,13 @@ func MLSSelfUpdateRetryAfter(err error) (time.Duration, bool) {
 
 const (
 	maxMLSBundleChanges = 256
-	maxMLSHandshake     = 4 * 1024 * 1024
+	// MaxMLSHandshake caps one commit or Welcome (D145, suite 0x0906). The
+	// crypto core's MAX_HANDSHAKE_BYTES is the same. Measured in release
+	// (crypto/rust/tests/d145_pq_sizes.rs): the Welcome of a 1,000-leaf
+	// group (config.MaxGroupLeaves; 250 members of 4 devices by default) is 10,593,027
+	// bytes, and a commit of 255 adds 4,183,615 (a key package is 16 KiB),
+	// so a full bundle of 256 changes to a 1,000-leaf tree stays near 6 MB.
+	MaxMLSHandshake = 16 * 1024 * 1024
 )
 
 // MLSDeviceRef names one device in a membership change.
@@ -156,7 +167,7 @@ func (s *Store) CreateMLSCommitBundle(ctx context.Context, input MLSCommitBundle
 	roleOnly := hasCommit && len(input.Added) == 0 && len(input.Removed) == 0 && input.RoleChange
 	if input.ConversationID == "" || input.SenderAccountID == "" || input.SenderDeviceID == "" ||
 		input.Epoch < 0 || input.IdempotencyKey == "" || len(input.IdempotencyKey) > 96 ||
-		len(input.Commit) > maxMLSHandshake || len(input.Welcome) > maxMLSHandshake ||
+		len(input.Commit) > MaxMLSHandshake || len(input.Welcome) > MaxMLSHandshake ||
 		!validMLSDeviceRefs(input.Added) || !validMLSDeviceRefs(input.Removed) ||
 		(len(input.Added) > 0) != (len(input.Welcome) > 0) ||
 		(!hasCommit && (len(input.Added) > 0 || len(input.Removed) > 0 || input.Epoch != 0 || input.RoleChange)) {
@@ -338,6 +349,9 @@ func (s *Store) CreateMLSCommitBundle(ctx context.Context, input MLSCommitBundle
 			return MLSCommitBundleResult{}, ErrForbidden
 		}
 	}
+	if err := checkMLSGroupLeaves(ctx, tx, input); err != nil {
+		return MLSCommitBundleResult{}, err
+	}
 	if input.RevocationDeviceID != "" {
 		allowed, err := mlsRevocationCommitAllowed(ctx, tx, input.ConversationID, input.RevocationDeviceID, input.SenderDeviceID)
 		if err != nil {
@@ -443,6 +457,29 @@ func (s *Store) CreateMLSCommitBundle(ctx context.Context, input MLSCommitBundle
 		return MLSCommitBundleResult{}, err
 	}
 	return MLSCommitBundleResult{Commit: &commit, Welcomes: welcomes, Epoch: epoch + 1, RevocationCompletedEventID: completedEventID}, nil
+}
+
+// checkMLSGroupLeaves refuses a commit whose additions would leave the group
+// with more than config.MaxGroupLeaves leaves (D146), the largest tree whose
+// Welcome is measured to fit MaxMLSHandshake. Config bounds members times
+// devices, but a departed or revoked device stays a leaf until a commit
+// removes it, so its replacement can come before its removal. The caller has
+// checked that every Added device is outside the roster and every Removed
+// one inside it. A commit that adds no one always passes: removals are what
+// frees the leaves, so a full group can never get stuck.
+func checkMLSGroupLeaves(ctx context.Context, tx *sql.Tx, input MLSCommitBundleInput) error {
+	if len(input.Added) == 0 {
+		return nil
+	}
+	var leaves int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM conversation_mls_devices
+		WHERE conversation_id = ? AND removed_after_event_id IS NULL`, input.ConversationID).Scan(&leaves); err != nil {
+		return err
+	}
+	if leaves+len(input.Added)-len(input.Removed) > config.MaxGroupLeaves {
+		return ErrMLSGroupFull
+	}
+	return nil
 }
 
 // checkMLSSelfUpdate admits one update-only commit. Removals come first: a

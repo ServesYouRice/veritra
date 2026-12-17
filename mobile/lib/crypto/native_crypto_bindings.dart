@@ -7,6 +7,7 @@ import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../core/models.dart';
+import 'mls_limits.dart';
 
 part 'c4_roles.dart';
 part 'k2_native_controls.dart';
@@ -19,9 +20,20 @@ part 'l1_device_list.dart';
 /// The routes read at most 1 MiB of JSON (`readLimitedJSON`) with the
 /// ciphertext base64-encoded. Reserving 64 KiB for the other JSON fields
 /// leaves (1 MiB - 64 KiB) * 3 / 4 = 737,280 ciphertext bytes; MLS framing
-/// (312 bytes measured) gets a 4 KiB margin. The FFI ceiling (1 MiB) is
-/// larger and only bounds the native call.
-const int maxSendablePlaintextBytes = (1024 * 1024 - 64 * 1024) * 3 ~/ 4 - 4096;
+/// (4,924 to 4,927 bytes measured with the D145 suite, its ML-DSA-87
+/// signature 4,627 of them; 312 before) gets an 8 KiB margin, as in the
+/// native ciphertext ceiling. The FFI ceiling (1 MiB) is larger and only
+/// bounds the native call.
+const int maxSendablePlaintextBytes = (1024 * 1024 - 64 * 1024) * 3 ~/ 4 - 8192;
+
+/// Largest MLS application ciphertext the native library takes: 1 MiB of
+/// plaintext plus 8 KiB for framing and the ML-DSA-87 signature (D145).
+const int _maxMlsCiphertextBytes = 1024 * 1024 + 8192;
+
+/// Largest leaf-pair list a native call hands back: a 2592-byte ML-DSA-87
+/// key and two ids per leaf (D145), so 16 MiB covers far more leaves than a
+/// [maxMlsHandshakeBytes] Welcome can carry (about 10.6 KB per leaf).
+const int maxLeafPairBytes = 16 * 1024 * 1024;
 
 final class _PmByteSlice extends Struct {
   external Pointer<Uint8> data;
@@ -1047,7 +1059,7 @@ class NativeCryptoBindings {
             .lookupFunction<_AttachmentChunkNative, _AttachmentChunkDart>(
           'pm_crypto_attachment_decrypt_chunk',
         ) {
-    if (_abiVersion() != 28) {
+    if (_abiVersion() != 29) {
       throw const NativeCryptoException(NativeCryptoError.abiMismatch);
     }
     _k2Controls = {
@@ -1448,7 +1460,8 @@ class NativeCryptoBindings {
   }
 
   /// Signs the recovery-enrollment proof for a claim (ABI 11):
-  /// `"veritra-k0-recovery-proof-v1" | lp(challenge) | signing_key |
+  /// `"veritra-k0-recovery-proof-v1" | lp(challenge) | signing_key (the new
+  /// device's 2592-byte ML-DSA-87 key, ABI 29) |
   /// SHA-256(key_package) | lp(origin)`. [origin] must be the canonical
   /// origin the app uses for this server (`https://host[:port]`); the server
   /// rebuilds the message with its configured origin. Returns the 64-byte
@@ -1463,7 +1476,7 @@ class NativeCryptoBindings {
   }) {
     _bounded(entropy, recoveryKeyEntropyBytes, exact: true);
     _bounded(challenge, 4096);
-    _bounded(signingKey, 32, exact: true);
+    _bounded(signingKey, deviceSigningKeyBytes, exact: true);
     _bounded(keyPackage, 48 * 1024);
     final originBytes = utf8.encode(origin);
     _bounded(originBytes, 2048);
@@ -1765,9 +1778,9 @@ class NativeCryptoBindings {
   static const c7MaxAadBytes = 1024;
   static const c7MaxInfoBytes = 1024;
 
-  /// Largest plaintext a C7 body seals: the 64 KiB VAP1 cap and the 64-byte
-  /// signature in front of it.
-  static const c7MaxPlaintextBytes = 64 * 1024 + 64;
+  /// Largest plaintext a C7 body seals: the 64 KiB VAP1 cap and the
+  /// ML-DSA-87 signature in front of it (D145).
+  static const c7MaxPlaintextBytes = 64 * 1024 + deviceSignatureBytes;
 
   /// What sealing adds: key commitment (32), nonce (12) and tag (16).
   static const c7SealOverhead = 32 + 12 + 16;
@@ -1873,7 +1886,9 @@ class NativeCryptoBindings {
     }
   }
 
-  /// Strict Ed25519 verification of `domain | message` (ABI 13). [domain] is
+  /// Verification of `domain | message` under a device's credential key
+  /// (ABI 13): ML-DSA-87 since D145 (ABI 29), a [deviceSigningKeyBytes] key
+  /// and a [deviceSignatureBytes] signature. [domain] is
   /// `veritra-c7-post-sig-v1`, `veritra-c7-history-v1` or
   /// `veritra-invite-binding-v2`; any other is
   /// [NativeCryptoError.invalidArgument]. `false` for an invalid signature,
@@ -1884,9 +1899,9 @@ class NativeCryptoBindings {
     required List<int> message,
     required List<int> signature,
   }) {
-    _bounded(publicKey, 32, exact: true);
+    _bounded(publicKey, deviceSigningKeyBytes, exact: true);
     _bounded(message, 4096);
-    _bounded(signature, 64, exact: true);
+    _bounded(signature, deviceSignatureBytes, exact: true);
     final ok = calloc<Uint8>();
     try {
       final status = _withSlice(
@@ -2541,12 +2556,15 @@ class NativeRecordLimitException extends NativeCryptoException {
   String toString() => 'NativeRecordLimitException(kind $recordKind)';
 }
 
-/// Largest sealed root and record (D70 caps plus the record overhead).
+/// Largest sealed root and record (D70 caps plus the record overhead). A
+/// group record may be 128 MiB since D145 (a 1,000-leaf post-quantum group
+/// is about 62 MB; it was 32 MiB).
 const int _maxSealedRootBytes = 16 * 1024 * 1024 + 4096;
-const int _maxSealedRecordBytes = 32 * 1024 * 1024 + 4096;
+const int _maxSealedRecordBytes = 128 * 1024 * 1024 + 4096;
 
-/// Largest change set [NativeCryptoDevice.sealChanges] accepts.
-const int _maxChangeSetBytes = 128 * 1024 * 1024;
+/// Largest change set [NativeCryptoDevice.sealChanges] accepts (twice the
+/// group record cap since D145; it was 128 MiB).
+const int _maxChangeSetBytes = 256 * 1024 * 1024;
 
 /// One record change of a [NativeChangeSet]; [sealed] null deletes it.
 typedef NativeRecordChange = ({
@@ -2773,7 +2791,7 @@ class NativeCryptoDevice implements Finalizable {
           slices[2],
           out,
         ),
-        maximum: 32,
+        maximum: deviceSigningKeyBytes,
       ),
     );
   }
@@ -2851,7 +2869,7 @@ class NativeCryptoDevice implements Finalizable {
 
   void joinGroup(String expectedGroupId, List<int> welcome) {
     _bindings._bounded(expectedGroupId.codeUnits, 128);
-    _bindings._bounded(welcome, 4 * 1024 * 1024);
+    _bindings._bounded(welcome, maxMlsHandshakeBytes);
     _withTwo(
       expectedGroupId.codeUnits,
       welcome,
@@ -3000,7 +3018,7 @@ class NativeCryptoDevice implements Finalizable {
 
   void processCommit(String groupId, List<int> commit) {
     _bindings._bounded(groupId.codeUnits, 128);
-    _bindings._bounded(commit, 4 * 1024 * 1024);
+    _bindings._bounded(commit, maxMlsHandshakeBytes);
     _withTwo(
       groupId.codeUnits,
       commit,
@@ -3070,7 +3088,7 @@ class NativeCryptoDevice implements Finalizable {
   }) {
     _bindings._bounded(groupId.codeUnits, 128);
     // The native ciphertext ceiling: 1 MiB of plaintext plus MLS overhead.
-    _bindings._bounded(ciphertext, 1024 * 1024 + 4096);
+    _bindings._bounded(ciphertext, _maxMlsCiphertextBytes);
     _bindings._bounded(senderAccountId.codeUnits, 128);
     _bindings._bounded(senderDeviceId.codeUnits, 128);
     return _bindings._withByteLists(
@@ -3104,7 +3122,7 @@ class NativeCryptoDevice implements Finalizable {
     List<int> ciphertext,
   ) {
     _bindings._bounded(groupId.codeUnits, 128);
-    _bindings._bounded(ciphertext, 1024 * 1024 + 4096);
+    _bindings._bounded(ciphertext, _maxMlsCiphertextBytes);
     return _bindings._withByteLists([groupId.codeUnits, ciphertext], (slices) {
       final plaintext = calloc<_PmOwnedBuffer>();
       final account = calloc<_PmOwnedBuffer>();
@@ -3149,7 +3167,7 @@ class NativeCryptoDevice implements Finalizable {
   /// root.
   C7CommitOutcome c7ProcessCommit(String groupId, List<int> commit) {
     _bindings._bounded(groupId.codeUnits, 128);
-    _bindings._bounded(commit, 4 * 1024 * 1024);
+    _bindings._bounded(commit, maxMlsHandshakeBytes);
     return _c7Outcome(
       (flags, epoch, root) => _bindings._withByteLists(
         [groupId.codeUnits, commit],
@@ -3246,7 +3264,7 @@ class NativeCryptoDevice implements Finalizable {
     required String senderDeviceId,
   }) {
     _bindings._bounded(groupId.codeUnits, 128);
-    _bindings._bounded(ciphertext, 1024 * 1024 + 4096);
+    _bindings._bounded(ciphertext, _maxMlsCiphertextBytes);
     _bindings._bounded(senderAccountId.codeUnits, 128);
     _bindings._bounded(senderDeviceId.codeUnits, 128);
     final epoch = calloc<Uint64>();
@@ -3279,8 +3297,9 @@ class NativeCryptoDevice implements Finalizable {
     }
   }
 
-  /// The 32-byte signature public key of a member device, read from the
-  /// group's current tree (ABI 13). An unknown device is an error.
+  /// The signature public key (ML-DSA-87, 2592 bytes since ABI 29) of a
+  /// member device, read from the group's current tree (ABI 13). An unknown
+  /// device is an error.
   Uint8List c7MemberSignatureKey(
     String groupId,
     String accountId,
@@ -3299,10 +3318,10 @@ class NativeCryptoDevice implements Finalizable {
           slices[2],
           out,
         ),
-        maximum: 32,
+        maximum: deviceSigningKeyBytes,
       ),
     );
-    if (key.length != 32) {
+    if (key.length != deviceSigningKeyBytes) {
       throw const NativeCryptoException(NativeCryptoError.invalidOutput);
     }
     return Uint8List.fromList(key);
@@ -3342,7 +3361,7 @@ class NativeCryptoDevice implements Finalizable {
     required String conversationId,
   }) {
     _bindings._bounded(groupId.codeUnits, 128);
-    _bindings._bounded(welcome, 4 * 1024 * 1024);
+    _bindings._bounded(welcome, maxMlsHandshakeBytes);
     _bindings._bounded(callId.codeUnits, 128);
     _bindings._bounded(conversationId.codeUnits, 128);
     _bindings._withByteLists(
@@ -3485,11 +3504,11 @@ class NativeCryptoDevice implements Finalizable {
         [message],
         (slices) => _bindings._output(
           (out) => _bindings._c7Sign(_liveHandle, d, slices[0], out),
-          maximum: 64,
+          maximum: deviceSignatureBytes,
         ),
       ),
     );
-    if (signature.length != 64) {
+    if (signature.length != deviceSignatureBytes) {
       throw const NativeCryptoException(NativeCryptoError.invalidOutput);
     }
     return Uint8List.fromList(signature);

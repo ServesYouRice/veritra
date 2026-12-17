@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/domain"
 )
 
@@ -436,7 +437,7 @@ func TestC7FormerMemberKeysAndHistoryHideRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys, err = f.store.ListFormerMemberKeys(ctx, f.owner.Account.ID, f.owner.Device.ID, f.shared)
-	if err != nil || len(keys) != 1 || keys[0].DeviceID != f.member.Device.ID || keys[0].AccountID != f.member.Account.ID || len(keys[0].SigningKey) != 32 || keys[0].Revoked {
+	if err != nil || len(keys) != 1 || keys[0].DeviceID != f.member.Device.ID || keys[0].AccountID != f.member.Account.ID || len(keys[0].SigningKey) != devicesig.PublicKeySize || keys[0].Revoked {
 		t.Fatalf("former member keys = %+v err=%v", keys, err)
 	}
 	if _, err := f.store.ListFormerMemberKeys(ctx, f.member.Account.ID, f.member.Device.ID, f.shared); !errors.Is(err, ErrForbidden) {

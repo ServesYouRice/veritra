@@ -1,4 +1,6 @@
-//! ABI8 local control codec. No server JSON or secret private-key exports.
+//! ABI8 local control codec (frame version 2 since ABI 29, D145: the link
+//! context carries 2592-byte ML-DSA-87 signing keys and the enrollment proof
+//! result a 4627-byte signature). No server JSON or secret private-key exports.
 use super::*;
 use crate::mls::{
     link_v3::{EnrollmentProof, LinkContext},
@@ -32,8 +34,10 @@ impl<'a> Reader<'a> {
             self.take(8)?.try_into().map_err(|_| BAD)?,
         ))
     }
-    fn fixed(&mut self) -> Result<[u8; 32], i32> {
-        self.take(32)?.try_into().map_err(|_| BAD)
+    /// A fixed-width field; the width comes from the target type (32 bytes,
+    /// or the 2592-byte ML-DSA-87 signing keys in a link context).
+    fn fixed<const N: usize>(&mut self) -> Result<[u8; N], i32> {
+        self.take(N)?.try_into().map_err(|_| BAD)
     }
     fn text(&mut self, max: usize) -> Result<&'a [u8], i32> {
         let value = self.blob16(max)?;
@@ -133,7 +137,7 @@ impl<'a> Request<'a> {
     }
     fn parse(bytes: &'a [u8], operation: u16) -> Result<Self, i32> {
         let mut r = Reader { bytes, at: 0 };
-        if r.take(5)? != b"PK2Q\x01" || r.u16()? != operation {
+        if r.take(5)? != b"PK2Q\x02" || r.u16()? != operation {
             return Err(BAD);
         }
         let request = match operation {
@@ -181,7 +185,7 @@ impl<'a> Request<'a> {
             1 => 135,
             2 => 79,
             3 => 107,
-            4 => 103,
+            4 => 7 + crate::device_sig::SIGNATURE_BYTES + 32,
             5 => 16,
             6 => 71,
             7 => 15,
@@ -192,7 +196,7 @@ impl<'a> Request<'a> {
             _ => return Err(BAD),
         };
         let mut out = Vec::with_capacity(size);
-        out.extend_from_slice(b"PK2R\x01");
+        out.extend_from_slice(b"PK2R\x02");
         out.extend_from_slice(&operation.to_be_bytes());
         let fail = |_| PM_CRYPTO_ERROR;
         let verification = |out: &mut Vec<u8>, v: &crate::mls::DeviceLinkVerification| {
@@ -433,7 +437,7 @@ mod tests {
             );
             Self(handle)
         }
-        fn key(&self) -> [u8; 32] {
+        fn key(&self) -> [u8; crate::device_sig::PUBLIC_KEY_BYTES] {
             unsafe { &*self.0 }
                 .device
                 .lock()
@@ -480,7 +484,7 @@ mod tests {
         value
     }
     fn frame(op: u16) -> Vec<u8> {
-        let mut b = b"PK2Q\x01".to_vec();
+        let mut b = b"PK2Q\x02".to_vec();
         b.extend_from_slice(&op.to_be_bytes());
         b
     }
@@ -659,7 +663,8 @@ mod tests {
         };
         let request = proof(&package);
         let first = r.call(4, &request).unwrap();
-        assert_eq!(first.len(), 103);
+        // frame7 || ML-DSA-87 signature || SHA-256 of the signed message.
+        assert_eq!(first.len(), 7 + crate::device_sig::SIGNATURE_BYTES + 32);
         assert_eq!(r.call(4, &request).unwrap(), first);
         let other = unsafe { &*s.0 }
             .device
@@ -712,9 +717,12 @@ mod tests {
         let mut extra = begin.clone();
         extra.push(0);
         assert_eq!(r.call(1, &extra), Err(BAD));
-        let mut version = begin.clone();
-        version[4] = 2;
-        assert_eq!(r.call(1, &version), Err(BAD));
+        // Frame version 1 (32-byte Ed25519 keys) and an unknown version 3.
+        for other in [1, 3] {
+            let mut version = begin.clone();
+            version[4] = other;
+            assert_eq!(r.call(1, &version), Err(BAD));
+        }
         assert_eq!(r.call(2, &begin), Err(BAD));
         let mut secret_changed = begin.clone();
         let index = secret_changed.len() - 32;

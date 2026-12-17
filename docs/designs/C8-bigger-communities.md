@@ -24,8 +24,11 @@ can already set any value in the range by hand; steps change the default.
 
 ## Known limits
 
-- **Worst-case devices.** 250 members with 10 devices each is 2,500 leaves,
-  above anything measured. Typical use is 1-3 devices.
+- **Worst-case devices.** Since D146 the server refuses to start when
+  members × devices per account is above 1,000 leaves, the largest tree
+  measured inside the 16 MiB handshake cap at suite 0x0906; the default is
+  250 members of 4 devices. Step 3 (1,000 members) therefore means 1 device
+  per account until larger trees are measured. Typical use is 1-3 devices.
 - **Commit batch.** The native layer refuses more than 256 adds or removes in
   one commit (`MAX_MEMBERSHIP_CHANGES`, `crypto/rust/src/ffi.rs`). A bulk
   build of a group above that needs several commits; that belongs to the C1

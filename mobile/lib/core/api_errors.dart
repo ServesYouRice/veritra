@@ -102,6 +102,7 @@ const Map<String, ApiErrorKind> apiErrorKinds = <String, ApiErrorKind>{
   'mls_group_legacy': ApiErrorKind.conflict,
   'mls_commit_bundle_required': ApiErrorKind.conflict,
   'mls_change_pending': ApiErrorKind.conflict,
+  'mls_group_full': ApiErrorKind.conflict,
   'transcript_mismatch': ApiErrorKind.conflict,
   // L1-3: an approval sent before the source revealed its random.
   'reveal_required': ApiErrorKind.conflict,
@@ -111,6 +112,8 @@ const Map<String, ApiErrorKind> apiErrorKinds = <String, ApiErrorKind>{
   'device_link_limit_reached': ApiErrorKind.conflict,
   'conversation_limit_reached': ApiErrorKind.conflict,
   'conversation_member_limit_reached': ApiErrorKind.conflict,
+  // D146: a community holds at most 128 channels.
+  'channel_limit_reached': ApiErrorKind.conflict,
   // C1 membership invitations and join requests.
   'already_member': ApiErrorKind.conflict,
   'join_request_resolved': ApiErrorKind.conflict,
@@ -461,6 +464,8 @@ class ApiException implements Exception {
         return l10n.apiErrorConversationLimit;
       case 'conversation_member_limit_reached':
         return l10n.apiErrorConversationMemberLimit;
+      case 'channel_limit_reached':
+        return l10n.apiErrorChannelLimit;
     }
     switch (kind) {
       case ApiErrorKind.authentication:

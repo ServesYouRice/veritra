@@ -126,7 +126,7 @@ export VERITRA_IMAGE="$IMAGE"
 pass "image $IMAGE ($(docker run --rm "$IMAGE" version))"
 
 step "client and throwaway secrets"
-(cd "$ROOT/scripts/smoke-deploy" && go build -o "$TMP/smoke-client" smoke-client.go) || fail "smoke client build failed"
+(cd "$ROOT/scripts/smoke-deploy" && GOTOOLCHAIN="go$(tr -d '[:space:]' < "$ROOT/.go-version")" go build -o "$TMP/smoke-client" smoke-client.go) || fail "smoke client build failed"
 CLIENT="$TMP/smoke-client"
 docker run --rm "$IMAGE" generate-setup-token > "$SECRETS/setup_token"
 docker run --rm "$IMAGE" generate-setup-token > "$SECRETS/turn_shared_secret"

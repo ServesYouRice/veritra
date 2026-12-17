@@ -60,7 +60,7 @@ fi
 if command -v go >/dev/null 2>&1; then
   (cd "$ROOT/server" && go test ./...)
 else
-  docker run --rm -v "$ROOT:/workspace" -w /workspace/server "golang:${GO_VERSION}@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f" go test ./...
+  docker run --rm -v "$ROOT:/workspace" -w /workspace/server "golang:${GO_VERSION}@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb" go test ./...
 fi
 
 # The Android rules that are plain Java and their JVM tests (TASK-012): a

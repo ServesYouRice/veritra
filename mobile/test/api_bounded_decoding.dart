@@ -481,9 +481,10 @@ void boundedDecodingTests() {
   });
 
   test('ciphertext pages over the cap are re-requested smaller', () async {
-    // A 5 MB MLS payload is legal (the server allows 4 MiB raw), so a
-    // single item must fit and a page of several must shrink, not loop.
-    final payload = base64Encode(List<int>.filled(4 * 1024 * 1024, 1));
+    // A 22 MB MLS payload is legal (the server allows 16 MiB raw since
+    // D145), so a single item must fit and a page of several must shrink,
+    // not loop.
+    final payload = base64Encode(List<int>.filled(16 * 1024 * 1024, 1));
     final server = await _ScriptedServer.start((request, index) {
       final limit = int.parse(request.uri.queryParameters['limit']!);
       _respondJson(request, <String, Object?>{
@@ -507,7 +508,7 @@ void boundedDecodingTests() {
     final client = await _clientFor(server);
     final page = await client.mlsMessages('token', limit: 200);
     expect(page, hasLength(1));
-    expect(page.single.payload, hasLength(4 * 1024 * 1024));
+    expect(page.single.payload, hasLength(16 * 1024 * 1024));
     expect(server.requests.map((uri) => uri.queryParameters['limit']), <String>[
       '200',
       '100',

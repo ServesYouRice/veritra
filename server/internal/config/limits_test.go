@@ -14,7 +14,7 @@ func TestLimitsDefaultWhenUnset(t *testing.T) {
 		t.Fatalf("unset limits = %+v, want zero (defaults applied later)", cfg.Limits)
 	}
 	got := cfg.Limits.WithDefaults()
-	want := Limits{AccountStorageBytes: 512 << 20, AccountBlobs: 10000, DevicesPerAccount: 10, ConversationMembers: 250,
+	want := Limits{AccountStorageBytes: 512 << 20, AccountBlobs: 10000, DevicesPerAccount: 4, ConversationMembers: 250,
 		ConversationsPerAccount: 1000, KeyPackageClaimsPerTarget: 25, MLSSelfUpdateMinutes: 60, DeliveriesPerMinute: 1000, WriteBytesPerHour: 64 << 20, AttachmentBytes: 48 << 20, SocketsPerIPv6Prefix: 200, SocketsPerIPv4Address: 20}
 	if got != want {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
@@ -63,6 +63,11 @@ func TestLimitsRelations(t *testing.T) {
 		t.Fatalf("1000 members with 1000 deliveries/min accepted: %v", err)
 	}
 	t.Setenv("PRIVATE_MESSENGER_LIMIT_DELIVERIES_PER_MINUTE", "2002")
+	// 1,000 members of the default 4 devices is 4,000 MLS leaves (D146).
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "MLS leaves per group") {
+		t.Fatalf("4,000 leaves per group accepted: %v", err)
+	}
+	t.Setenv("PRIVATE_MESSENGER_LIMIT_DEVICES_PER_ACCOUNT", "1")
 	if _, err := Load(); err != nil {
 		t.Fatal(err)
 	}

@@ -13,6 +13,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"private-messenger/server/internal/app"
+	"private-messenger/server/internal/config"
+	"private-messenger/server/internal/domain"
+	"private-messenger/server/internal/httpapi"
+	"private-messenger/server/internal/mlswire/mlswiretest"
+	"private-messenger/server/internal/storage/storagetest"
 	"reflect"
 	"strings"
 	"sync"
@@ -20,13 +26,7 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
-
-	"private-messenger/server/internal/app"
-	"private-messenger/server/internal/config"
-	"private-messenger/server/internal/domain"
-	"private-messenger/server/internal/httpapi"
-	"private-messenger/server/internal/mlswire/mlswiretest"
-	"private-messenger/server/internal/storage/storagetest"
+	"private-messenger/server/internal/devicesig"
 )
 
 // K0 recovery enrollment, package R2: HTTP behaviour.
@@ -48,7 +48,7 @@ type recoveryFixture struct {
 	ownerDeviceSecret string
 	ownerRK           ed25519.PrivateKey
 	// ownerKey is the owner device's signing key (its enrollment key).
-	ownerKey ed25519.PrivateKey
+	ownerKey devicesig.Signer
 }
 
 func recoveryTestTime(t time.Time) string {
@@ -218,10 +218,8 @@ func recoveryProofForTest(challenge, signingKey, keyPackage []byte, origin strin
 // enrollment proof, and a recovery proof by rk over origin.
 func claimBody(t *testing.T, reservation recoveryReservation, password string, rk ed25519.PrivateKey, origin string) map[string]interface{} {
 	t.Helper()
-	devicePublic, devicePrivate, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	devicePrivate := newTestDeviceSigner(t)
+	devicePublic := devicePrivate.PublicKey()
 	keyPackage := mlswiretest.KeyPackage()
 	return map[string]interface{}{
 		"enrollment_reservation_id": reservation.ID,
@@ -229,7 +227,7 @@ func claimBody(t *testing.T, reservation recoveryReservation, password string, r
 		"device_name":               "new phone",
 		"device_key_package":        keyPackage,
 		"signing_key":               []byte(devicePublic),
-		"challenge_signature":       ed25519.Sign(devicePrivate, enrollmentProofMessageForTest(reservation.Challenge, devicePublic, keyPackage)),
+		"challenge_signature":       devicePrivate.Sign(enrollmentProofMessageForTest(reservation.Challenge, devicePublic, keyPackage)),
 		"recovery_signature":        ed25519.Sign(rk, recoveryProofForTest(reservation.Challenge, devicePublic, keyPackage, origin)),
 	}
 }

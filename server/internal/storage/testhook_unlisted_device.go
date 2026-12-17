@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/mlswire"
 )
 
@@ -36,8 +37,8 @@ func (s *Store) InsertUnlistedDeviceForTest(ctx context.Context, accountID, devi
 	if err != nil {
 		return fmt.Errorf("key package: %w", err)
 	}
-	if len(signingKey) != 32 {
-		return errors.New("key package leaf signature key is not 32 bytes")
+	if len(signingKey) != devicesig.PublicKeySize {
+		return errors.New("key package leaf signature key is not an ML-DSA-87 key")
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

@@ -2,8 +2,6 @@ package httpapi_test
 
 import (
 	"bytes"
-	"crypto/ed25519"
-	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -28,6 +26,7 @@ import (
 	"private-messenger/server/internal/app"
 	"private-messenger/server/internal/config"
 	"private-messenger/server/internal/devicelist"
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/domain"
 	"private-messenger/server/internal/mlswire/mlswiretest"
 	"private-messenger/server/internal/serviceauth"
@@ -129,7 +128,7 @@ func (w *svcWorld) exec(query string, args ...interface{}) {
 type svcBot struct {
 	accountID, deviceID string
 	username            string
-	priv                ed25519.PrivateKey
+	priv                devicesig.Signer
 	keyPackage          []byte
 	code                string
 }
@@ -172,10 +171,8 @@ func (w *svcWorld) enrolBotFor(ownerToken, username string, genesis bool) svcBot
 	w.expect(reserved, http.StatusCreated, "")
 	var reservation testEnrollment
 	w.decode(reserved, &reservation)
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		w.t.Fatal(err)
-	}
+	priv := newTestDeviceSigner(w.t)
+	pub := priv.PublicKey()
 	reservation.SigningKey, reservation.PrivateKey = pub, priv
 	keyPackage := mlswiretest.KeyPackage()
 	body := map[string]interface{}{
@@ -243,7 +240,7 @@ func (b svcBot) sign(t *testing.T, c svcChallenge, accountID, deviceID string) [
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ed25519.Sign(b.priv, message)
+	return b.priv.Sign(message)
 }
 
 func (w *svcWorld) redeem(c svcChallenge, deviceID string, signature []byte, scopes ...string) svcResponse {
@@ -875,12 +872,12 @@ func TestServiceRegistrationStoresTheGenesisDeviceList(t *testing.T) {
 	w.expect(reserved, http.StatusCreated, "")
 	var reservation testEnrollment
 	w.decode(reserved, &reservation)
-	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
-	reservation.SigningKey, reservation.PrivateKey = pub, priv
+	priv := newTestDeviceSigner(t)
+	reservation.SigningKey, reservation.PrivateKey = priv.PublicKey(), priv
 	body := map[string]interface{}{"enrollment_code": code.EnrollmentCode, "device_name": "host", "device_key_package": mlswiretest.KeyPackage()}
 	addEnrollmentProof(body, reservation)
-	otherPub, otherPriv, _ := ed25519.GenerateKey(rand.Reader)
-	stranger := dlActor{deviceID: reservation.DeviceID, accountID: reservation.AccountID, pub: otherPub, priv: otherPriv}
+	other := newTestDeviceSigner(t)
+	stranger := dlActor{deviceID: reservation.DeviceID, accountID: reservation.AccountID, pub: other.PublicKey(), priv: other}
 	body["device_list"] = dlSign(dlBodyAfter(reservation.AccountID, nil, t, devicelist.ChangeGenesis, []devicelist.Entry{stranger.entry()}, nil), stranger)
 	w.expect(w.do(http.MethodPost, "/api/v1/service/register", "", body), http.StatusBadRequest, "invalid_device_list")
 	var accounts int

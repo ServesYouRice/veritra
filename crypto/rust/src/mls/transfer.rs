@@ -493,7 +493,7 @@ impl MlsDevice {
         origin: &[u8],
         source_random: &[u8; 32],
     ) -> Result<[u8; 32], MlsError> {
-        let key: [u8; 32] = self
+        let key: [u8; crate::device_sig::PUBLIC_KEY_BYTES] = self
             .signing_public_key()
             .try_into()
             .map_err(|_| MlsError::InvalidState)?;

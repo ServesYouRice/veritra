@@ -161,16 +161,13 @@ fn key_packages_and_creators_advertise_the_role_extension() {
             ExtensionType::Unknown(crate::b6::CALL_EXTENSION_TYPE),
         ]
     );
-    // Everything else stays OpenMLS 0.9's default, which OpenMLS 0.10 no
+    // The rest is set explicitly, since OpenMLS 0.10 no
     // longer fills in by itself (`Capabilities::default()` is now empty).
     assert_eq!(capabilities.versions(), &[ProtocolVersion::Mls10]);
     assert_eq!(
         capabilities.ciphersuites(),
-        &[
-            Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519.into(),
-            Ciphersuite::MLS_128_DHKEMP256_AES128GCM_SHA256_P256.into(),
-            Ciphersuite::MLS_128_DHKEMX25519_CHACHA20POLY1305_SHA256_Ed25519.into(),
-        ]
+        // D145: only the one post-quantum suite.
+        &[crate::mls::CIPHERSUITE.into()]
     );
     assert!(capabilities.proposals().is_empty());
     assert_eq!(capabilities.credentials(), &[CredentialType::Basic]);
@@ -878,12 +875,12 @@ fn review_and_state_encodings_are_exact() {
         committer: LeafPair {
             account_id: b"a".to_vec(),
             device_id: b"d".to_vec(),
-            signing_key: vec![0xAA; 32],
+            signing_key: vec![0xAA; crate::device_sig::PUBLIC_KEY_BYTES],
         },
         added: vec![LeafPair {
             account_id: b"b".to_vec(),
             device_id: b"e".to_vec(),
-            signing_key: vec![0xBB; 32],
+            signing_key: vec![0xBB; crate::device_sig::PUBLIC_KEY_BYTES],
         }],
         roster_before: vec![b"a".to_vec()],
         roster_after: vec![b"a".to_vec(), b"b".to_vec()],
@@ -892,21 +889,26 @@ fn review_and_state_encodings_are_exact() {
         proven: vec![LeafPair {
             account_id: b"c".to_vec(),
             device_id: b"f".to_vec(),
-            signing_key: vec![0xCC; 32],
+            signing_key: vec![0xCC; crate::device_sig::PUBLIC_KEY_BYTES],
         }],
     };
-    let mut expected = vec![2, 2 | 8 | 32, 1, 2, 3, 4, 5, 6, 7, 8];
+    // Format 3 (D145): 2592-byte ML-DSA-87 signing keys.
+    let mut expected = vec![3, 2 | 8 | 32, 1, 2, 3, 4, 5, 6, 7, 8];
     expected.extend_from_slice(&[0, 1, b'a', 0, 1, b'd']);
-    expected.extend_from_slice(&[0xAA; 32]);
+    expected.extend_from_slice(&[0xAA; crate::device_sig::PUBLIC_KEY_BYTES]);
     expected.extend_from_slice(&[0, 1, 0, 1, b'b', 0, 1, b'e']);
-    expected.extend_from_slice(&[0xBB; 32]);
+    expected.extend_from_slice(&[0xBB; crate::device_sig::PUBLIC_KEY_BYTES]);
     expected.extend_from_slice(&[0, 1, 0, 1, b'a']);
     expected.extend_from_slice(&[0, 2, 0, 1, b'a', 0, 1, b'b']);
     expected.extend_from_slice(&[0, 0, 0, 0]);
     expected.extend_from_slice(&[0, 0, 0, 2, b'R', b'R']);
     expected.extend_from_slice(&[0, 1, 0, 1, b'c', 0, 1, b'f']);
-    expected.extend_from_slice(&[0xCC; 32]);
+    expected.extend_from_slice(&[0xCC; crate::device_sig::PUBLIC_KEY_BYTES]);
     assert_eq!(review.encode().unwrap(), expected);
+    // A 32-byte (Ed25519-sized) key is not encodable.
+    let mut classical = review;
+    classical.committer.signing_key = vec![0xAA; 32];
+    assert!(classical.encode().is_err());
 
     assert_eq!(
         encode_role_state(Some(b"X"), &[b"a".to_vec()]).unwrap(),

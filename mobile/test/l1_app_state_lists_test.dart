@@ -11,6 +11,7 @@ import 'package:private_messenger/core/app_state.dart';
 import 'package:private_messenger/core/device_lists.dart';
 import 'package:private_messenger/core/models.dart';
 import 'package:private_messenger/features/chat/approval_hold_banners.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:private_messenger/crypto/native_crypto_service.dart';
 import 'package:private_messenger/crypto/mls_commit_bundle.dart';
@@ -235,9 +236,10 @@ void main() {
   );
 
   // Condition A: with the server's sealed switch off, every version this
-  // device signs alone is L1 format 1, byte for byte the earlier format
-  // (main's servers and apps refuse format 2); change 7 adds the key later.
-  test('with sealed sending off, the setup genesis is format 1', () async {
+  // device signs alone lists no franking key (before D145 that was format
+  // 1; format 3 always carries the section); change 7 adds the key later.
+  test('with sealed sending off, the setup genesis lists no franking key',
+      () async {
     final api = _ListApi(bindings);
     final crypto = NativeCryptoService(
       bindings: bindings,
@@ -247,7 +249,7 @@ void main() {
     addTearDown(state.dispose);
     await state.createOwner(_origin, 'owner', 'password', 'setup');
     expect(api.chain, hasLength(1));
-    await _expectFormat1(crypto, api.chain);
+    await _expectNoFrankKeys(crypto, api.chain);
   }, skip: skip);
 
   test('setup carries a genesis that names this device with its key', () async {
@@ -629,8 +631,8 @@ void main() {
     );
     var chain = bindings.checkDeviceListChain(idBytes(_account), api.chain);
     expect(chain.head.change, DeviceListChange.migrationGenesis);
-    // Condition A: the switch is off, so no franking key and format 1.
-    await _expectFormat1(crypto, api.chain);
+    // Condition A: the switch is off, so no franking key (an empty format-3 section).
+    await _expectNoFrankKeys(crypto, api.chain);
     expect(
       chain.head.entries.map((e) => utf8.decode(e.deviceId)),
       unorderedEquals([_own, 'dev_phone']),
@@ -1030,8 +1032,8 @@ void main() {
     expect(head.change, DeviceListChange.recovery);
     expect(head.entries.single.deviceId, idBytes('dev_rec'));
     expect(head.entries.single.signingKey, await crypto.currentSigningKey());
-    // Condition A: the switch is off, so no franking key and format 1.
-    await _expectFormat1(crypto, api.chain);
+    // Condition A: the switch is off, so no franking key (an empty format-3 section).
+    await _expectNoFrankKeys(crypto, api.chain);
     expect(state.recoveryListNeedsRetype, isFalse);
     expect(
       await crypto.localStore.loadSetting('l1.recovery_list_statement'),
@@ -1055,7 +1057,7 @@ void main() {
         head.frankKeyOf(idBytes('dev_rec')),
         await crypto.currentFrankKey(),
       );
-      expect(api.chain.last[4], 2);
+      expect(api.chain.last[4], 3); // L1 format 3 (D145)
     },
     skip: skip,
   );
@@ -1063,7 +1065,8 @@ void main() {
   for (final sealedOn in [false, true]) {
     test(
         'held-seed recovery with sealed sending '
-        '${sealedOn ? 'on lists its own key' : 'off is format 1'}', () async {
+        '${sealedOn ? 'on lists its own key' : 'off lists no franking key'}',
+        () async {
       final (:api, :key, other: _, chained: _) = await ownerWithRecoveryKey();
       final (:state, :crypto) = await recovered(api, heldKey: key);
       api.sealedSwitch = sealedOn;
@@ -1079,9 +1082,9 @@ void main() {
           head.frankKeyOf(idBytes('dev_rec')),
           await crypto.currentFrankKey(),
         );
-        expect(api.chain.last[4], 2);
+        expect(api.chain.last[4], 3); // L1 format 3 (D145)
       } else {
-        await _expectFormat1(crypto, api.chain);
+        await _expectNoFrankKeys(crypto, api.chain);
       }
     }, skip: skip);
   }
@@ -1285,7 +1288,7 @@ void main() {
         conversationId: conversation,
         accountId: utf8.encode(account),
         deviceId: utf8.encode(device),
-        signingKey: Uint8List(32)..[0] = device.length,
+        signingKey: Uint8List(deviceSigningKeyBytes)..[0] = device.length,
         verdict: verdict,
         updatedAt: 1,
       );
@@ -1632,7 +1635,7 @@ Future<void> _addSignedPhone(
       accountId: _account,
       deviceId: 'dev_phone',
       keyPackage: phone.createKeyPackage(),
-      ciphersuite: 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519',
+      ciphersuite: 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
       expiresAt: DateTime.now().add(const Duration(days: 1)),
     );
   } finally {
@@ -1640,17 +1643,19 @@ Future<void> _addSignedPhone(
   }
 }
 
-/// Condition A: the last statement of [chain] is L1 format 1 with no
-/// franking key. A genesis is also checked to be byte for byte the format-1
-/// encoding of the same content: re-signed from its parsed body, Ed25519
-/// gives the same bytes only if the body is the same.
-Future<void> _expectFormat1(
+/// Condition A: the last statement of [chain] has an empty franking
+/// section. Format 3 (D145) is the only L1 format and always carries the
+/// section; before D145 this was format 1. A genesis is also checked to be
+/// byte for byte the encoding of the same content: re-signed from its parsed
+/// body, deterministic ML-DSA-87 gives the same bytes only if the body is the
+/// same.
+Future<void> _expectNoFrankKeys(
   NativeCryptoService crypto,
   List<Uint8List> chain,
 ) async {
   final statement = chain.last;
   expect(utf8.decode(statement.sublist(0, 4)), 'VDL1');
-  expect(statement[4], 1, reason: 'L1 format byte');
+  expect(statement[4], 3, reason: 'L1 format byte');
   final head =
       crypto.bindings.checkDeviceListChain(idBytes(_account), chain).head;
   expect(head.frankKeys, isEmpty);
@@ -2183,7 +2188,7 @@ Future<Uint8List> _signDeviceAdd(
       accountId: _account,
       deviceId: deviceId,
       keyPackage: device.createKeyPackage(),
-      ciphersuite: 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519',
+      ciphersuite: 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
       expiresAt: DateTime.now().add(const Duration(days: 1)),
     );
     final head =

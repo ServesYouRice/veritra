@@ -9,15 +9,16 @@ import (
 	"testing"
 )
 
-// These tests run the production parse and check over the format-2 vector of
-// L2-3, testing/vectors/l1-device-list-v2.json (made by the crypto core,
-// crypto/rust/src/l1_v2_tests.rs): franking keys set by genesis, change 7 and
-// recovery and kept by every other change, a format-1 chain moved to format
-// 2, every single-fault refusal with its class, and a chain that gives a
-// removed device's key to another device (refused through
-// History.SeenFrankKeyElsewhere, as the store fills it).
+// These tests run the production parse and check over the franking-key
+// vector of L2-3 in format 3 (D145), testing/vectors/l1-device-list-frank-v3.json
+// (made by the crypto core, crypto/rust/src/l1_frank_tests.rs): franking keys
+// set by genesis, change 7 and recovery and kept by every other change, a
+// chain that starts with no keys, every single-fault refusal with its class
+// (formats 1, 2 and 4 among them), and a chain that gives a removed device's
+// key to another device (refused through History.SeenFrankKeyElsewhere, as
+// the store fills it).
 
-type vectorV2File struct {
+type vectorFrankFile struct {
 	Inputs struct {
 		AccountID string `json:"account_id"`
 	} `json:"inputs"`
@@ -49,13 +50,13 @@ type vectorV2File struct {
 	} `json:"outputs"`
 }
 
-func loadVectorV2(t *testing.T) vectorV2File {
+func loadVectorFrank(t *testing.T) vectorFrankFile {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testing", "vectors", "l1-device-list-v2.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testing", "vectors", "l1-device-list-frank-v3.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var vector vectorV2File
+	var vector vectorFrankFile
 	if err := json.Unmarshal(raw, &vector); err != nil {
 		t.Fatalf("parse vector: %v", err)
 	}
@@ -117,8 +118,8 @@ func runChain(t *testing.T, account string, statements []string) (*Statement, er
 	return head, nil
 }
 
-func TestVectorV2ChainsAreAccepted(t *testing.T) {
-	vector := loadVectorV2(t)
+func TestVectorFrankChainsAreAccepted(t *testing.T) {
+	vector := loadVectorFrank(t)
 	if len(vector.Outputs.Chains) < 3 {
 		t.Fatal("the vector must keep its chains")
 	}
@@ -148,8 +149,8 @@ func TestVectorV2ChainsAreAccepted(t *testing.T) {
 	}
 }
 
-func TestVectorV2RefusalsKeepTheirClass(t *testing.T) {
-	vector := loadVectorV2(t)
+func TestVectorFrankRefusalsKeepTheirClass(t *testing.T) {
+	vector := loadVectorFrank(t)
 	if len(vector.Outputs.Refused) < 30 {
 		t.Fatal("the vector must keep its coverage")
 	}
@@ -182,8 +183,8 @@ func TestVectorV2RefusalsKeepTheirClass(t *testing.T) {
 	}
 }
 
-func TestVectorV2ReusedFrankKeyIsRefused(t *testing.T) {
-	vector := loadVectorV2(t)
+func TestVectorFrankReusedFrankKeyIsRefused(t *testing.T) {
+	vector := loadVectorFrank(t)
 	if len(vector.Outputs.RefusedChains) == 0 {
 		t.Fatal("the vector has no refused chains")
 	}

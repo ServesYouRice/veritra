@@ -48,6 +48,8 @@ const MAX_ORIGIN: usize = 2048;
 pub(crate) const MAX_HEADER: usize = 416;
 /// The most a header peek reads.
 pub(crate) const MAX_PEEK_BYTES: usize = MAX_HEADER;
+/// The largest handoff. The largest one sealed is about 5.6 KB since D145
+/// (a 4627-byte ML-DSA-87 signature and an HPKE ciphertext under 900 bytes).
 const MAX_HANDOFF: usize = 8 * 1024;
 const HANDOFF_MAGIC: &[u8; 4] = b"VHH1";
 const BUNDLE_CONTEXT: &[u8] = b"veritra-history-v1";
@@ -691,9 +693,10 @@ pub(crate) struct TransferContext<'a> {
     pub link_id: &'a [u8],
     pub account_id: &'a [u8],
     pub source_device_id: &'a [u8],
-    pub source_signing_key: &'a [u8; 32],
+    /// The ML-DSA-87 MLS signature keys (D145).
+    pub source_signing_key: &'a [u8; crate::device_sig::PUBLIC_KEY_BYTES],
     pub recipient_device_id: &'a [u8],
-    pub recipient_signing_key: &'a [u8; 32],
+    pub recipient_signing_key: &'a [u8; crate::device_sig::PUBLIC_KEY_BYTES],
     pub transfer_public_key: &'a [u8; 32],
     pub transcript_hash: &'a [u8; 32],
 }
@@ -854,7 +857,7 @@ pub(crate) fn seal_handoff(
     payload: &HandoffPayload,
 ) -> Result<Vec<u8>, HistoryError> {
     if signer.public() != context.source_signing_key
-        || signer.signature_scheme() != SignatureScheme::ED25519
+        || signer.signature_scheme() != SignatureScheme::MLDSA87
     {
         return Err(HistoryError::InvalidInput);
     }
@@ -880,7 +883,9 @@ pub(crate) fn seal_handoff(
     let signature = signer
         .sign(&signature_message(context.transcript_hash, &encrypted)?)
         .map_err(|_| HistoryError::Crypto)?;
-    if encrypted.kem_output.as_slice().len() != 32 || signature.len() != 64 {
+    if encrypted.kem_output.as_slice().len() != 32
+        || signature.len() != crate::device_sig::SIGNATURE_BYTES
+    {
         return Err(HistoryError::Crypto);
     }
     let mut bytes = HANDOFF_MAGIC.to_vec();
@@ -910,8 +915,12 @@ pub(crate) fn open_handoff(
     }
     let enc = reader.lp(32)?;
     let ciphertext = reader.lp(MAX_HANDOFF)?;
-    let signature = reader.lp(64)?;
-    if enc.len() != 32 || signature.len() != 64 || ciphertext.len() < 16 || !reader.finished() {
+    let signature = reader.lp(crate::device_sig::SIGNATURE_BYTES)?;
+    if enc.len() != 32
+        || signature.len() != crate::device_sig::SIGNATURE_BYTES
+        || ciphertext.len() < 16
+        || !reader.finished()
+    {
         return Err(HistoryError::InvalidInput);
     }
     let encrypted = HpkeCiphertext {
@@ -921,7 +930,7 @@ pub(crate) fn open_handoff(
     provider
         .crypto()
         .verify_signature(
-            SignatureScheme::ED25519,
+            SignatureScheme::MLDSA87,
             &signature_message(context.transcript_hash, &encrypted)?,
             context.source_signing_key,
             signature,
@@ -1236,13 +1245,13 @@ mod tests {
         signer: SignatureKeyPair,
         transfer: TransferKeyPair,
         public: [u8; 32],
-        source_signing: [u8; 32],
+        source_signing: [u8; crate::device_sig::PUBLIC_KEY_BYTES],
     }
 
     impl Fixture {
         fn new() -> Self {
             let provider = OpenMlsRustCrypto::default();
-            let signer = SignatureKeyPair::new(SignatureScheme::ED25519).unwrap();
+            let signer = SignatureKeyPair::new(SignatureScheme::MLDSA87).unwrap();
             let transfer = TransferKeyPair::fresh(&provider).unwrap();
             let public = transfer.public_key().try_into().unwrap();
             let source_signing = signer.public().try_into().unwrap();
@@ -1262,7 +1271,7 @@ mod tests {
                 source_device_id: b"dev_old",
                 source_signing_key: &self.source_signing,
                 recipient_device_id: b"dev_new",
-                recipient_signing_key: &[2; 32],
+                recipient_signing_key: &[2; crate::device_sig::PUBLIC_KEY_BYTES],
                 transfer_public_key: &self.public,
                 transcript_hash: &[3; 32],
             }
@@ -1326,15 +1335,18 @@ mod tests {
             &sealed
         )
         .is_err());
-        let wrong_signer = SignatureKeyPair::new(SignatureScheme::ED25519).unwrap();
-        assert!(seal_handoff(
-            &fixture.provider,
-            &wrong_signer,
-            &fixture.context(),
-            &[7; 32],
-            &payload
-        )
-        .is_err());
+        // Another ML-DSA-87 key, and a classical key, are both refused.
+        for scheme in [SignatureScheme::MLDSA87, SignatureScheme::ED25519] {
+            let wrong_signer = SignatureKeyPair::new(scheme).unwrap();
+            assert!(seal_handoff(
+                &fixture.provider,
+                &wrong_signer,
+                &fixture.context(),
+                &[7; 32],
+                &payload
+            )
+            .is_err());
+        }
     }
 
     #[test]
@@ -1351,14 +1363,15 @@ mod tests {
         for field in 0..9 {
             let mut changed = fixture.context();
             let wrong = [8u8; 32];
+            let wrong_key = [8u8; crate::device_sig::PUBLIC_KEY_BYTES];
             match field {
                 0 => changed.server_origin = b"https://other.test",
                 1 => changed.link_id = b"other",
                 2 => changed.account_id = b"other",
                 3 => changed.source_device_id = b"other",
-                4 => changed.source_signing_key = &wrong,
+                4 => changed.source_signing_key = &wrong_key,
                 5 => changed.recipient_device_id = b"other",
-                6 => changed.recipient_signing_key = &wrong,
+                6 => changed.recipient_signing_key = &wrong_key,
                 7 => changed.transfer_public_key = &wrong,
                 _ => changed.transcript_hash = &wrong,
             }

@@ -73,12 +73,30 @@ class ApiClient {
   /// A profile record is 4 KiB or 256 KiB plus 28 bytes of overhead.
   static const maxProfileBlobBytes = 256 * 1024 + 64;
 
-  /// Cap for replies that carry ciphertext. One item always fits: an MLS
-  /// payload is at most 4 MiB (about 5.6 MB as base64) and a message
-  /// envelope at most 1 MiB. Paged ciphertext lists that exceed it are
-  /// re-requested with a smaller limit, so a page of large items never
-  /// turns into a retry loop.
+  /// Cap for replies that carry ciphertext other than MLS handshakes. One
+  /// item always fits: a message envelope is at most 1 MiB. Paged ciphertext
+  /// lists that exceed it are re-requested with a smaller limit, so a page
+  /// of large items never turns into a retry loop.
   static const _maxCiphertextResponseBytes = 16 * 1024 * 1024;
+
+  /// Cap for replies that carry an MLS commit or Welcome. One always fits:
+  /// a handshake is at most `maxMlsHandshakeBytes`, 16 MiB since D145
+  /// (22,369,624 bytes as base64; it was 4 MiB), and the rest of the row is
+  /// under 1 KiB. Pages of them shrink like other ciphertext pages.
+  static const _maxMlsResponseBytes = 24 * 1024 * 1024;
+
+  /// Cap for the C7 former-member key list: up to 5000 rows (the server's
+  /// formerMemberKeyLimit), each a 2592-byte ML-DSA-87 key since D145
+  /// (3456 bytes as base64) plus two ids and a flag, so at most about
+  /// 18.5 MB; it was under 1 MB with 32-byte keys.
+  static const _maxFormerMemberKeysResponseBytes = 24 * 1024 * 1024;
+
+  /// Most devices one key package claim names. A post-quantum key package
+  /// is 16 KiB (D145; the server takes up to 48 KiB), so a claim reply is
+  /// read up to [_maxCiphertextResponseBytes]: 200 packages at the server's
+  /// 48 KiB maximum are 13.1 MB as base64. Longer lists are claimed in
+  /// chunks of this size.
+  static const _maxClaimDevices = 200;
 
   /// The largest page the server serves; it replaces a larger limit with its
   /// default of 100, which would make a "short page" look like the end.
@@ -953,6 +971,10 @@ class ApiClient {
         '/api/v1/accounts/${Uri.encodeComponent(accountId)}/device-list'
             '?after=$after',
         token: token,
+        // A page holds up to 64 statements (the server's DeviceListPageMax)
+        // of up to `deviceListMaxStatementBytes` (56 KiB since D145), about
+        // 4.8 MB as base64: over the 2 MiB JSON cap, within this one.
+        maxResponseBytes: _maxCiphertextResponseBytes,
       );
       return _decode(() => DeviceListPage.fromJson(json));
     } on ApiException catch (error) {
@@ -2085,6 +2107,7 @@ class ApiClient {
       '/api/v1/conversations/${Uri.encodeComponent(conversationId)}'
           '/former-member-keys',
       token: token,
+      maxResponseBytes: _maxFormerMemberKeysResponseBytes,
     );
     return _decode(
       () => (json['devices'] as List)
@@ -2385,7 +2408,7 @@ class ApiClient {
           for (final keyPackage in keyPackages)
             <String, Object?>{
               'key_package': base64Encode(keyPackage),
-              'ciphersuite': 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519',
+              'ciphersuite': 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
               'expires_at': expiresAt,
             },
         ],
@@ -2416,7 +2439,7 @@ class ApiClient {
           'revocation_device_id': revocationDeviceId,
       },
       // The reply echoes the stored message, payload included.
-      maxResponseBytes: _maxCiphertextResponseBytes,
+      maxResponseBytes: _maxMlsResponseBytes,
     );
     return _decode(() => MlsMessage.fromJson(_object(json, 'mls_message')));
   }
@@ -2426,7 +2449,7 @@ class ApiClient {
       'GET',
       '/api/v1/mls/messages/${Uri.encodeComponent(messageId)}',
       token: token,
-      maxResponseBytes: _maxCiphertextResponseBytes,
+      maxResponseBytes: _maxMlsResponseBytes,
     );
     return _decode(() => MlsMessage.fromJson(_object(json, 'mls_message')));
   }
@@ -2446,6 +2469,12 @@ class ApiClient {
           '/mls/commits',
       token: token,
       body: bundle.toRequestJson(idempotencyKey),
+      // The reply echoes the stored commit (`mls_message`), which is up to
+      // `maxMlsHandshakeBytes` since D145: a 100-leaf bulk add is already
+      // 1.6 MB, over the 2 MiB JSON cap as base64. A retry of the same
+      // idempotent submission gets the same reply, so a lower cap would
+      // turn a stored commit into a failure that never clears.
+      maxResponseBytes: _maxMlsResponseBytes,
     );
     return _decode(() => (json['epoch'] as num).toInt());
   }
@@ -2476,18 +2505,20 @@ class ApiClient {
     String conversationId,
     List<String> deviceIds,
   ) async {
-    final json = await _jsonRequest(
-      'POST',
-      '/api/v1/conversations/${Uri.encodeComponent(conversationId)}'
-          '/key-packages/claim',
-      token: token,
-      body: <String, Object?>{'device_ids': deviceIds},
-    );
-    return _rows(
-      json,
-      'key_packages',
-      DeviceKeyPackage.fromJson,
-    ).toList(growable: false);
+    final claimed = <DeviceKeyPackage>[];
+    for (var start = 0; start < deviceIds.length; start += _maxClaimDevices) {
+      final end = min(start + _maxClaimDevices, deviceIds.length);
+      final json = await _jsonRequest(
+        'POST',
+        '/api/v1/conversations/${Uri.encodeComponent(conversationId)}'
+            '/key-packages/claim',
+        token: token,
+        body: <String, Object?>{'device_ids': deviceIds.sublist(start, end)},
+        maxResponseBytes: _maxCiphertextResponseBytes,
+      );
+      claimed.addAll(_rows(json, 'key_packages', DeviceKeyPackage.fromJson));
+    }
+    return claimed.toList(growable: false);
   }
 
   Future<List<MlsMessage>> mlsMessages(
@@ -2507,7 +2538,7 @@ class ApiClient {
           },
         ).toString(),
         token: token,
-        maxResponseBytes: _maxCiphertextResponseBytes,
+        maxResponseBytes: _maxMlsResponseBytes,
       ),
     );
     return _rows(

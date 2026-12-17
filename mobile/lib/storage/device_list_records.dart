@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import '../crypto/mls_limits.dart';
+
 // Plain records for the L1 approved-device list tables (local schema 26).
 // See `device_list_sql.dart` and docs/designs/L1-approved-device-list.md.
 
@@ -222,7 +224,7 @@ class ApprovalLeaf {
       accountId.length <= 128 &&
       deviceId.isNotEmpty &&
       deviceId.length <= 128 &&
-      signingKey.length == 32;
+      signingKey.length == deviceSigningKeyBytes;
 
   bool sameLeaf(List<int> account, List<int> device) =>
       _same(accountId, account) && _same(deviceId, device);

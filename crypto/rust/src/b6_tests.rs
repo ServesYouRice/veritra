@@ -2,15 +2,15 @@ use super::*;
 use crate::c7::{
     signing_input, verify, SIGN_DOMAINS, SIGN_DOMAIN_HISTORY, SIGN_DOMAIN_INVITE, SIGN_DOMAIN_POST,
 };
-use ed25519_dalek::{Signer, SigningKey};
+use openmls_traits::signatures::Signer as _;
 use serde_json::{json, Value};
 
-/// `testing/vectors/b6-media-v1.json`: known answers for the B6 key schedule
-/// and the join signature. Rust, Go (`server/internal/b6vector`) check it.
+/// `testing/vectors/b6-media-v2.json`: known answers for the B6 key schedule
+/// and the join signature (v2, D145: an ML-DSA-87 join signature). Rust, Go (`server/internal/b6vector`) check it.
 /// The exporter secret `E` is an input here (OpenMLS cannot start a group
 /// from fixed secrets); `mls.rs` tests tie the real exporter to
 /// `sender_key`.
-const VECTOR: &str = include_str!("../../../testing/vectors/b6-media-v1.json");
+const VECTOR: &str = include_str!("../../../testing/vectors/b6-media-v2.json");
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -33,11 +33,11 @@ fn build() -> Value {
     let expires_at = 1_800_000_060u64;
     let key_package = [0x33u8; 200];
     let seed = [0x44u8; 32];
-    let signing = SigningKey::from_bytes(&seed);
+    let signing = crate::device_sig::signer_from_seed(&seed);
     let message = join_message(&group_id, &nonce, expires_at, &key_package).unwrap();
     let signature = signing
         .sign(&signing_input(SIGN_DOMAIN_JOIN, &message).unwrap())
-        .to_bytes();
+        .unwrap();
     let keys: Vec<Value> = [(0u32, 0u8), (0, 1), (1, 0), (1, 2), (7, 3), (0xffff, 0)]
         .iter()
         .map(|(leaf, stream)| {
@@ -46,8 +46,8 @@ fn build() -> Value {
         })
         .collect();
     json!({
-        "version": 1,
-        "description": "B6 media keys and join signature (docs/designs/B6-group-calls.md, ABI 22). E is an input; the real exporter is tied to it in crypto/rust/src/mls.rs tests. Regenerate: cargo test --lib b6::tests::print_vector -- --ignored --nocapture.",
+        "version": 2,
+        "description": "B6 media keys and join signature (docs/designs/B6-group-calls.md, ABI 22; v2, D145 and ABI 29: the join seed is an ML-DSA-87 seed and the join signature is deterministic ML-DSA-87). E is an input; the real exporter is tied to it in crypto/rust/src/mls.rs tests. Regenerate: cargo test --lib b6::tests::print_vector -- --ignored --nocapture.",
         "inputs": {
             "exporter_label": EXPORTER_LABEL,
             "sender_salt": String::from_utf8_lossy(SENDER_SALT),
@@ -64,7 +64,7 @@ fn build() -> Value {
         "outputs": {
             "exporter_context_hex": hex(&exporter_context(call_id, 3).unwrap()),
             "keys": keys,
-            "join_public_key_hex": hex(signing.verifying_key().as_bytes()),
+            "join_public_key_hex": hex(signing.public()),
             "join_message_hex": hex(&message),
             "join_signature_hex": hex(&signature)
         }
@@ -116,11 +116,11 @@ fn context_binds_call_and_epoch() {
 #[test]
 fn join_signature_is_its_own_domain() {
     let message = join_message(&[1; 32], &[2; 16], 99, &[3; 100]).unwrap();
-    let signing = SigningKey::from_bytes(&[9; 32]);
-    let public = signing.verifying_key().to_bytes();
+    let signing = crate::device_sig::signer_from_seed(&[9; 32]);
+    let public = signing.public().to_vec();
     let signature = signing
         .sign(&signing_input(SIGN_DOMAIN_JOIN, &message).unwrap())
-        .to_bytes();
+        .unwrap();
     assert!(verify(SIGN_DOMAIN_JOIN, &public, &message, &signature).unwrap());
     for other in [SIGN_DOMAIN_POST, SIGN_DOMAIN_HISTORY, SIGN_DOMAIN_INVITE] {
         assert!(!verify(other, &public, &message, &signature).unwrap());

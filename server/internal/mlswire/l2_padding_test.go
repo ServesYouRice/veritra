@@ -91,7 +91,7 @@ func TestValidateKeyPackageAcceptsAnL2PaddedPackage(t *testing.T) {
 	if err := mlswire.ValidateKeyPackage(kp); err != nil {
 		t.Fatalf("padded key package rejected: %v", err)
 	}
-	if key, err := mlswire.LeafSignatureKey(kp); err != nil || len(key) != 32 {
+	if key, err := mlswire.LeafSignatureKey(kp); err != nil || len(key) != mlswire.SignaturePublicKeyBytes {
 		t.Fatalf("leaf key of padded package: %x, %v", key, err)
 	}
 	// Drop one zero byte from the pad without fixing its length prefix.

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/domain"
 )
 
@@ -40,8 +41,10 @@ const (
 	maxListedJoinRequests        = 200
 	maxListedOwnRequests         = 50
 	maxMembershipInviteUses      = 1000
-	signingKeyLength             = 32
-	inviteSignatureLength        = 64
+	// The creating device's credential key and its signature over the
+	// binding: ML-DSA-87 since D145.
+	signingKeyLength      = devicesig.PublicKeySize
+	inviteSignatureLength = devicesig.SignatureSize
 )
 
 // MembershipTarget names a group (a conversation of kind group) or a community.

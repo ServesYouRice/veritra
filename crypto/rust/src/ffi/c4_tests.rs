@@ -184,7 +184,11 @@ impl<'a> Reader<'a> {
         }
     }
     fn pair(&mut self) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
-        (self.lp(), self.lp(), self.take(32).to_vec())
+        (
+            self.lp(),
+            self.lp(),
+            self.take(crate::device_sig::PUBLIC_KEY_BYTES).to_vec(),
+        )
     }
 }
 
@@ -234,7 +238,7 @@ unsafe fn stage_incoming(handle: *mut PmCryptoHandle, commit: &[u8]) -> Result<R
     }
     let bytes = unsafe { take(out) };
     let mut reader = Reader(&bytes);
-    assert_eq!(reader.u8(), 2);
+    assert_eq!(reader.u8(), 3);
     let flags = reader.u8();
     let epoch = reader.u64();
     let committer = reader.pair();
@@ -466,7 +470,15 @@ fn a_refused_commit_is_discarded_and_the_one_shot_call_refuses_it() {
         unsafe {
             stage_with_roles(
                 alice,
-                &changes(&[(&bob_kp, b"acct_bob", b"dev_bob", &[0xEE; 32])], &[]),
+                &changes(
+                    &[(
+                        &bob_kp,
+                        b"acct_bob",
+                        b"dev_bob",
+                        &[0xEE; crate::device_sig::PUBLIC_KEY_BYTES],
+                    )],
+                    &[],
+                ),
                 b"r1",
             )
         }
@@ -701,12 +713,20 @@ fn a_leave_statement_travels_in_the_commit_through_the_abi() {
     join(carol, &add.welcome);
 
     let statement = sign_leave(carol).unwrap();
-    assert_eq!(statement.len(), 70);
-    let mut proofs = b"VCL1\x01".to_vec();
+    assert_eq!(statement.len(), crate::mls::leave_proof::STATEMENT_BYTES);
+    let mut proofs = b"VCL2\x01".to_vec();
     proofs.extend_from_slice(&statement);
     let removal = changes(&[], &[(b"acct_carol", b"dev_carol")]);
     // A malformed list or none at all is refused; nothing is staged.
-    for bad in [&b""[..], b"VCL1\x00", &proofs[..proofs.len() - 1]] {
+    // Format 1 (Ed25519 statements) is refused too.
+    let mut classical = b"VCL1\x01".to_vec();
+    classical.extend_from_slice(&statement);
+    for bad in [
+        &b""[..],
+        b"VCL2\x00",
+        &proofs[..proofs.len() - 1],
+        &classical,
+    ] {
         assert_eq!(
             unsafe { stage_proven(bob, &removal, b"", bad) }.err(),
             Some(PM_CRYPTO_INVALID_ARGUMENT)

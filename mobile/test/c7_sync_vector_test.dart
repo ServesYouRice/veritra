@@ -13,13 +13,13 @@ import 'package:private_messenger/crypto/sha256.dart';
 
 import 'native_test_env.dart';
 
-/// testing/vectors/c7-sync-v1.json: one whole `history_sync` as sent, made
-/// by testing/vectors/c7-sync-v1.py. A live member opens it the way sync
+/// testing/vectors/c7-sync-v2.json: one whole `history_sync` as sent, made
+/// by testing/vectors/c7-sync-v2.py. A live member opens it the way sync
 /// does (`c7OpenLiveParts`, then body0's VAP1, then `c7OpenSlots`); Rust and
 /// Go check the same file. A missing vector fails; it never skips.
 void main() {
   final vector =
-      jsonDecode(File('../testing/vectors/c7-sync-v1.json').readAsStringSync())
+      jsonDecode(File('../testing/vectors/c7-sync-v2.json').readAsStringSync())
           as Map<String, dynamic>;
   final inputs = vector['inputs'] as Map<String, dynamic>;
   final outputs = vector['outputs'] as Map<String, dynamic>;
@@ -46,7 +46,8 @@ void main() {
     final n = channels.length;
     expect(sealed.length, c7HistorySyncBodyLength(n));
     expect(c7HistorySyncChannelCount(sealed.length), n);
-    expect(c7Body0PaddedLength(n) + 124, outputs['body0_sealed_length']);
+    // Framing 32 + 12 + 16 + a 4627-byte ML-DSA-87 signature (D145).
+    expect(c7Body0PaddedLength(n) + 4687, outputs['body0_sealed_length']);
     expect(toHex(sha256(sealed)), outputs['sealed_body_sha256_hex']);
     expect(c7SortedChannels(channels.map((c) => c['channel_id'] as String)), [
       for (final c in channels) c['channel_id'],

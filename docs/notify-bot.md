@@ -191,8 +191,6 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
   After a compromise, always re-enrol, which makes a new service account,
   and remove the old bot from the group (`docs/crypto.md`, "M6 service
   sign-in signer").
-- **The server's key check is not strict.** The server checks service
-  sign-in with Go's non-strict Ed25519.
 - **Role changes are not judged.** The bot does not judge C4 role changes
   in the commits it applies (D141). It acts on no roles.
 

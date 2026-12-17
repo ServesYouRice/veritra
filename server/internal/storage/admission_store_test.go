@@ -67,7 +67,7 @@ func claimLink(t *testing.T, ctx context.Context, store *Store, link domain.Devi
 		t.Fatal(err)
 	}
 	transcript := bytes.Repeat([]byte{byte(len(name))}, 32)
-	if _, err := store.ClaimDeviceLink(ctx, link.Code, name, []byte(name+"-key-package"), bytes.Repeat([]byte{2}, 32), transcript, bytes.Repeat([]byte{8}, 32), claimTokenHash, auth.HashToken(name+"-secret")); err != nil {
+	if _, err := store.ClaimDeviceLink(ctx, link.Code, name, []byte(name+"-key-package"), testDeviceKey(2), transcript, bytes.Repeat([]byte{8}, 32), claimTokenHash, auth.HashToken(name+"-secret")); err != nil {
 		t.Fatal(err)
 	}
 	return transcript

@@ -3,7 +3,6 @@ package storage
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -21,6 +20,7 @@ import (
 	"private-messenger/server/internal/admission"
 	"private-messenger/server/internal/config"
 	"private-messenger/server/internal/devicelist"
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/domain"
 )
 
@@ -166,7 +166,7 @@ func validV3Name(name string) bool {
 // DeviceLinkV3ProofMessage mirrors the frozen native proof, not JSON ordering.
 // Its domain is raw; only the next eight variable-width fields use u16-BE LP.
 func DeviceLinkV3ProofMessage(input DeviceLinkV3ClaimInput, reservation EnrollmentReservation) ([]byte, error) {
-	if input.ProtocolVersion != DeviceLinkV3Protocol || !ValidDeviceLinkV3Origin(input.ServerOrigin) || !validV3Hash(input.Code) || !validV3Hash(input.ReservationRequestID) || !validV3Name(input.DeviceName) || len(input.DeviceKeyPackage) < 64 || len(input.DeviceKeyPackage) > 48<<10 || len(input.SigningKey) != 32 || len(input.TransferPublicKey) != 32 || len(input.TranscriptHash) != 32 || len(input.ClaimTag) != 32 || !validV3Hash(input.ClaimTokenHash) || !validV3Hash(input.DeviceSecretHash) || !validV3Hash(input.InitialSessionTokenHash) {
+	if input.ProtocolVersion != DeviceLinkV3Protocol || !ValidDeviceLinkV3Origin(input.ServerOrigin) || !validV3Hash(input.Code) || !validV3Hash(input.ReservationRequestID) || !validV3Name(input.DeviceName) || len(input.DeviceKeyPackage) < 64 || len(input.DeviceKeyPackage) > 48<<10 || len(input.SigningKey) != devicesig.PublicKeySize || len(input.TransferPublicKey) != 32 || len(input.TranscriptHash) != 32 || len(input.ClaimTag) != 32 || !validV3Hash(input.ClaimTokenHash) || !validV3Hash(input.DeviceSecretHash) || !validV3Hash(input.InitialSessionTokenHash) {
 		return nil, ErrEnrollmentInvalid
 	}
 	requestID, _ := hex.DecodeString(input.ReservationRequestID)
@@ -268,7 +268,7 @@ func (s *Store) CreateDeviceLinkV3(ctx context.Context, accountID, deviceID, cod
 	defer tx.Rollback()
 	var key []byte
 	err = tx.QueryRowContext(ctx, `SELECT d.signing_key FROM devices d JOIN accounts a ON a.id=d.account_id WHERE d.id=? AND d.account_id=? AND d.revoked_at IS NULL AND a.status='active' AND a.deleted_at IS NULL`, deviceID, accountID).Scan(&key)
-	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(key) != 32) {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && len(key) != devicesig.PublicKeySize) {
 		return DeviceLinkV3{}, ErrUnauthorized
 	}
 	if err != nil {
@@ -383,7 +383,7 @@ func (s *Store) ClaimDeviceLinkV3(ctx context.Context, input DeviceLinkV3ClaimIn
 	}
 	reservation := EnrollmentReservation{ID: link.ID, AccountID: link.AccountID, DeviceID: link.RecipientDeviceID, Challenge: link.challenge}
 	proof, err := DeviceLinkV3ProofMessage(input, reservation)
-	if err != nil || len(input.ChallengeSignature) != ed25519.SignatureSize || !ed25519.Verify(input.SigningKey, proof, input.ChallengeSignature) {
+	if err != nil || len(input.ChallengeSignature) != devicesig.SignatureSize || !devicesig.Verify(input.SigningKey, proof, input.ChallengeSignature) {
 		return DeviceLinkV3{}, ErrEnrollmentInvalid
 	}
 	digest := sha256.Sum256(proof)

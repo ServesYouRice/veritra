@@ -5,17 +5,18 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/calls/room/native_call_group.dart';
 import 'package:private_messenger/calls/room/room_ports.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:private_messenger/storage/device_list_records.dart';
 
 import 'native_test_env.dart';
 
 /// B6 (ABI 22) on the real MLS core: the join message and signature against
-/// testing/vectors/b6-media-v1.json (which Rust and Go check too), and two
+/// testing/vectors/b6-media-v2.json (which Rust and Go check too), and two
 /// devices that really share media keys through a call group.
 void main() {
   final vector =
-      jsonDecode(File('../testing/vectors/b6-media-v1.json').readAsStringSync())
+      jsonDecode(File('../testing/vectors/b6-media-v2.json').readAsStringSync())
           as Map<String, dynamic>;
   final inputs = vector['inputs'] as Map<String, dynamic>;
   final outputs = vector['outputs'] as Map<String, dynamic>;
@@ -158,7 +159,7 @@ void main() {
                     conversationId: 'conv_parent',
                     accountId: leaf.accountId,
                     deviceId: leaf.deviceId,
-                    signingKey: Uint8List(32),
+                    signingKey: Uint8List(deviceSigningKeyBytes),
                     verdict: LeafVerdict.approved,
                     updatedAt: 0,
                   )

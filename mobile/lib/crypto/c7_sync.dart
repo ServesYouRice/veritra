@@ -1,14 +1,14 @@
 // C7 `history_sync` body layout and record signing (docs/designs/
 // C7-channel-history.md decision 5, "history_sync body layout", and
 // decision 3). Pure functions over the ABI 13 primitives: no state, no
-// storage. Vector: testing/vectors/c7-sync-v1.json (Rust, Go and Dart).
+// storage. Vector: testing/vectors/c7-sync-v2.json (Rust, Go and Dart).
 //
 //   sealed_body = body0 | slot_1 | ... | slot_N
 //   body0  = the normal body framing; its VAP1 is the hidden W7 type
 //            history_sync {for_epoch, channels: [[id, base64(key)], ...]},
 //            ids sorted bytewise, padded to exactly P(N)
 //   slot_i = c7_seal(slot_key(key_i, community, id_i, sender, action),
-//                    body aad, head record (512) | generation entry (128))
+//                    body aad, head record (5120) | generation entry (128))
 import 'dart:convert';
 import 'dart:math';
 import 'dart:typed_data';
@@ -65,6 +65,10 @@ C7SyncParts c7BuildHistorySync({
     ...extraChannels,
   ]);
   if (channels.isEmpty) throw ArgumentError('a history_sync names channels');
+  if (channels.length > c7MaxHistorySyncChannels) {
+    throw ArgumentError(
+        'a history_sync names at most $c7MaxHistorySyncChannels channels');
+  }
   final keys = C7Keys(bindings);
   final aad = C7Keys.bodyAad(
     conversationId: conversationId,
@@ -114,7 +118,7 @@ final class C7OpenedSlot {
   final String channelId;
   final Uint8List key;
 
-  /// `head (512) | entry (128)`.
+  /// `head (5120) | entry (128)`.
   final Uint8List plain;
 
   Uint8List get head => Uint8List.sublistView(plain, 0, c7RecordBytes);
@@ -192,7 +196,7 @@ Uint8List? c7TryStoredSlot({
 }) {
   final n = c7HistorySyncChannelCount(sealedBody.length);
   if (n == null) return null;
-  final start = c7Body0PaddedLength(n) + 124;
+  final start = c7Body0PaddedLength(n) + c7BodyFraming;
   final keys = C7Keys(bindings);
   final aad = C7Keys.bodyAad(
     conversationId: conversationId,

@@ -47,7 +47,7 @@ fn signing_key(handle: *mut PmCryptoHandle) -> Vec<u8> {
     unsafe { take(out) }
 }
 
-/// A version 2 change list that only adds `(key package, account, device,
+/// A keyed (version 3) change list that only adds `(key package, account, device,
 /// signing key)`.
 #[allow(clippy::type_complexity)]
 fn adds(adds: &[(&[u8], &[u8], &[u8], &[u8])]) -> Vec<u8> {
@@ -136,7 +136,7 @@ fn has_group(handle: *mut PmCryptoHandle, group: &[u8]) -> bool {
 
 #[test]
 fn a_call_group_is_joined_only_for_its_call_and_keys_come_only_from_it() {
-    assert_eq!(crate::pm_crypto_abi_version(), 28);
+    assert_eq!(crate::pm_crypto_abi_version(), 29);
     let alice = create(b"acct_alice", b"dev_alice");
     let joiners = [
         (b"acct_bob".as_slice(), b"dev_bob".as_slice()),

@@ -1357,6 +1357,12 @@ class AppState extends ChangeNotifier
   @visibleForTesting
   Duration l1IncompleteJoinGrace = const Duration(hours: 1);
   final Set<String> _mlsReconcileNow = <String>{};
+
+  /// D146: conversations whose last bundle the server refused as over its
+  /// leaf limit (`mls_group_full`) although it also removed devices. The
+  /// server takes or refuses a bundle whole, so the next one carries the
+  /// removals alone: they free the leaves the additions wait for.
+  final Set<String> _mlsRemovalsFirst = <String>{};
   bool _mlsReconcileRequested = true;
 
   /// D68: conversations whose application sends wait, unencrypted, until
@@ -10097,6 +10103,7 @@ class AppState extends ChangeNotifier
     _l1Joins.clear();
     _l1Holds.clear();
     _mlsReconcileNow.clear();
+    _mlsRemovalsFirst.clear();
     _mlsReconcileRequested = true;
     _manualRetryKey = null;
     _refreshAfterWake = false;
@@ -10716,6 +10723,10 @@ class AppState extends ChangeNotifier
             // The retry maps belong to this session; once it ended they
             // were cleared and must stay so.
             if (!_syncOwnerActive(current, ownerGeneration)) return;
+            if (err.serverCode == 'mls_group_full' &&
+                MlsCommitBundle.decode(message.payload).removed.isNotEmpty) {
+              _mlsRemovalsFirst.add(message.conversationId);
+            }
             _mlsBundleRefused(message);
             _mlsReconcileRequested = true;
             unawaited(_catchUpSyncEvents());
@@ -10759,9 +10770,11 @@ class AppState extends ChangeNotifier
               ),
             );
           }
-          // Sends held for this removal (D68) go once reconcile confirms it.
+          // Sends held for this removal (D68) go once reconcile confirms it,
+          // and additions that waited for its leaves are staged next (D146).
           if (bundle.removed.isNotEmpty &&
-              _removalHolds.containsKey(message.conversationId)) {
+              (_mlsRemovalsFirst.remove(message.conversationId) ||
+                  _removalHolds.containsKey(message.conversationId))) {
             _mlsReconcileRequested = true;
             unawaited(_catchUpSyncEvents());
           }
@@ -10879,6 +10892,12 @@ class AppState extends ChangeNotifier
         if (local == null || local.pending || local.epoch != change.epoch) {
           continue;
         }
+        // D146: the group is full and something can be removed. No device is
+        // looked up and no key package is claimed until the removals landed.
+        if (change.remove.isEmpty) {
+          _mlsRemovalsFirst.remove(change.conversationId);
+        }
+        final removalsOnly = _mlsRemovalsFirst.contains(change.conversationId);
         // L1 (D94): only devices on their account's approved list are
         // claimed and added; the rest wait, and no key package is spent.
         final discovery = mls is ApprovedDeviceDiscoveryCryptoService
@@ -10886,7 +10905,9 @@ class AppState extends ChangeNotifier
             : null;
         List<MlsDeviceRef>? discovered;
         var discoveryComplete = false;
-        if (discovery != null) {
+        if (removalsOnly) {
+          discovered = const [];
+        } else if (discovery != null) {
           try {
             discovered = await _discoverApprovedAdds(
               current,
@@ -10959,6 +10980,9 @@ class AppState extends ChangeNotifier
         if (err is ApiException && err.statusCode == 401) rethrow;
         if (!_syncOwnerActive(current, ownerGeneration)) return;
         failed = true;
+        // Removals this device cannot make alone (C4: unproven) must not
+        // hold back additions that may fit by now: the next try has both.
+        _mlsRemovalsFirst.remove(change.conversationId);
         // Not claimed again on every catch-up: it waits out a backoff.
         _mlsChangeFailed(change.conversationId, change.epoch);
         // Body-free: no conversation, device or server text.
@@ -10971,10 +10995,12 @@ class AppState extends ChangeNotifier
     }
     if (!_syncOwnerActive(current, ownerGeneration)) return;
     _mlsPendingSeen.removeWhere((key, _) => !stillPending.contains(key));
-    _mlsReconcileNow.removeWhere(
-      (conversationId) =>
-          !changes.any((change) => change.conversationId == conversationId),
-    );
+    for (final waiting in [_mlsReconcileNow, _mlsRemovalsFirst]) {
+      waiting.removeWhere(
+        (conversationId) =>
+            !changes.any((change) => change.conversationId == conversationId),
+      );
+    }
     // A change the server no longer lists, or lists at another epoch, starts
     // afresh.
     _mlsChangeRetries.removeWhere(
@@ -12728,8 +12754,11 @@ class _SyncPageRepair {
             found[message.id] = message;
           }
         }
+        // A short page is not the end: the server also stops a page at
+        // 16 MiB of payload (D146). Only an empty page, or one that reached
+        // the last wanted event, ends the walk.
         if (found.length == wanted.length ||
-            page.length < _batchLimit ||
+            page.isEmpty ||
             page.last.syncEventId >= lastEventId ||
             page.last.syncEventId <= after) {
           break;

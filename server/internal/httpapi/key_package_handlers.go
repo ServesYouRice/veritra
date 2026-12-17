@@ -12,7 +12,7 @@ import (
 	"private-messenger/server/internal/storage"
 )
 
-const openMLSCiphersuite = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519"
+const openMLSCiphersuite = "MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87"
 
 func (a *API) publishDeviceKeyPackages(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
 	if principal.DeviceID == "" {

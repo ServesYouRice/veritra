@@ -11,22 +11,29 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"private-messenger/server/internal/devicesig"
 )
 
-// This file checks testing/vectors/l1-device-list-v1.json, the shared vector
+// This file checks testing/vectors/l1-device-list-v3.json, the shared vector
 // for the approved-device list (docs/designs/L1-approved-device-list.md,
-// step L1-1). The Rust core (crypto/rust/src/l1_tests.rs) and Dart
-// (mobile/test/l1_device_list_native_test.dart) check it too.
+// step L1-1; format 3 since D145). The Rust core (crypto/rust/src/l1_tests.rs),
+// server/internal/devicelist and Dart (mobile/test/l1_device_list_native_test.dart)
+// check it too.
 //
 // The checker below is an independent reimplementation written from the
 // design, not from the Rust code, and test-only: the production Go parse and
-// check belong to L1-2 (the server step). It uses Go's crypto/ed25519, which
-// is laxer than the clients' strict verifier, so the edge-case test pins
-// which side accepts what.
+// check are server/internal/devicelist. Device keys and their signatures are
+// ML-DSA-87 (devicesig, circl); the recovery key stays Ed25519, checked with
+// Go's crypto/ed25519, which is laxer than the clients' strict verifier, so
+// the edge-case test pins which side accepts what. The franking section is
+// parsed; the change-7 rules are devicelist's and the franking vector's.
 
 const (
 	vdl1VecSigLabel  = "veritra-l1-device-list-sig-v1"
 	vdl1VecHashLabel = "veritra-l1-device-list-hash-v1"
+	// vdl1VecMaxBytes is the design's statement cap for format 3 (56 KiB).
+	vdl1VecMaxBytes = 56 * 1024
 )
 
 type vdl1VecPair struct {
@@ -109,11 +116,11 @@ func (r *vdl1VecReader) lp(min, max int) []byte {
 }
 
 func vdl1VecParse(raw []byte) (*vdl1VecStatement, string) {
-	if len(raw) > 4096 {
+	if len(raw) > vdl1VecMaxBytes {
 		return nil, "malformed"
 	}
 	r := &vdl1VecReader{data: raw}
-	if !bytes.Equal(r.take(4), []byte("VDL1")) || r.byteValue() != 1 {
+	if !bytes.Equal(r.take(4), []byte("VDL1")) || r.byteValue() != 3 {
 		return nil, "malformed"
 	}
 	s := &vdl1VecStatement{}
@@ -123,13 +130,14 @@ func vdl1VecParse(raw []byte) (*vdl1VecStatement, string) {
 	s.created = r.u64()
 	s.change = r.byteValue()
 	count := int(r.byteValue())
-	if r.bad || s.version == 0 || s.change < 1 || s.change > 6 || count < 1 || count > 16 {
+	if r.bad || s.version == 0 || s.change < 1 || s.change > 7 || count < 1 || count > 16 {
 		return nil, "malformed"
 	}
 	for i := 0; i < count; i++ {
 		id := r.lp(1, 128)
-		key := r.take(32)
-		if r.bad || !validRecoveryAuthKey(key) {
+		// Any 2592 bytes are an ML-DSA-87 public key encoding.
+		key := r.take(devicesig.PublicKeySize)
+		if r.bad {
 			return nil, "malformed"
 		}
 		if i > 0 && s.entries[i-1].id >= string(id) {
@@ -152,6 +160,28 @@ func vdl1VecParse(raw []byte) (*vdl1VecStatement, string) {
 	default:
 		return nil, "malformed"
 	}
+	// The franking section: n of the listed devices (0..count), ids ascending
+	// and listed, 32-byte keys, no key twice.
+	frankCount := int(r.byteValue())
+	if r.bad || frankCount > count {
+		return nil, "malformed"
+	}
+	var frankIDs []string
+	var frankKeys [][]byte
+	for i := 0; i < frankCount; i++ {
+		id := string(r.lp(1, 128))
+		key := r.take(32)
+		if r.bad || vdl1VecFind(s.entries, id) == nil || (i > 0 && frankIDs[i-1] >= id) {
+			return nil, "malformed"
+		}
+		for _, other := range frankKeys {
+			if bytes.Equal(other, key) {
+				return nil, "malformed"
+			}
+		}
+		frankIDs = append(frankIDs, id)
+		frankKeys = append(frankKeys, key)
+	}
 	if r.bad {
 		return nil, "malformed"
 	}
@@ -161,15 +191,18 @@ func vdl1VecParse(raw []byte) (*vdl1VecStatement, string) {
 	}
 	s.body = raw[:r.offset]
 	s.signerKind = r.byteValue()
+	signatureSize := 0
 	switch s.signerKind {
 	case 1:
 		s.signerID = string(r.lp(1, 128))
+		signatureSize = devicesig.SignatureSize
 	case 2:
 		r.lp(0, 0)
+		signatureSize = ed25519.SignatureSize
 	default:
 		return nil, "malformed"
 	}
-	s.signature = r.take(64)
+	s.signature = r.take(signatureSize)
 	if r.bad || r.offset != len(raw) {
 		return nil, "malformed"
 	}
@@ -216,10 +249,14 @@ func vdl1VecEqual(a, b []vdl1VecPair) bool {
 }
 
 func vdl1VecVerify(key []byte, s *vdl1VecStatement) string {
-	if !ed25519.Verify(ed25519.PublicKey(key), vdl1VecSignedMessage(s.body, s.signerKind, s.signerID), s.signature) {
-		return "signature"
+	message := vdl1VecSignedMessage(s.body, s.signerKind, s.signerID)
+	switch {
+	case s.signerKind == 1 && len(key) == devicesig.PublicKeySize && devicesig.Verify(key, message, s.signature):
+		return ""
+	case s.signerKind == 2 && len(key) == ed25519.PublicKeySize && ed25519.Verify(ed25519.PublicKey(key), message, s.signature):
+		return ""
 	}
-	return ""
+	return "signature"
 }
 
 // vdl1VecCheck is the design's "Who may sign what" table, in the order the
@@ -412,7 +449,7 @@ func loadVDL1Vector(t *testing.T) vdl1VecVector {
 	t.Helper()
 	// A missing file fails the test: the cross-implementation check must
 	// never silently disappear.
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testing", "vectors", "l1-device-list-v1.json"))
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "testing", "vectors", "l1-device-list-v3.json"))
 	if err != nil {
 		t.Fatalf("read L1 device-list vector: %v", err)
 	}
@@ -465,14 +502,17 @@ func TestVDL1VectorLabelsAndRecoveryKey(t *testing.T) {
 
 func TestVDL1VectorChains(t *testing.T) {
 	vector := loadVDL1Vector(t)
-	seeds := map[string][]byte{}
+	devices := map[string]devicesig.Signer{}
 	for _, device := range vector.Inputs.Devices {
 		seed := vdl1VecHex(t, "signing_seed_hex", device.SigningSeedHex)
-		private := ed25519.NewKeyFromSeed(seed)
-		if want := vdl1VecHex(t, "signing_key_hex", device.SigningKeyHex); !bytes.Equal(private.Public().(ed25519.PublicKey), want) {
+		if len(seed) != devicesig.SeedSize {
+			t.Fatalf("device %s seed of %d bytes", device.DeviceID, len(seed))
+		}
+		private := devicesig.NewSigner([devicesig.SeedSize]byte(seed))
+		if want := vdl1VecHex(t, "signing_key_hex", device.SigningKeyHex); !bytes.Equal(private.PublicKey(), want) {
 			t.Fatalf("device %s key does not match its seed", device.DeviceID)
 		}
-		seeds[device.DeviceID] = seed
+		devices[device.DeviceID] = private
 	}
 	var recoverySeeds [][]byte
 	for _, entry := range vector.Inputs.Recovery {
@@ -508,22 +548,26 @@ func TestVDL1VectorChains(t *testing.T) {
 			if !bytes.Equal(message, vdl1VecHex(t, "signed_message_hex", step.SignedMessageHex)) {
 				t.Fatalf("%s v%d: signed message differs", chain.Name, step.Version)
 			}
-			// Ed25519 is deterministic, so Go's own signature must be the
-			// vector's byte for byte.
-			var seed []byte
+			// Both schemes sign deterministically (ML-DSA-87 with rnd = 0,
+			// Ed25519), so Go's own signature must be the vector's byte for
+			// byte.
+			var signature []byte
 			if statement.signerKind == 1 {
-				seed = seeds[statement.signerID]
+				device, ok := devices[statement.signerID]
+				if !ok {
+					t.Fatalf("%s v%d: no seed for the signer", chain.Name, step.Version)
+				}
+				signature = device.Sign(message)
 			} else {
 				for _, candidate := range recoverySeeds {
 					if bytes.Equal(ed25519.NewKeyFromSeed(candidate).Public().(ed25519.PublicKey), previous.recovery) {
-						seed = candidate
+						signature = ed25519.Sign(ed25519.NewKeyFromSeed(candidate), message)
 					}
 				}
+				if signature == nil {
+					t.Fatalf("%s v%d: no seed for the signer", chain.Name, step.Version)
+				}
 			}
-			if seed == nil {
-				t.Fatalf("%s v%d: no seed for the signer", chain.Name, step.Version)
-			}
-			signature := ed25519.Sign(ed25519.NewKeyFromSeed(seed), message)
 			if !bytes.Equal(signature, vdl1VecHex(t, "signature_hex", step.SignatureHex)) {
 				t.Fatalf("%s v%d: Go's signature differs from the vector's", chain.Name, step.Version)
 			}
@@ -642,7 +686,8 @@ func TestVDL1VectorRefusedChains(t *testing.T) {
 }
 
 // TestVDL1VectorEdgeCases pins the difference between the clients' strict
-// verifier and Go's crypto/ed25519 (the server's defence in depth): the
+// verifier and Go's crypto/ed25519 for the recovery signer (the server's
+// defence in depth): the
 // server must never refuse what an honest client signs, and the two columns
 // say where Go is the laxer one.
 func TestVDL1VectorEdgeCases(t *testing.T) {
