@@ -1376,7 +1376,7 @@ Stage 1. Every later change is listed here for the G25 reviewer.
   - **Keys and signatures.** The device's MLS credential key is ML-DSA-87:
     a 2592-byte public key from a 32-byte seed, 4627-byte signatures, signed
     deterministically (FIPS 204). Every place that used it outside MLS moves
-    with it: `device_sig.rs` (Rust, crate `ml-dsa` 0.1.2, the one OpenMLS
+    with it: `device_sig.rs` (Rust, crate `ml-dsa` 0.1.3, the one OpenMLS
     uses), `server/internal/devicesig` (Go 1.27 standard `crypto/mldsa` since
     D146; tests cross-check it against circl `mldsa87`), and the app's size constants (`mobile/lib/crypto/mls_limits.dart`).
     HPKE inside MLS is ML-KEM-1024 (1568-byte keys). The K0 recovery key,
@@ -1497,7 +1497,7 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     the classical build is refused at activation and left as it was (the
     migration of a format-3 state of this build stays tested in Rust,
     `records_tests.rs`); an existing install must be reset.
-  - **Crates.** `ml-dsa` 0.1.2 is pinned directly; the feature brings
+  - **Crates.** `ml-dsa` 0.1.3 is pinned directly; the feature brings
     `ml-kem`, `module-lattice`, `x-wing`, `kem`, `sha3`, `keccak`, `shake`
     and `sponge-cursor` into the build (`THIRD_PARTY_NOTICES.md`, D145
     update). None has an independent audit. `cargo audit` and the licence
