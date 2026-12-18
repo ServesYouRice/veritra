@@ -134,6 +134,13 @@ func TestDoctorWarnsWhenBlobsReachTheInstanceLimit(t *testing.T) {
 }
 
 func commandConfig(dir string) config.Config {
+	// The commands resolve symlinks in their paths before they act
+	// (Config.ResolvePaths), and a test that calls restore directly and
+	// then recovers through run must see the same paths. A temporary directory
+	// can sit behind a symlink (macOS: /var -> /private/var).
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
 	return config.Config{
 		Addr:         "127.0.0.1:0",
 		DataDir:      dir,
