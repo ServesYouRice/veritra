@@ -114,7 +114,12 @@ backup restored within its window.
   `http` only for a loopback host). The recovery proof names this origin and
   the server checks it against this setting only, never `Host` or forwarded
   headers, so a look-alike origin relaying to the server is refused. Use the
-  one permanent hostname. While it is unset, every `/api/v1/account-recovery/`
+  one permanent hostname. Compose refuses to start until the variable is set;
+  an empty value turns recovery and history backups off on purpose. `doctor`,
+  `init`, the `security_posture` log line and `account_recovery` in
+  `GET /api/v1/setup/status` say whether they are on, and the app warns the
+  person creating the owner account when they are off. While it is unset,
+  every `/api/v1/account-recovery/`
   route and `PUT /api/v1/account/recovery-key` answer 503
   `recovery_not_configured`, and `GET /api/v1/account/recovery-key` reports
   `available: false`. When set, that `GET` also returns it as

@@ -319,7 +319,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		handler = slog.NewJSONHandler(os.Stdout, options)
 	}
 	logger := slog.New(handler)
-	logger.Info("security_posture", "version", version, "commit", commit, "environment", cfg.Environment, "trusted_proxy_networks", len(cfg.TrustedProxies), "metrics_enabled", cfg.EnableMetrics, "log_format", cfg.LogFormat)
+	logger.Info("security_posture", "version", version, "commit", commit, "environment", cfg.Environment, "trusted_proxy_networks", len(cfg.TrustedProxies), "account_recovery", cfg.PublicOrigin != "", "metrics_enabled", cfg.EnableMetrics, "log_format", cfg.LogFormat)
 	cfg.BuildVersion, cfg.BuildCommit = version, commit
 	application, err := app.New(ctx, cfg, logger)
 	if err != nil {
@@ -340,7 +340,19 @@ func initInstance(ctx context.Context, cfg config.Config, stdout io.Writer) erro
 		return err
 	}
 	fmt.Fprintf(stdout, "initialized data directory: %s\nsetup status URL: http://localhost%s/api/v1/setup/status\n", cfg.DataDir, cfg.Addr)
+	reportRecovery(cfg, stdout)
 	return nil
+}
+
+// reportRecovery says whether people can recover their account here. Both
+// account recovery and the app's history backups need the public origin, and
+// without it nothing else tells the operator that they are off.
+func reportRecovery(cfg config.Config, stdout io.Writer) {
+	if cfg.PublicOrigin == "" {
+		fmt.Fprintln(stdout, "account recovery and history backups: OFF (PRIVATE_MESSENGER_PUBLIC_ORIGIN is not set)")
+		return
+	}
+	fmt.Fprintf(stdout, "account recovery and history backups: available for %s\n", cfg.PublicOrigin)
 }
 
 func migrate(ctx context.Context, cfg config.Config, stdout io.Writer) error {
@@ -388,6 +400,7 @@ func doctor(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	}
 	fmt.Fprintln(stdout, "storage: ok")
 	reportStorageLimit(ctx, store, limitSource, stdout)
+	reportRecovery(cfg, stdout)
 	fmt.Fprintln(stdout, "telemetry: disabled")
 	if cfg.EnableMetrics {
 		fmt.Fprintln(stdout, "local metrics: /metrics")

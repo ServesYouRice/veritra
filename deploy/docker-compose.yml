@@ -35,6 +35,10 @@ services:
       PRIVATE_MESSENGER_ADDR: ":8080"
       PRIVATE_MESSENGER_DATA_DIR: /data
       PRIVATE_MESSENGER_ENV: production
+      # The one permanent address clients use, e.g. https://chat.example.com
+      # (lower-case host, no path). Account recovery and the app's history
+      # backups need it. Set it to an empty value to run without them.
+      PRIVATE_MESSENGER_PUBLIC_ORIGIN: "${PRIVATE_MESSENGER_PUBLIC_ORIGIN?set it to the https address clients use, or to an empty value to run without account recovery and history backups}"
       # Required for the first owner only. Generate a strong random value in
       # the host environment (or a file named by the _FILE variant), complete
       # setup, then unset it and recreate this service; initialized

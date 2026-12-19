@@ -61,7 +61,10 @@ func (a *API) setupStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "setup_status_failed")
 		return
 	}
-	response := map[string]interface{}{"setup_required": required, "max_attachment_bytes": a.maxAttachmentBytes()}
+	// account_recovery says whether a lost account can be recovered here, so
+	// the app can tell the person setting the server up. Anyone can already
+	// see it from the recovery routes' 503.
+	response := map[string]interface{}{"setup_required": required, "max_attachment_bytes": a.maxAttachmentBytes(), "account_recovery": a.recoveryConfigured()}
 	if !required {
 		name, err := a.Store.InstanceName(r.Context())
 		if err != nil {

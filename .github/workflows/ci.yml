@@ -364,6 +364,7 @@ jobs:
       # Supported Compose runs a released image by digest; CI builds a local
       # stand-in through the development-only build override (card I46).
       VERITRA_IMAGE: veritra-ci:${{ github.sha }}
+      PRIVATE_MESSENGER_PUBLIC_ORIGIN: https://chat.example.com
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v4
       - name: Verify Go toolchain alignment

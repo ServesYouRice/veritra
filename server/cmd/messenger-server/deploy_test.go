@@ -133,3 +133,20 @@ func TestDeployMemoryLimitsCarryGOMEMLIMIT(t *testing.T) {
 		}
 	}
 }
+
+// Account recovery and history backups stay off without the public origin,
+// so Compose must hand it to the server and refuse to start while nobody has
+// decided: an empty value turns recovery off on purpose (C11).
+func TestComposeForwardsThePublicOrigin(t *testing.T) {
+	compose := readDeployFile(t, "docker-compose.yml")
+	messenger, _, found := strings.Cut(compose, "\n  backup:\n")
+	if !found {
+		t.Fatal("compose has no backup service after messenger")
+	}
+	if !regexp.MustCompile(`(?m)^      PRIVATE_MESSENGER_PUBLIC_ORIGIN: "\$\{PRIVATE_MESSENGER_PUBLIC_ORIGIN\?[^}]+\}"$`).MatchString(messenger) {
+		t.Fatal("the messenger service does not require and forward PRIVATE_MESSENGER_PUBLIC_ORIGIN")
+	}
+	if !strings.Contains(readDeployFile(t, "private-messenger.env.example"), "PRIVATE_MESSENGER_PUBLIC_ORIGIN=") {
+		t.Fatal("the systemd environment example does not mention PRIVATE_MESSENGER_PUBLIC_ORIGIN")
+	}
+}
