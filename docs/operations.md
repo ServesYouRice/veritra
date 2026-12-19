@@ -1391,7 +1391,10 @@ above zero (see [Monitoring and alerts](#monitoring-and-alerts)). The metrics an
 failure step and a count only.
 
 `messenger-server verify-backup <path>` runs the same restore drill on any
-backup, for example on the off-host copy from a clean host.
+backup, for example on the off-host copy from a clean host. It passes only
+when the database is sound and every encrypted file it refers to is in the
+backup, so a copy of the database alone fails the drill once the instance
+holds an attachment or a history backup.
 
 Downloads verify each 64 KiB chunk of an encrypted blob before sending it,
 so damage in a part nobody requests is not noticed by downloads. The backup
@@ -1421,7 +1424,13 @@ cleaned. Restore and recovery hold `<database>.restore.lock` and a
 `.veritra-restore.lock` in the database's directory; these small files stay
 in place and must not be deleted while a command runs. Two instances whose
 databases share a directory cannot restore at the same time, and a crashed
-restore of one blocks recovery of the other until it is settled. A migration applies its SQL and its `schema_migrations` record in one
+restore of one blocks recovery of the other until it is settled.
+
+A bare database file can still be restored, as older tools wrote it. The
+output then starts with `PARTIAL RESTORE` and how many encrypted files are
+missing, and `doctor` fails until they are back in the blob directory.
+
+A migration applies its SQL and its `schema_migrations` record in one
 transaction; a failing migration leaves the database as it was. Rolling back
 across an incompatible migration means restoring the matching backup, never a
 hand-written down migration.

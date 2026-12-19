@@ -379,6 +379,13 @@ func doctor(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	if err := blobs.Check(ctx); err != nil {
 		return fmt.Errorf("blob storage readiness: %w", err)
 	}
+	missing, total, err := missingBlobs(ctx, cfg.DatabasePath, cfg.StoragePath)
+	if err != nil {
+		return fmt.Errorf("check referenced encrypted files: %w", err)
+	}
+	if missing > 0 {
+		return fmt.Errorf("storage is incomplete: %d of %d referenced encrypted files are missing or have the wrong size", missing, total)
+	}
 	fmt.Fprintln(stdout, "storage: ok")
 	reportStorageLimit(ctx, store, limitSource, stdout)
 	fmt.Fprintln(stdout, "telemetry: disabled")
