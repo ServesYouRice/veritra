@@ -166,6 +166,12 @@ jobs:
           DIGEST: ${{ steps.container.outputs.digest }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: sh scripts/promote-release-image.sh "$IMAGE" "$DIGEST" "$RELEASE_TAG" > dist/container-image-digest.txt
+      # The reviewer's inventory of this candidate, read from the source and
+      # the artifacts above, never typed in by hand.
+      - name: Write the release inventory
+        run: |
+          python3 scripts/release-inventory.py --commit "$GITHUB_SHA" --dist dist > "$RUNNER_TEMP/release-inventory.json"
+          mv "$RUNNER_TEMP/release-inventory.json" dist/release-inventory.json
       - name: Attest release artifacts
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
