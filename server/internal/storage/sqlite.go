@@ -23,6 +23,7 @@ import (
 	"private-messenger/server/internal/config"
 	"private-messenger/server/internal/domain"
 	"private-messenger/server/internal/opmetrics"
+	migrationspkg "private-messenger/server/migrations"
 )
 
 var (
@@ -362,12 +363,15 @@ func (s *Store) BackupTo(ctx context.Context, dest string) error {
 	return err
 }
 
+// ErrIncompatibleSchema is returned (wrapped) by Migrate when the database
+// records a contract migration this binary does not carry: a newer server
+// rebuilt or rewrote something this binary reads, so it must not run there.
+var ErrIncompatibleSchema = errors.New("database schema is incompatible with this binary")
+
 func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
-	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, checksum_sha256 TEXT NOT NULL, applied_at TEXT NOT NULL)`); err != nil {
-		return err
-	}
-	// Read every migration before writing anything more, so the legacy
-	// backfill below knows all the checksums.
+	// Read every migration before writing anything, so the compatibility
+	// check knows the whole set and the legacy backfill below knows all the
+	// checksums.
 	entries, err := fs.ReadDir(migrations, ".")
 	if err != nil {
 		return err
@@ -387,7 +391,17 @@ func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
 		}
 		contents[name] = sqlBytes
 	}
+	// Refuse before writing anything, so a refused start changes nothing.
+	if err := s.checkContractSteps(ctx, contents, names); err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, checksum_sha256 TEXT NOT NULL, applied_at TEXT NOT NULL)`); err != nil {
+		return err
+	}
 	if err := s.ensureMigrationChecksums(ctx, contents); err != nil {
+		return err
+	}
+	if err := s.recordAppliedContractSteps(ctx, contents, names); err != nil {
 		return err
 	}
 	for _, name := range names {
@@ -418,6 +432,12 @@ func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
 			_ = tx.Rollback()
 			return err
 		}
+		if migrationspkg.IsContract(name, sqlBytes) {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO schema_contract_steps(version, recorded_at) VALUES(?, ?)`, name, nowString()); err != nil {
+				_ = tx.Rollback()
+				return err
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			return err
 		}
@@ -425,11 +445,83 @@ func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
 	return nil
 }
 
+// schema_contract_steps is the compatibility marker (docs/operations.md,
+// "The rollback rule"). It holds one row per applied contract migration,
+// written in the same transaction as the migration, never updated or
+// deleted. Created here, not by a numbered migration, and only ever added
+// to: binaries released before it ignore it.
+const createContractStepsTable = `CREATE TABLE IF NOT EXISTS schema_contract_steps (version TEXT PRIMARY KEY, recorded_at TEXT NOT NULL)`
+
+// checkContractSteps refuses a database that records a contract migration
+// this binary does not carry. It only reads, and reads nothing but
+// migration names. Unknown additive migrations pass: warnNewerSchema in the
+// app logs those, and the older binary starts (the documented rollback).
+func (s *Store) checkContractSteps(ctx context.Context, contents map[string][]byte, names []string) error {
+	var hasTable bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_contract_steps')`).Scan(&hasTable); err != nil {
+		return fmt.Errorf("read schema compatibility marker: %w", err)
+	}
+	if !hasTable {
+		return nil
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT version FROM schema_contract_steps ORDER BY version`)
+	if err != nil {
+		return fmt.Errorf("read schema compatibility marker: %w", err)
+	}
+	var unknown []string
+	if err := eachRow(rows, func(rows rowIterator) error {
+		var version string
+		if err := rows.Scan(&version); err != nil {
+			return err
+		}
+		if _, ok := contents[version]; !ok {
+			unknown = append(unknown, version)
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("read schema compatibility marker: %w", err)
+	}
+	if len(unknown) == 0 {
+		return nil
+	}
+	newest := "none"
+	if len(names) > 0 {
+		newest = names[len(names)-1]
+	}
+	return fmt.Errorf("%w: a newer server applied contract migration %s, which this binary does not carry (its newest migration is %s); it will not start on this database. Roll forward to a release that carries it, or stop, restore the backup taken before the upgrade and start the binary that wrote it (docs/operations.md, \"The rollback rule\")",
+		ErrIncompatibleSchema, strings.Join(unknown, ", "), newest)
+}
+
+// recordAppliedContractSteps creates the marker table and records every
+// contract migration that is already applied, which covers databases
+// migrated before the marker existed. Insert-only, as one transaction.
+func (s *Store) recordAppliedContractSteps(ctx context.Context, contents map[string][]byte, names []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, createContractStepsTable); err != nil {
+		return err
+	}
+	now := nowString()
+	for _, name := range names {
+		if !migrationspkg.IsContract(name, contents[name]) {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO schema_contract_steps(version, recorded_at) SELECT version, ? FROM schema_migrations WHERE version = ?`, now, name); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 // UnknownAppliedMigrations lists the applied migrations this binary does not
 // carry, oldest first: a database that a newer server has migrated. Migrate
 // leaves them alone and the older binary starts (docs/operations.md, "Upgrade
-// and rollback"); that only works if the newer migrations were additive, so
-// the caller says so in the log. Names only, never row data.
+// and rollback") unless one of them is a recorded contract step; that only
+// works if the newer migrations were additive, so the caller says so in the
+// log. Names only, never row data.
 func (s *Store) UnknownAppliedMigrations(ctx context.Context, migrations fs.FS) ([]string, error) {
 	entries, err := fs.ReadDir(migrations, ".")
 	if err != nil {

@@ -92,9 +92,10 @@ const (
 )
 
 // warnNewerSchema logs, once at start, that the database was migrated by a
-// newer server than this binary (a rollback). The binary starts anyway; the
-// warning is what tells an operator the older code is running on a schema it
-// does not know, which is safe only if those migrations were additive.
+// newer server than this binary (a rollback). Migrate has already refused a
+// database past a contract step this binary does not carry, so what is left
+// should be additive; the warning still tells an operator the older code is
+// running on a schema it does not know.
 func warnNewerSchema(ctx context.Context, logger *slog.Logger, store *storage.Store, known fs.FS) {
 	unknown, err := store.UnknownAppliedMigrations(ctx, known)
 	if err != nil {
@@ -121,6 +122,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	logLimits(logger, store.Limits(), storageSource)
 	if err := store.Migrate(ctx, migrations.FS); err != nil {
 		_ = store.Close()
+		if errors.Is(err, storage.ErrIncompatibleSchema) {
+			// Names only (the error carries migration names, no row data).
+			logger.Error("database_schema_incompatible", "err", err)
+		}
 		return nil, err
 	}
 	warnNewerSchema(ctx, logger, store, migrations.FS)

@@ -249,23 +249,23 @@ func TestMigrationNumbersAreUnique(t *testing.T) {
 }
 
 // Rollback (handbook deploy path; operations.md "Kubernetes (k3s)"): the
-// previous image starts on a database the newer image already migrated. Its
-// migrate step must succeed without touching the newer migrations' records,
-// so reverting the release commit in infra brings the old server back. This
-// covers only the migrate step: whether the old code works on the newer
-// columns is each migration's own compatibility (VE-05).
+// previous image starts on a database the newer image already migrated,
+// when every newer migration is additive. Its migrate step must succeed
+// without touching the newer migrations' records, so reverting the release
+// commit in infra brings the old server back. This covers only the migrate
+// step: whether the old code works on the newer columns is each migration's
+// own compatibility (VE-05). The newer release here is every embedded
+// migration plus one additive one; the newest real migration is a contract
+// step, which the older binary refuses
+// (TestBinaryWithoutTheNewestContractStepRefusesACurrentDatabase).
 func TestOlderBinaryMigrateIsANoOpOnANewerSchema(t *testing.T) {
 	ctx := context.Background()
 	store := openBareStore(t)
-	if err := store.Migrate(ctx, migrations.FS); err != nil {
+	newest := futureAdditive
+	if err := store.Migrate(ctx, withExtra(t, map[string]string{newest: futureAdditiveSQL})); err != nil {
 		t.Fatal(err)
 	}
-	_, names := migrationsUpTo(t, "0000")
-	if len(names) < 2 {
-		t.Fatalf("need at least two migrations, have %v", names)
-	}
-	newest := names[len(names)-1]
-	older, _ := migrationsUpTo(t, fmt.Sprintf("%04d", mustAtoi(t, newest[:4])-1))
+	older := migrations.FS
 	if _, err := fs.Stat(older, newest); err == nil {
 		t.Fatalf("the older migration set still holds %s", newest)
 	}
@@ -279,15 +279,6 @@ func TestOlderBinaryMigrateIsANoOpOnANewerSchema(t *testing.T) {
 	if _, ok := before[newest]; !ok {
 		t.Fatalf("history has no row for the newest migration %s", newest)
 	}
-}
-
-func mustAtoi(t *testing.T, digits string) int {
-	t.Helper()
-	var n int
-	if _, err := fmt.Sscanf(digits, "%d", &n); err != nil {
-		t.Fatalf("migration prefix %q: %v", digits, err)
-	}
-	return n
 }
 
 func appliedMigrationRows(t *testing.T, ctx context.Context, store *Store) map[string]string {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -144,6 +145,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "veritra %s (%s)\n", version, commit)
 		return nil
+	case "schema-range":
+		return schemaRange(stdout)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return nil
@@ -155,6 +158,23 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		return fmt.Errorf("unknown command %q", command)
 	}
+}
+
+// schemaRange prints, as one JSON line, the newest migration this binary
+// carries and the oldest migration a binary must carry to run on a database
+// this one has migrated (migrations.SchemaRange). It opens no database and
+// takes no lock, so a release script can run it on the built binary.
+func schemaRange(stdout io.Writer) error {
+	schema, err := migrations.Range(migrations.FS)
+	if err != nil {
+		return fmt.Errorf("schema range: %w", err)
+	}
+	encoded, err := json.Marshal(schema)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(stdout, string(encoded))
+	return err
 }
 
 func generateSetupToken(stdout io.Writer) error {
@@ -454,5 +474,5 @@ func healthcheck(cfg config.Config) error {
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Veritra server")
-	fmt.Fprintln(w, "commands: serve, init, migrate, backup, restore, verify-backup, scheduled-backup, doctor, healthcheck, generate-setup-token, reset-owner-password, version")
+	fmt.Fprintln(w, "commands: serve, init, migrate, backup, restore, verify-backup, scheduled-backup, doctor, healthcheck, generate-setup-token, reset-owner-password, schema-range, version")
 }

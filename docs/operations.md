@@ -552,20 +552,40 @@ over with an empty database; every app must then start fresh too
 refusal changes nothing, so retrying it with the same data fails the same
 way. Going back from a release that
 has any of them to one that does not is roll forward or restore, never a
-revert. The `database_schema_newer_than_binary` warning names what the older
-binary does not know; its `/readyz` passes regardless, so health checks do
-not show a bad rollback. Data written after the upgrade is lost with the
-restore, which is why rolling forward comes first.
+revert. The server enforces this list: each applied contract step is
+recorded in the database (`schema_contract_steps`), and a server that does
+not carry a recorded step refuses to start and names it (below). Data written
+after the upgrade is lost with the restore, which is why rolling forward
+comes first.
 
-An older binary on a newer database starts: it applies nothing, leaves the
-newer migrations alone, and (from the release that carries the warning) logs
+An older binary on a newer database whose newer migrations are all additive
+starts: it applies nothing, leaves the newer migrations alone, and logs
 `database_schema_newer_than_binary` with the number and names of the
-migrations it does not know. It never refuses, so a rollback across a
-migration that dropped or rebuilt a table starts, answers `/readyz`, and then
-fails on the routes that use that table (rehearsed: community creation
-answered 500 after a rollback across migration 0082). Read the warning,
-check whether the migrations between the two releases only added tables,
-columns or indexes, and otherwise restore the matching pre-upgrade backup. To
+migrations it does not know. That is the supported revert. If the database
+records a contract step the binary does not carry, the binary does not start:
+`serve`, `init`, `migrate` and `reset-owner-password` fail with `database
+schema is incompatible with this binary`, naming the migration, and `serve` logs
+`database_schema_incompatible` at error level. In the cluster a revert across
+a contract step therefore crash-loops on the startup probe instead of
+answering 500; that is intended. Roll forward, or restore the pre-upgrade
+backup with its binary (`restore` does not migrate, so the older binary can
+restore its own backup over the newer database). `verify-backup` refuses a
+backup written by a newer release past a contract step for the same reason.
+The refusal changes nothing in the database.
+
+Only binaries that carry the check can refuse. Releases built before it
+ignore the record, start on any newer database and fail on the routes whose
+tables changed (rehearsed: community creation answered 500 after a rollback
+across migration 0082); for a revert to one of them, read the warning (if it
+has one) and apply the rule above by hand. To see what a release can be
+rolled back to, run `messenger-server schema-range` on its binary: it prints
+one JSON line, for example
+`{"format":"veritra-schema-range/1","latest_migration":"...","oldest_compatible_migration":"...","contract_migrations":[...]}`,
+without opening a database. Reverting from release N to release M by the
+binary alone is safe only when M carries N's `oldest_compatible_migration`
+(normally: M's `latest_migration` is at least that one). New migrations
+declare `-- rollback: additive` or `-- rollback: contract` in their header
+(`server/migrations/contract.go`; a test refuses one without it). To
 rehearse a rollback locally: `scripts/rehearse-schema-rollback.sh OLD_REV`
 (results: `testing/evidence/server-schema-rollback-2026-11-21.md`).
 
@@ -729,9 +749,11 @@ needs, whatever its files look like:
   transaction), so a Job using the new image would find the old pod still
   holding the lock and never finish. On rollback, the older binary checks
   the checksums of the migrations it knows and leaves newer ones alone
-  (`TestOlderBinaryMigrateIsANoOpOnANewerSchema`), so it starts; it works
-  only if those newer migrations were additive. Across an incompatible
-  migration, restore the matching backup instead (see Restore safety). The
+  (`TestOlderBinaryMigrateIsANoOpOnANewerSchema`), so it starts when those
+  newer migrations were additive. Across a contract step it refuses to
+  start (from the release that carries the check; "The rollback rule"), so
+  the pod crash-loops; restore the matching backup instead (see Restore
+  safety) or roll forward. The
   k3s rehearsal's upgrade and rollback used images with the same schema;
   schema skew was rehearsed separately with local binaries
   (`scripts/rehearse-schema-rollback.sh`, evidence in
