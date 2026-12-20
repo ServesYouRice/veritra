@@ -521,7 +521,7 @@ void main() {
     late _SearchApi api;
     late AppState state;
 
-    Future<void> start() async {
+    Future<void> start({String? channelId}) async {
       store = MemoryLocalStore();
       await store.saveSession(
         const Session(
@@ -552,13 +552,14 @@ void main() {
           ),
           cursor: 1,
           messageEffects: <MessageEffect>[
-            const InsertMessageEffect(
+            InsertMessageEffect(
               key: 'dev_peer:a',
               conversationId: 'conv_1',
               senderAccountId: 'acct_peer',
               senderDeviceId: 'dev_peer',
               kind: LocalMessageKind.text,
               body: 'The launch code is swordfish',
+              channelId: channelId,
               createdAt: 1,
               state: LocalMessageState.received,
             ),
@@ -645,6 +646,25 @@ void main() {
         ),
       );
       expect(http.requests.length, before + 1);
+      state.dispose();
+    });
+
+    testWidgets('search holds the screen guard while it is open',
+        (tester) async {
+      await start();
+      // Previews off: nothing behind Search asks for the guard.
+      await state.setShowChatPreviews(false);
+      expect(state.screenGuardChats, isTrue);
+      expect(state.isScreenGuardActive, isFalse);
+      await tester.pumpWidget(app(SearchScreen(state: state)));
+      await tester.enterText(find.byType(TextField), 'swordfish');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('launch code', findRichText: true),
+          findsOneWidget);
+      expect(state.isScreenGuardActive, isTrue);
+      await tester.pumpWidget(const SizedBox());
+      expect(state.isScreenGuardActive, isFalse);
       state.dispose();
     });
 

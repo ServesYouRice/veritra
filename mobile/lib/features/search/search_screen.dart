@@ -69,8 +69,26 @@ class _SearchScreenState extends State<SearchScreen> {
   bool searched = false;
   int _generation = 0;
 
+  // Results show message text, so Search holds the screen guard itself,
+  // whatever is open behind it.
+  @override
+  void initState() {
+    super.initState();
+    widget.state.enterChatView();
+  }
+
+  @override
+  void didUpdateWidget(SearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.state, widget.state)) {
+      oldWidget.state.leaveChatView();
+      widget.state.enterChatView();
+    }
+  }
+
   @override
   void dispose() {
+    widget.state.leaveChatView();
     _debounce?.cancel();
     query.dispose();
     super.dispose();
