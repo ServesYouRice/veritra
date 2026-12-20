@@ -739,7 +739,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get welcomeHaveAccount => 'I already have an account';
 
   @override
-  String get welcomeSetUpServer => 'Set up a new server';
+  String get welcomeSetUpServer => 'Create the first owner account';
+
+  @override
+  String get welcomeSetUpServerDetail =>
+      'Your Veritra server must already be running.';
 
   @override
   String get welcomeAccountTitle => 'How do you want to sign in?';

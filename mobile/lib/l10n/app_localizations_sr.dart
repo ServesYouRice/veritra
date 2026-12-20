@@ -745,7 +745,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get welcomeHaveAccount => 'Већ имам налог';
 
   @override
-  String get welcomeSetUpServer => 'Подеси нови сервер';
+  String get welcomeSetUpServer => 'Направи први налог власника';
+
+  @override
+  String get welcomeSetUpServerDetail => 'Ваш Veritra сервер мора већ да ради.';
 
   @override
   String get welcomeAccountTitle => 'Како желите да се пријавите?';
@@ -6527,7 +6530,10 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   String get welcomeHaveAccount => 'Već imam nalog';
 
   @override
-  String get welcomeSetUpServer => 'Podesi novi server';
+  String get welcomeSetUpServer => 'Napravi prvi nalog vlasnika';
+
+  @override
+  String get welcomeSetUpServerDetail => 'Vaš Veritra server mora već da radi.';
 
   @override
   String get welcomeAccountTitle => 'Kako želite da se prijavite?';

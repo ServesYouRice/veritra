@@ -1398,8 +1398,14 @@ abstract class AppLocalizations {
   /// No description provided for @welcomeSetUpServer.
   ///
   /// In en, this message translates to:
-  /// **'Set up a new server'**
+  /// **'Create the first owner account'**
   String get welcomeSetUpServer;
+
+  /// No description provided for @welcomeSetUpServerDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Veritra server must already be running.'**
+  String get welcomeSetUpServerDetail;
 
   /// No description provided for @welcomeAccountTitle.
   ///
