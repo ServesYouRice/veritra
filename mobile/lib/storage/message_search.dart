@@ -16,6 +16,7 @@ class MessageSearchHit {
     required this.senderAccountId,
     required this.createdAt,
     required this.snippet,
+    this.expiresAt,
   });
 
   /// The local history key of the message.
@@ -29,6 +30,9 @@ class MessageSearchHit {
   /// An excerpt of the text with each matched term between
   /// [snippetMatchStart] and [snippetMatchEnd].
   final String snippet;
+
+  /// Epoch milliseconds after which the message must no longer show.
+  final int? expiresAt;
 }
 
 /// The words of a search, at most [maxSearchTerms]. Anything that is not a

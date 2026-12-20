@@ -274,6 +274,11 @@ void main() {
         message('kept', 'permanent words'),
       ]);
       expect(await found(store, 'ephemeralsecret'), <String>['dev_peer:gone']);
+      // A hit says when it expires, so a shown result can leave on time.
+      expect(
+        (await store.searchMessages('ephemeralsecret')).single.expiresAt,
+        soon.millisecondsSinceEpoch,
+      );
       await store.purgeExpiredMessages(
         now: soon.add(const Duration(seconds: 1)),
       );
@@ -521,7 +526,7 @@ void main() {
     late _SearchApi api;
     late AppState state;
 
-    Future<void> start({String? channelId}) async {
+    Future<void> start({String? channelId, int? expiresAt}) async {
       store = MemoryLocalStore();
       await store.saveSession(
         const Session(
@@ -560,6 +565,7 @@ void main() {
               kind: LocalMessageKind.text,
               body: 'The launch code is swordfish',
               channelId: channelId,
+              expiresAt: expiresAt,
               createdAt: 1,
               state: LocalMessageState.received,
             ),
@@ -665,6 +671,103 @@ void main() {
       expect(state.isScreenGuardActive, isTrue);
       await tester.pumpWidget(const SizedBox());
       expect(state.isScreenGuardActive, isFalse);
+      state.dispose();
+    });
+
+    Future<void> showHit(WidgetTester tester) async {
+      await tester.pumpWidget(app(SearchScreen(state: state)));
+      await tester.enterText(find.byType(TextField), 'swordfish');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('launch code', findRichText: true),
+          findsOneWidget);
+    }
+
+    Finder snippet() => find.textContaining('launch code', findRichText: true);
+
+    testWidgets('a deleted message leaves shown results', (tester) async {
+      await start();
+      await showHit(tester);
+      final msg = (await store.loadMessages('conv_1')).single;
+      expect(await state.deleteMessageForMe(msg), isTrue);
+      await state.finishDeleteForMe(msg.key);
+      await tester.pumpAndSettle();
+      expect(await state.searchMessages('swordfish'), isEmpty);
+      expect(snippet(), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('a message hidden for Undo leaves shown results at once',
+        (tester) async {
+      await start();
+      await showHit(tester);
+      final msg = (await store.loadMessages('conv_1')).single;
+      expect(await state.deleteMessageForMe(msg), isTrue);
+      await tester.pumpAndSettle();
+      expect(snippet(), findsNothing);
+      await state.finishDeleteForMe(msg.key);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('an edited message shows its new text', (tester) async {
+      await start();
+      await showHit(tester);
+      await store.commitMlsTransition(
+        MlsStateTransition(
+          messageId: 'm2',
+          conversationId: 'conv_1',
+          expectedCounter: 2,
+          expectedCursor: 1,
+          state: StoredCryptoState(
+            counter: 3,
+            stateKey: List<int>.filled(32, 1),
+            sealedState: <int>[3],
+          ),
+          cursor: 2,
+          messageEffects: const <MessageEffect>[
+            EditMessageEffect(
+              targetKey: 'dev_peer:a',
+              editorAccountId: 'acct_peer',
+              body: 'Nothing to see',
+              at: 2,
+            ),
+          ],
+        ),
+      );
+      await state.refreshHistory('conv_1');
+      await tester.pumpAndSettle();
+      expect(snippet(), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('an expired message leaves shown results when it expires',
+        (tester) async {
+      final at = DateTime.now().millisecondsSinceEpoch + 500;
+      await start(expiresAt: at);
+      await showHit(tester);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 600)),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(snippet(), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('a result gone before it is tapped does not open',
+        (tester) async {
+      await start();
+      await showHit(tester);
+      // Deleted without telling the app state: only the tap's check sees it.
+      await store.hideMessage('conv_1', 'dev_peer:a');
+      await tester.tap(snippet().last);
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatScreen), findsNothing);
+      expect(snippet(), findsNothing);
+      await tester.pumpWidget(const SizedBox());
       state.dispose();
     });
 

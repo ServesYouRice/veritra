@@ -3775,6 +3775,7 @@ class _MemoryMessageHistory {
           senderAccountId: item.senderAccountId,
           createdAt: item.createdAt,
           snippet: snippetFor(item.body!, terms),
+          expiresAt: item.expiresAt,
         ),
     ];
   }

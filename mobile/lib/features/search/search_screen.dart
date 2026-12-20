@@ -75,6 +75,7 @@ class _SearchScreenState extends State<SearchScreen> {
   void initState() {
     super.initState();
     widget.state.enterChatView();
+    widget.state.addListener(_historyMayHaveChanged);
   }
 
   @override
@@ -82,16 +83,66 @@ class _SearchScreenState extends State<SearchScreen> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.state, widget.state)) {
       oldWidget.state.leaveChatView();
+      oldWidget.state.removeListener(_historyMayHaveChanged);
       widget.state.enterChatView();
+      widget.state.addListener(_historyMayHaveChanged);
     }
   }
 
   @override
   void dispose() {
     widget.state.leaveChatView();
+    widget.state.removeListener(_historyMayHaveChanged);
     _debounce?.cancel();
+    _expiry?.cancel();
     query.dispose();
     super.dispose();
+  }
+
+  /// The account the shown message hits belong to.
+  String? _hitsAccount;
+
+  /// Fires when the next shown hit expires.
+  Timer? _expiry;
+
+  /// A delete, edit, hide, expiry or account change may have changed what
+  /// the shown hits may say, so they are asked for again; also while Search
+  /// is behind an open chat. Hits from another account go at once.
+  void _historyMayHaveChanged() {
+    if (mode != _SearchMode.messages || !searched) return;
+    if (widget.state.session?.accountId != _hitsAccount) {
+      _generation++;
+      setState(() => messageHits = <MessageSearchHit>[]);
+    }
+    if (_refreshQueued) return;
+    _refreshQueued = true;
+    scheduleMicrotask(() {
+      _refreshQueued = false;
+      if (mounted && mode == _SearchMode.messages && searched) {
+        unawaited(_search(query.text));
+      }
+    });
+  }
+
+  bool _refreshQueued = false;
+
+  /// [hits] without those past their expiry, and a timer for the next one.
+  List<MessageSearchHit> _unexpired(List<MessageSearchHit> hits) {
+    _expiry?.cancel();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final live = hits
+        .where((hit) => hit.expiresAt == null || hit.expiresAt! > now)
+        .toList(growable: false);
+    final next = live
+        .map((hit) => hit.expiresAt)
+        .whereType<int>()
+        .fold<int?>(null, (a, b) => a == null || b < a ? b : a);
+    if (next != null) {
+      _expiry = Timer(Duration(milliseconds: next - now), () {
+        if (mounted) setState(() => messageHits = _unexpired(messageHits));
+      });
+    }
+    return live;
   }
 
   void _onChanged(String value) {
@@ -173,7 +224,8 @@ class _SearchScreenState extends State<SearchScreen> {
         );
         if (!mounted || generation != _generation) return;
         setState(() {
-          messageHits = hits;
+          messageHits = _unexpired(hits);
+          _hitsAccount = widget.state.session?.accountId;
           searched = true;
         });
       } catch (_) {
@@ -504,7 +556,18 @@ class _SearchScreenState extends State<SearchScreen> {
     return TextSpan(style: style, children: spans);
   }
 
-  void _openMessage(MessageSearchHit hit) {
+  Future<void> _openMessage(MessageSearchHit hit) async {
+    // The message may have gone since the list was drawn.
+    final row = await widget.state.localStore.loadMessage(hit.key);
+    if (!mounted) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (row == null ||
+        row.deletedAt != null ||
+        row.hiddenAt != null ||
+        (row.expiresAt != null && row.expiresAt! <= now)) {
+      unawaited(_search(query.text));
+      return;
+    }
     widget.state.selectAndPrepare(hit.conversationId);
     Navigator.of(context).push(
       sharedAxisRoute<void>(

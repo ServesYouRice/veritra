@@ -3548,6 +3548,7 @@ END''');
       final rows = await customSelect(
         'SELECT m.key AS key, m.conversation_id AS conversation_id, '
         'm.sender_account_id AS sender, m.created_at AS created_at, '
+        'm.expires_at AS expires_at, '
         "snippet($_searchTable, 0, '$snippetMatchStart', '$snippetMatchEnd', "
         "'…', 16) AS snippet "
         'FROM $_searchTable JOIN local_messages m ON m.search_id = '
@@ -3572,6 +3573,7 @@ END''');
             senderAccountId: row.read<String>('sender'),
             createdAt: row.read<int>('created_at'),
             snippet: row.read<String>('snippet'),
+            expiresAt: row.read<int?>('expires_at'),
           ),
       ];
     }
