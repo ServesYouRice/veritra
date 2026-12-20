@@ -1094,6 +1094,8 @@ void main() {
     final before = api.chain.length;
     api.listRead = 'unavailable';
     await state.debugPostRecoveryDeviceList();
+    // Second review: the seed is not spent on a list that was not checked.
+    expect(api.chain, hasLength(before));
     api.listRead = 'normal';
     await state.refreshDevices();
     await _until(() => api.chain.length == before + 1);

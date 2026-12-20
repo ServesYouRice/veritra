@@ -576,8 +576,12 @@ extension AppStateDeviceList on AppState {
       if (statement == null) {
         final status = await pins.refresh(account, force: true);
         final head = status.pin;
-        if (status.state != DeviceListState.ok || head == null) {
-          // Kept for the next device refresh ([_retryRecoveryDeviceList]).
+        // Only on a head the server just showed: a seed spent on an older
+        // one is refused. An unchecked list keeps the seed for the next
+        // device refresh ([_retryRecoveryDeviceList]).
+        if (status.state != DeviceListState.ok ||
+            head == null ||
+            !status.fresh) {
           unawaited(_refreshOwnListState().catchError((Object _) {}));
           return;
         }
