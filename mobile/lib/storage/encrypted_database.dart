@@ -2857,6 +2857,28 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
             ]))
           .get();
 
+  /// Like [readMessages], newest first, one page at a time.
+  Future<List<LocalMessage>> readNewestMessages(
+    String conversationId, {
+    required int limit,
+    int offset = 0,
+  }) =>
+      (select(localMessages)
+            ..where(
+              (table) =>
+                  table.conversationId.equals(conversationId) &
+                  (table.expiresAt.isNull() |
+                      table.expiresAt.isBiggerThanValue(
+                        DateTime.now().toUtc().millisecondsSinceEpoch,
+                      )),
+            )
+            ..orderBy([
+              (table) => OrderingTerm.desc(table.createdAt),
+              (table) => OrderingTerm.asc(table.key),
+            ])
+            ..limit(limit, offset: offset))
+          .get();
+
   Future<List<LocalMessageReaction>> readReactions(String conversationId) {
     final query = select(localMessageReactions).join([
       innerJoin(

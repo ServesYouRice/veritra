@@ -299,6 +299,28 @@ void main() {
       expect(hit.channelId, 'chan_a');
     });
 
+    test('the newest rows come a page at a time, newest first', () async {
+      final store = createStore();
+      final database = await open(store);
+      final later = DateTime.now().toUtc().add(const Duration(hours: 1));
+      await database.applyMessageEffects(<MessageEffect>[
+        message('a', 'one', at: 1),
+        message('c', 'three', at: 3),
+        message('b', 'two', at: 2),
+        message('d', 'gone', at: 4, expiresAt: 5),
+        message('e', 'other chat', at: 9, conversation: 'conv_2'),
+        message('f', 'tie', at: 3, expiresAt: later.millisecondsSinceEpoch),
+      ]);
+      Future<List<String>> keys(int limit, int offset) async => [
+            for (final row in await store.loadNewestMessages('conv_1',
+                limit: limit, offset: offset))
+              row.key,
+          ];
+      expect(await keys(2, 0), <String>['dev_peer:c', 'dev_peer:f']);
+      expect(await keys(2, 2), <String>['dev_peer:b', 'dev_peer:a']);
+      expect(await keys(2, 4), isEmpty);
+    });
+
     test('signing out and resetting empty the index', () async {
       final store = createStore();
       final database = await open(store);

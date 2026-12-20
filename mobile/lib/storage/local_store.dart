@@ -1170,6 +1170,15 @@ abstract class LocalStore {
   /// Decrypted history for one conversation, oldest first (D23).
   Future<List<LocalMessage>> loadMessages(String conversationId);
 
+  /// Up to [limit] unexpired rows of one conversation, newest first (by
+  /// creation time, then key ascending), after skipping [offset]. For a
+  /// chat-list preview, which needs only the newest row it may quote.
+  Future<List<LocalMessage>> loadNewestMessages(
+    String conversationId, {
+    required int limit,
+    int offset = 0,
+  });
+
   /// One decrypted row by its key, or null.
   Future<LocalMessage?> loadMessage(String key);
   Future<List<LocalMessageReaction>> loadReactions(String conversationId);
@@ -3234,6 +3243,20 @@ class MemoryLocalStore implements LocalStore {
       _history.messages(conversationId);
 
   @override
+  Future<List<LocalMessage>> loadNewestMessages(
+    String conversationId, {
+    required int limit,
+    int offset = 0,
+  }) async {
+    final rows = _history.messages(conversationId)
+      ..sort((a, b) {
+        final byTime = b.createdAt.compareTo(a.createdAt);
+        return byTime != 0 ? byTime : a.key.compareTo(b.key);
+      });
+    return rows.skip(offset).take(limit).toList();
+  }
+
+  @override
   Future<LocalMessage?> loadMessage(String key) async => _history.message(key);
 
   @override
@@ -5110,6 +5133,18 @@ class SecureLocalStore implements LocalStore {
   @override
   Future<List<LocalMessage>> loadMessages(String conversationId) async =>
       (await _database()).readMessages(conversationId);
+
+  @override
+  Future<List<LocalMessage>> loadNewestMessages(
+    String conversationId, {
+    required int limit,
+    int offset = 0,
+  }) async =>
+      (await _database()).readNewestMessages(
+        conversationId,
+        limit: limit,
+        offset: offset,
+      );
 
   @override
   Future<LocalMessage?> loadMessage(String key) async =>
