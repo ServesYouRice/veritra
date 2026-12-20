@@ -14,6 +14,8 @@ Environment=PRIVATE_MESSENGER_ENV=production
 # credentials stay in the mount's own configuration, not here. Create an empty
 # file named veritra-off-host on that storage once: the job refuses a
 # directory without it, so an unmounted path is never taken for the storage.
+# Once set, removing it fails the job; PRIVATE_MESSENGER_BACKUP_OFFSITE=off
+# (with no off-host directory) stops the off-host copy on purpose.
 # PRIVATE_MESSENGER_BACKUP_KEEP sets how many backups each place keeps (7).
 EnvironmentFile=/etc/private-messenger/backup.env
 StateDirectory=private-messenger

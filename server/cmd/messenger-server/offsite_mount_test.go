@@ -260,3 +260,66 @@ func TestDoctorReportsBackupsByPlace(t *testing.T) {
 		}
 	}
 }
+
+// Once a copy reached the off-host storage, a run without the off-host
+// directory (a cron entry or a manual run missing the variable) is a failure,
+// not a quiet local-only success that switches the off-host alert off
+// (second review A2). Only PRIVATE_MESSENGER_BACKUP_OFFSITE=off turns it off.
+func TestScheduledBackupWithoutItsOffsiteDirectoryKeepsTheAlertOn(t *testing.T) {
+	source := seedInstance(t, "live")
+	clock := time.Date(2026, 12, 20, 3, 15, 0, 0, time.UTC)
+	options := scheduledBackupOptions{
+		LocalDir: filepath.Join(source.DataDir, "backups"), OffsiteDir: mountedOffsite(t), Keep: 2,
+		Now: func() time.Time { return clock },
+	}
+	if err := scheduledBackup(context.Background(), source, options, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	copied := clock
+
+	clock = clock.Add(time.Hour)
+	options.OffsiteDir = ""
+	var output bytes.Buffer
+	err := scheduledBackup(context.Background(), source, options, &output)
+	if err == nil || !strings.Contains(err.Error(), "PRIVATE_MESSENGER_BACKUP_OFFSITE=off") {
+		t.Fatalf("a run without the off-host directory after an off-host copy: err=%v output=%q", err, output.String())
+	}
+	status, _ := backupstatus.Read(source.DataDir)
+	if !status.OffsiteConfigured || status.ConsecutiveFailures != 1 || status.LastFailureStep != backupstatus.StepOffsite ||
+		!status.LastSuccessAt.Equal(copied) || !status.LastOffsiteSuccessAt.Equal(copied) || !status.LastLocalSuccessAt.Equal(clock) {
+		t.Fatalf("status=%#v", status)
+	}
+
+	// Turned off on purpose: a local-only success, and the alert stops.
+	clock = clock.Add(time.Hour)
+	options.OffsiteOff = true
+	output.Reset()
+	if err := scheduledBackup(context.Background(), source, options, &output); err != nil {
+		t.Fatal(err)
+	}
+	status, _ = backupstatus.Read(source.DataDir)
+	if status.OffsiteConfigured || !status.LastSuccessAt.Equal(clock) || status.ConsecutiveFailures != 0 {
+		t.Fatalf("status after turning the off-host copy off: %#v", status)
+	}
+	if !strings.Contains(output.String(), "off-host copy: OFF") {
+		t.Fatalf("output=%q", output.String())
+	}
+}
+
+func TestScheduledBackupOptionsReadTheOffSwitch(t *testing.T) {
+	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", "")
+	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE", "off")
+	options, err := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir()))
+	if err != nil || !options.OffsiteOff {
+		t.Fatalf("options=%#v err=%v", options, err)
+	}
+	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", "/offsite")
+	if _, err := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir())); err == nil {
+		t.Fatal("an off-host directory together with the off switch was accepted")
+	}
+	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", "")
+	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE", "maybe")
+	if _, err := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir())); err == nil {
+		t.Fatal("an unknown off switch value was accepted")
+	}
+}

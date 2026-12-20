@@ -76,6 +76,10 @@ func requireOffsiteMount(cfg config.Config, dir string) error {
 type scheduledBackupOptions struct {
 	LocalDir   string
 	OffsiteDir string
+	// OffsiteOff says the operator turned the off-host copy off on purpose
+	// (PRIVATE_MESSENGER_BACKUP_OFFSITE=off). Without it, a run with no
+	// off-host directory after an off-host copy once succeeded fails.
+	OffsiteOff bool
 	Keep       int
 	Now        func() time.Time
 }
@@ -86,6 +90,16 @@ func scheduledBackupOptionsFromEnv(cfg config.Config) (scheduledBackupOptions, e
 		OffsiteDir: strings.TrimSpace(os.Getenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR")),
 		Keep:       defaultBackupKeep,
 		Now:        time.Now,
+	}
+	switch value := strings.TrimSpace(os.Getenv("PRIVATE_MESSENGER_BACKUP_OFFSITE")); value {
+	case "":
+	case "off":
+		if options.OffsiteDir != "" {
+			return options, errors.New("PRIVATE_MESSENGER_BACKUP_OFFSITE=off and PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR are both set; choose one")
+		}
+		options.OffsiteOff = true
+	default:
+		return options, errors.New("PRIVATE_MESSENGER_BACKUP_OFFSITE takes only the value off")
 	}
 	if value := strings.TrimSpace(os.Getenv("PRIVATE_MESSENGER_BACKUP_KEEP")); value != "" {
 		keep, err := strconv.Atoi(value)
@@ -134,8 +148,17 @@ func scheduledBackup(ctx context.Context, cfg config.Config, options scheduledBa
 	if drillErr != nil {
 		return failAfterBackup(backupstatus.StepVerify, drillErr)
 	}
-	if err := backupstatus.RecordLocalSuccess(cfg.DataDir, options.OffsiteDir != "", options.Now()); err != nil {
+	// Once this job has had an off-host directory, a run without one is a
+	// lost setting, not a choice: it fails and keeps the off-host alert on,
+	// unless the operator turned the copy off explicitly.
+	previous, _ := backupstatus.Read(cfg.DataDir)
+	expectOffsite := options.OffsiteDir != "" ||
+		(!options.OffsiteOff && (previous.OffsiteConfigured || previous.LastOffsiteSuccessAt != nil))
+	if err := backupstatus.RecordLocalSuccess(cfg.DataDir, expectOffsite, options.Now()); err != nil {
 		return failAfterBackup(backupstatus.StepVerify, err)
+	}
+	if expectOffsite && options.OffsiteDir == "" {
+		return failAfterBackup(backupstatus.StepOffsite, errors.New("earlier runs copied backups off-host, but PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR is not set; set it again, or set PRIVATE_MESSENGER_BACKUP_OFFSITE=off to stop the off-host copy"))
 	}
 	if options.OffsiteDir != "" {
 		if err := requireOffsiteMount(cfg, options.OffsiteDir); err != nil {
@@ -166,6 +189,8 @@ func scheduledBackup(ctx context.Context, cfg config.Config, options scheduledBa
 	fmt.Fprintf(stdout, "scheduled backup verified: %s\n", name)
 	if options.OffsiteDir != "" {
 		fmt.Fprintln(stdout, "off-host copy: verified")
+	} else if options.OffsiteOff {
+		fmt.Fprintln(stdout, "off-host copy: OFF (PRIVATE_MESSENGER_BACKUP_OFFSITE=off); this backup is lost with this host unless something else copies it")
 	} else {
 		fmt.Fprintln(stdout, "off-host copy: NONE (PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR is not set); this backup is lost with this host unless something else copies it")
 	}

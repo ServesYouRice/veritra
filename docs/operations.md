@@ -1233,7 +1233,7 @@ downward API) and let only the collector's namespace reach port 9090.
 | `VeritraBackupStale` (critical) | No verified backup for 26 h | Read the newest backup run's `scheduled-backup` log; check that the backup job is scheduled at all |
 | `VeritraBackupNeverSucceeded` (critical) | No verified backup since install | Run a backup now (`scheduled-backup`; in the owner's cluster the `backup-now` admin run) |
 | `VeritraBackupFailing` (warning) | The last backup run(s) failed | `last_failure_step` in `<data dir>/backup-status.json` names the step (backup, verify, ...); check disk space first |
-| `VeritraOffHostBackupStale` (critical) | The backup job has an off-host directory, but no copy there was verified for 26 h (or ever) | Check that the storage is mounted and holds `veritra-off-host`, then run a backup; the local backup may still be fine |
+| `VeritraOffHostBackupStale` (critical) | The backup job has (or once had) an off-host directory, but no copy there was verified for 26 h (or ever) | Check that the storage is mounted and holds `veritra-off-host` and that the job still has `PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR`, then run a backup; the local backup may still be fine. Only `PRIVATE_MESSENGER_BACKUP_OFFSITE=off` stops it on purpose |
 | `VeritraServerDown` (critical) | Metrics not scraped for 5 min, or no target at all | Check the server pod or process, then the network policy and the collector |
 
 **External uptime check.** Monitor `https://<host>/healthz` from outside
@@ -1415,9 +1415,14 @@ that file (the storage is not mounted) or is on the same file system as the
 live data (not compared on Windows). It cannot tell a second disk in the same
 host from remote storage; that part is yours. Without the variable the run
 makes a local backup only and prints `off-host copy: NONE`; use that when
-something else copies `<data dir>/backups`, as rclone does on k3s. Compose
-sets the variable when `PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH` names the host
-directory. Run the
+something else copies `<data dir>/backups`, as rclone does on k3s. Once a
+run has had the variable, a run without it fails at the off-host step and the
+off-host alert stays on, so a cron entry or manual run that lost the setting
+is not mistaken for a choice. To stop copying off-host on purpose, unset the
+variable and set `PRIVATE_MESSENGER_BACKUP_OFFSITE=off`; the run then prints
+`off-host copy: OFF`. Compose sets the variable when
+`PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH` names the host directory, and passes
+`PRIVATE_MESSENGER_BACKUP_OFFSITE` on. Run the
 job daily with `deploy/systemd/private-messenger-backup.timer`, or with
 `docker compose --profile backup run --rm backup` from the host scheduler.
 

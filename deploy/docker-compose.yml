@@ -111,6 +111,8 @@ services:
       PRIVATE_MESSENGER_DATA_DIR: /data
       PRIVATE_MESSENGER_ENV: production
       PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR: "${PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH:+/offsite}"
+      # "off" stops the off-host copy on purpose after one was configured.
+      PRIVATE_MESSENGER_BACKUP_OFFSITE: "${PRIVATE_MESSENGER_BACKUP_OFFSITE:-}"
       PRIVATE_MESSENGER_BACKUP_KEEP: "${PRIVATE_MESSENGER_BACKUP_KEEP:-7}"
       # The restore drill stages under /data/.veritra-restore-drill, not /tmp.
       # About 75% of mem_limit; change both together.
