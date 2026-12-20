@@ -29,7 +29,7 @@
 #
 # Needs Go, Docker and the busybox:1.37.0 image, or, with
 # VERITRA_CAPACITY_HOST=1, no Docker: the server then runs as a plain host
-# process (scenario load only; no CPU or memory limit unless
+# process (scenarios load and backup; no CPU or memory limit unless
 # VERITRA_CAPACITY_CPUS="0-1" pins it with taskset and GOMEMLIMIT is set), and
 # the peak figures are the process's own (VmHWM, CPU share of one core). Use
 # it where Docker cannot run, and label the numbers as host-process numbers. Everything is local and
@@ -50,7 +50,7 @@ case "$tier" in
 esac
 tier_env=${tier_env:-}
 host_mode=${VERITRA_CAPACITY_HOST:-0}
-if [ "$host_mode" = 1 ] && [ "$scenario" != load ]; then echo "VERITRA_CAPACITY_HOST=1 runs the load scenario only" >&2; exit 2; fi
+if [ "$host_mode" = 1 ] && [ "$scenario" = restart ]; then echo "VERITRA_CAPACITY_HOST=1 runs the load and backup scenarios only" >&2; exit 2; fi
 # server_env holds the NAME=value settings handed to the server, in order.
 # shellcheck disable=SC2206
 server_env=($tier_env ${VERITRA_CAPACITY_SERVER_ENV:-})
@@ -166,7 +166,12 @@ if [ "$scenario" != load ]; then
   sleep $(( duration / 3 ))
   start=$(date +%s)
   if [ "$scenario" = backup ]; then
-    docker exec "$name" /usr/local/bin/messenger-server scheduled-backup >/dev/null
+    if [ "$host_mode" = 1 ]; then
+      env PRIVATE_MESSENGER_ENV=production PRIVATE_MESSENGER_DATA_DIR="$work/data" \
+        ${VERITRA_CAPACITY_CPUS:+taskset -c "$VERITRA_CAPACITY_CPUS"} "$work/bin/messenger-server" scheduled-backup >/dev/null
+    else
+      docker exec "$name" /usr/local/bin/messenger-server scheduled-backup >/dev/null
+    fi
     echo "scenario: scheduled-backup finished in $(( $(date +%s) - start )) s" | tee -a "$result.log"
   else
     docker restart -t 30 "$name" >/dev/null

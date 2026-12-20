@@ -1561,7 +1561,7 @@ run (C8): one group of 500 accounts, with the member limit at 500 and
 `DELIVERIES_PER_MINUTE` at 1,002 set for the container; `-group-size`
 resizes it, and `VERITRA_CAPACITY_SERVER_ENV` passes other server settings.
 Where Docker cannot run, `VERITRA_CAPACITY_HOST=1` runs the server as a host
-process (load scenario only, no CPU or memory limit; label those numbers as
+process (load and backup scenarios only, no CPU or memory limit; label those numbers as
 host-process numbers). `go test -run Scenario ./internal/app` replays a provider stall and a
 restart with wake work in flight. Run `promtool test rules
 veritra-alerts.test.yml veritra-alerts.cluster.test.yml` in `deploy/monitoring` after changing a rule.
