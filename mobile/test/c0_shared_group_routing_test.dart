@@ -327,6 +327,72 @@ void main() {
       expect(backInA, 1);
     });
 
+    testWidgets(
+        'second review: a paste still being read when the channel changes '
+        'lands in the channel it was made in', (tester) async {
+      final crypto = _Mls();
+      final state = AppState(
+        apiClientFactory: (_) => _Api(),
+        syncServiceFactory: (_, __) => _QuietSync(),
+        localStore: MemoryLocalStore(),
+        cryptoService: crypto,
+        attachmentService: AttachmentCryptoService(_NoBindings()),
+      )
+        ..session = _owner
+        ..api = _Api()
+        ..conversations = [
+          Conversation(
+            id: 'shared',
+            kind: 'community_shared',
+            communityId: 'comm',
+            createdBy: 'alice',
+          ),
+        ]
+        ..channelsByCommunity = {
+          'comm': [_channel('chan_a', 'open'), _channel('chan_b', 'open')]
+        };
+      addTearDown(state.dispose);
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      state.selectChannel('shared', 'chan_a');
+      final dir = Directory.systemTemp.createTempSync('c0_tray_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/slow-for-a.txt')..writeAsStringSync('a');
+      final release = Completer<void>();
+      const pasteboard = MethodChannel('pasteboard');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(pasteboard,
+          (call) async {
+        if (call.method != 'files') return null;
+        await release.future;
+        return <String>[file.path];
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(pasteboard, null));
+      await tester.pumpWidget(chat(state));
+      await tester.pumpAndSettle();
+      final field = tester.element(find.byType(EditableText).last);
+      await tester.runAsync(() async {
+        Actions.invoke(
+            field, const PasteTextIntent(SelectionChangedCause.keyboard));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      // The channel changes while the clipboard is still being read.
+      state.selectChannel('shared', 'chan_b');
+      await tester.pump();
+      await tester.runAsync(() async {
+        release.complete();
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      });
+      await tester.pump();
+      final inB = find.textContaining('slow-for-a').evaluate().length;
+      state.selectChannel('shared', 'chan_a');
+      await tester.pump();
+      final inA = find.textContaining('slow-for-a').evaluate().length;
+      await tester.pumpWidget(const SizedBox());
+      debugDefaultTargetPlatformOverride = null;
+      expect(inB, 0);
+      expect(inA, 1);
+    });
+
     testWidgets('an old draft cannot be moved where posting is restricted',
         (tester) async {
       phone(tester);

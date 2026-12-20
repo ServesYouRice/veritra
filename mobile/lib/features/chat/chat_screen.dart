@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show File, FileSystemException;
 import 'dart:math' as math;
 
 import 'package:file_selector/file_selector.dart' show XFile;
@@ -960,9 +961,29 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
-  Future<void> _addFiles(List<XFile> files, {Set<String>? temporary}) =>
-      addAttachmentFiles(context, widget.state, _attachments, files,
-          temporaryPaths: temporary ?? const <String>{});
+  /// Adds [files] to [tray], taken before any wait, so files read while the
+  /// channel changed still wait in the channel they came from. A tray that
+  /// was dropped meanwhile (another conversation) takes nothing, and the
+  /// app's own temporary copies are deleted.
+  Future<void> _addFiles(
+    List<XFile> files, {
+    Set<String>? temporary,
+    ComposerAttachments? tray,
+  }) async {
+    final target = tray ?? _attachments;
+    if (!_trays.containsValue(target)) {
+      for (final path in temporary ?? const <String>{}) {
+        try {
+          await File(path).delete();
+        } on FileSystemException {
+          // Already gone.
+        }
+      }
+      return;
+    }
+    await addAttachmentFiles(context, widget.state, target, files,
+        temporaryPaths: temporary ?? const <String>{});
+  }
 
   Future<void> _startVoiceNote() async {
     final l10n = context.l10n;
@@ -979,21 +1000,24 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _stopVoiceNote() async {
+    final tray = _attachments;
     final file = await _voice.finish();
-    if (file != null && mounted) await _addVoiceNote(file);
+    if (file != null && mounted) await _addVoiceNote(file, tray: tray);
   }
 
   /// The finished recording waits on the tray; Send encrypts and uploads it
   /// like any other file.
-  Future<void> _addVoiceNote(XFile file) =>
-      _addFiles(<XFile>[file], temporary: <String>{file.path});
+  Future<void> _addVoiceNote(XFile file, {ComposerAttachments? tray}) =>
+      _addFiles(<XFile>[file], temporary: <String>{file.path}, tray: tray);
 
   /// Ctrl+V with files or an image on the clipboard; false means the
   /// clipboard held neither and the text paste goes ahead.
   Future<bool> _pasteFiles() async {
+    final tray = _attachments;
     final clipboard = await readClipboardFiles();
     if (clipboard.files.isEmpty || !mounted) return false;
-    await _addFiles(clipboard.files, temporary: clipboard.temporary);
+    await _addFiles(clipboard.files,
+        temporary: clipboard.temporary, tray: tray);
     return true;
   }
 
