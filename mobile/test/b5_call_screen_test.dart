@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/calls/call_controller.dart';
@@ -20,6 +21,7 @@ Widget _app(Widget child, {Locale locale = const Locale('en')}) => MaterialApp(
 
 void main() {
   testWidgets('incoming call shows accept and decline', (tester) async {
+    final semantics = tester.ensureSemantics();
     // The native WebRTC plugin does not exist in tests: refuse its calls.
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
@@ -73,6 +75,20 @@ void main() {
     expect(find.byKey(const Key('call-decline')), findsOneWidget);
     expect(find.text('Incoming call'), findsOneWidget);
     expect(find.byKey(const Key('call-mute')), findsNothing);
+    // Review 2026-12-12: each button is one node that says its name and
+    // takes the tap, not a label beside an unnamed button.
+    await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+    for (final key in <String>['call-accept', 'call-decline']) {
+      final data = tester
+          .getSemantics(find
+              .descendant(
+                  of: find.byKey(Key(key)), matching: find.byType(IconButton))
+              .first)
+          .getSemanticsData();
+      expect(data.hasAction(SemanticsAction.tap), isTrue, reason: key);
+      expect(data.label, isNotEmpty, reason: key);
+    }
+    semantics.dispose();
 
     await tester.pumpWidget(const SizedBox());
     await tester.runAsync(() async {
