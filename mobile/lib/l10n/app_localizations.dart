@@ -3909,6 +3909,18 @@ abstract class AppLocalizations {
   /// **'A message from a device that isn\'t approved was hidden.'**
   String get chatMessageUnapprovedDevice;
 
+  /// No description provided for @chatHiddenWhatHappened.
+  ///
+  /// In en, this message translates to:
+  /// **'What happened?'**
+  String get chatHiddenWhatHappened;
+
+  /// No description provided for @chatHiddenWhatHappenedDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn\'t confirm that this message came from one of the sender\'s approved devices, so it stays hidden and can\'t be shown. Compare safety numbers with them to check their devices.'**
+  String get chatHiddenWhatHappenedDetail;
+
   /// No description provided for @chatKeyRenewalNoAdmin.
   ///
   /// In en, this message translates to:

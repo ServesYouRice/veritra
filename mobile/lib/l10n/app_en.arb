@@ -849,6 +849,8 @@
   "chatMessageInvalid": "A message could not be read",
   "chatMessageUndecryptable": "Couldn't unlock this message",
   "chatMessageUnapprovedDevice": "A message from a device that isn't approved was hidden.",
+  "chatHiddenWhatHappened": "What happened?",
+  "chatHiddenWhatHappenedDetail": "We couldn't confirm that this message came from one of the sender's approved devices, so it stays hidden and can't be shown. Compare safety numbers with them to check their devices.",
   "chatKeyRenewalNoAdmin": "No admin or moderator in this channel can renew its key; ask one to join.",
   "chatSentFromRemovedDevice": "Sent from a device {name} removed",
   "@chatSentFromRemovedDevice": {"placeholders": {"name": {"type": "String", "example": "Ana"}}},

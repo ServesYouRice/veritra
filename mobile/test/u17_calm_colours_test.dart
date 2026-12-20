@@ -477,6 +477,65 @@ void main() {
       });
     }
 
+    testWidgets(
+        'review 2026-12-12: each hidden-message warning offers "What '
+        'happened?" with a safe next step and never the text', (tester) async {
+      final state = signedIn()
+        ..conversations = [
+          Conversation(
+              id: 'conv', kind: 'dm', title: 'Team', createdBy: 'alice'),
+        ];
+      addTearDown(state.dispose);
+      await store.saveCryptoState(
+          StoredCryptoState(
+              counter: 1, stateKey: List.filled(32, 1), sealedState: [1]),
+          0);
+      InsertMessageEffect row(String key, String kind, int at) =>
+          InsertMessageEffect(
+              key: key,
+              serverMessageId: key.split(':').last,
+              conversationId: 'conv',
+              senderAccountId: 'alice',
+              senderDeviceId: 'dev',
+              kind: kind,
+              body: 'secret words',
+              createdAt: at,
+              state: LocalMessageState.received);
+      await store.commitMlsTransition(MlsStateTransition(
+          messageId: 'seed-1',
+          conversationId: 'conv',
+          expectedCounter: 1,
+          expectedCursor: 0,
+          state: StoredCryptoState(
+              counter: 2, stateKey: List.filled(32, 1), sealedState: [2]),
+          cursor: 1,
+          messageEffects: [
+            row('dev:m1', LocalMessageKind.unverifiable, 1),
+            row('unapproved:7:m2', LocalMessageKind.invalid, 2),
+          ]));
+      await state.refreshHistory('conv');
+      await tester.pumpWidget(MaterialApp(
+          theme: veritraLightTheme(),
+          home: ChatScreen(state: state, conversationId: 'conv')));
+      await tester.pumpAndSettle();
+      final asks = find.widgetWithText(TextButton, 'What happened?');
+      expect(asks, findsNWidgets(2));
+      for (var i = 0; i < 2; i++) {
+        await tester.tap(asks.at(i));
+        await tester.pumpAndSettle();
+        final dialog = find.byType(AlertDialog);
+        expect(dialog, findsOneWidget);
+        expect(
+            find.descendant(
+                of: dialog, matching: find.text('Compare safety numbers')),
+            findsOneWidget);
+        expect(find.textContaining('secret words'), findsNothing);
+        await tester.tap(find.text('OK'));
+        await tester.pumpAndSettle();
+      }
+      await tester.pumpWidget(const SizedBox());
+    });
+
     testWidgets('a paused conversation that needs a choice stays red',
         (tester) async {
       final theme = veritraLightTheme();

@@ -636,6 +636,8 @@
   "chatMessageInvalid": "Jedna poruka nije mogla da se pročita",
   "chatMessageUndecryptable": "Ova poruka nije mogla da se otključa",
   "chatMessageUnapprovedDevice": "Sakrivena je poruka sa uređaja koji nije odobren.",
+  "chatHiddenWhatHappened": "Šta se dogodilo?",
+  "chatHiddenWhatHappenedDetail": "Nismo mogli da potvrdimo da je ova poruka stigla sa jednog od odobrenih uređaja pošiljaoca, pa ostaje skrivena i ne može da se prikaže. Uporedite bezbednosne brojeve sa njim da proverite njegove uređaje.",
   "chatKeyRenewalNoAdmin": "Nijedan administrator ni moderator u ovom kanalu ne može da obnovi njegov ključ; zamolite nekog od njih da se pridruži.",
   "chatSentFromRemovedDevice": "Poslato sa uređaja koji je uklonjen sa naloga korisnika {name}",
   "chatSentFromOwnRemovedDevice": "Poslato sa uređaja koji ste uklonili",

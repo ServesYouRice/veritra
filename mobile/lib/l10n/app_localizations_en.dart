@@ -2353,6 +2353,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'A message from a device that isn\'t approved was hidden.';
 
   @override
+  String get chatHiddenWhatHappened => 'What happened?';
+
+  @override
+  String get chatHiddenWhatHappenedDetail =>
+      'We couldn\'t confirm that this message came from one of the sender\'s approved devices, so it stays hidden and can\'t be shown. Compare safety numbers with them to check their devices.';
+
+  @override
   String get chatKeyRenewalNoAdmin =>
       'No admin or moderator in this channel can renew its key; ask one to join.';
 

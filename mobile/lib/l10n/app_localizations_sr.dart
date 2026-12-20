@@ -2369,6 +2369,13 @@ class AppLocalizationsSr extends AppLocalizations {
       'Сакривена је порука са уређаја који није одобрен.';
 
   @override
+  String get chatHiddenWhatHappened => 'Шта се догодило?';
+
+  @override
+  String get chatHiddenWhatHappenedDetail =>
+      'Нисмо могли да потврдимо да је ова порука стигла са једног од одобрених уређаја пошиљаоца, па остаје скривена и не може да се прикаже. Упоредите безбедносне бројеве са њим да проверите његове уређаје.';
+
+  @override
   String get chatKeyRenewalNoAdmin =>
       'Ниједан администратор ни модератор у овом каналу не може да обнови његов кључ; замолите неког од њих да се придружи.';
 
@@ -8152,6 +8159,13 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   @override
   String get chatMessageUnapprovedDevice =>
       'Sakrivena je poruka sa uređaja koji nije odobren.';
+
+  @override
+  String get chatHiddenWhatHappened => 'Šta se dogodilo?';
+
+  @override
+  String get chatHiddenWhatHappenedDetail =>
+      'Nismo mogli da potvrdimo da je ova poruka stigla sa jednog od odobrenih uređaja pošiljaoca, pa ostaje skrivena i ne može da se prikaže. Uporedite bezbednosne brojeve sa njim da proverite njegove uređaje.';
 
   @override
   String get chatKeyRenewalNoAdmin =>

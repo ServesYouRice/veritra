@@ -53,6 +53,7 @@ import 'poll_widgets.dart';
 import 'sender_colors.dart';
 import '../reports/report_message_screen.dart';
 import 'typing_line.dart';
+import 'hidden_message_help.dart';
 import 'voice_notes.dart';
 import 'voice_recorder.dart';
 import '../../core/receipts_state.dart' show MessageTick;
@@ -2091,6 +2092,8 @@ class _MessageList extends StatelessWidget {
                     ? null
                     : (choices) =>
                         state.votePoll(conversationId, local.key, choices),
+                onWhatHappened: () =>
+                    showHiddenMessageHelp(context, state, conversationId),
                 onClosePoll: local == null ||
                         local.kind != LocalMessageKind.poll ||
                         local.senderAccountId != state.session?.accountId ||
@@ -2674,7 +2677,11 @@ class _MessageBubble extends StatelessWidget {
     this.pollMembers,
     this.onVote,
     this.onClosePoll,
+    this.onWhatHappened,
   });
+
+  /// Explains a hidden message (review 2026-12-12); null where unavailable.
+  final VoidCallback? onWhatHappened;
 
   /// For a poll bubble: who is looking, the roster whose votes count, and the
   /// vote sender (null when voting is unavailable).
@@ -2837,6 +2844,18 @@ class _MessageBubble extends StatelessWidget {
   bool get _isUnapprovedSender =>
       local?.kind == LocalMessageKind.invalid &&
       local!.key.startsWith(unapprovedSenderKeyPrefix);
+
+  /// Review 2026-12-12: why a message is hidden, and a safe next step.
+  List<Widget> _whatHappened(AppLocalizations l10n) => <Widget>[
+        if (onWhatHappened != null)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: onWhatHappened,
+              child: Text(l10n.chatHiddenWhatHappened),
+            ),
+          ),
+      ];
 
   String _placeholderLabel(AppLocalizations l10n) => _isUndecryptable
       ? l10n.chatMessageUndecryptable
@@ -3094,7 +3113,7 @@ class _MessageBubble extends StatelessWidget {
                           fontStyle: FontStyle.italic,
                         ),
                       )
-                    else if (unverifiable)
+                    else if (unverifiable) ...<Widget>[
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
@@ -3114,8 +3133,9 @@ class _MessageBubble extends StatelessWidget {
                             ),
                           ),
                         ],
-                      )
-                    else if (placeholder)
+                      ),
+                      ..._whatHappened(l10n),
+                    ] else if (placeholder) ...<Widget>[
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: <Widget>[
@@ -3138,8 +3158,9 @@ class _MessageBubble extends StatelessWidget {
                             ),
                           ),
                         ],
-                      )
-                    else if (poll != null)
+                      ),
+                      if (_isUnapprovedSender) ..._whatHappened(l10n),
+                    ] else if (poll != null)
                       PollCard(
                         poll: poll,
                         ownAccountId: ownAccountId,
