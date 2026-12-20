@@ -167,3 +167,24 @@ func TestComposeHasNoDefaultOffsiteDirectory(t *testing.T) {
 		}
 	}
 }
+
+// Compose refuses to start without PRIVATE_MESSENGER_PUBLIC_ORIGIN, so every
+// install step that tells people to set VERITRA_IMAGE and start the caddy
+// profile names it too (second review A4).
+func TestComposeInstallStepsNameThePublicOrigin(t *testing.T) {
+	for _, name := range []string{"operations.md", "https-second-pc.md"} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// One install step is one numbered list item.
+		for _, step := range regexp.MustCompile(`(?m)^\s*\d+\. `).Split(string(raw), -1) {
+			if end := strings.Index(step, "\n#"); end >= 0 {
+				step = step[:end]
+			}
+			if strings.Contains(step, "docker compose --profile caddy up") && !strings.Contains(step, "PRIVATE_MESSENGER_PUBLIC_ORIGIN") {
+				t.Errorf("%s: an install step starts Compose without naming PRIVATE_MESSENGER_PUBLIC_ORIGIN:\n%s", name, step)
+			}
+		}
+	}
+}

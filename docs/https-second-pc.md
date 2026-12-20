@@ -10,7 +10,9 @@ and a certificate the second PC trusts. Pick one path.
 2. Point it at the server PC's address (public DNS, or a local DNS entry).
 3. Use the Compose + Caddy profile: put the name in `deploy/caddy/Caddyfile`
    (replace `messenger.example.com` and the email), set `VERITRA_IMAGE` as in
-   `deploy/docker-compose.yml`, and run `docker compose --profile caddy up -d`. Caddy gets the certificate by itself.
+   `deploy/docker-compose.yml` and `PRIVATE_MESSENGER_PUBLIC_ORIGIN` to
+   `https://chat.example.com` (Compose refuses to start without it), and run
+   `docker compose --profile caddy up -d`. Caddy gets the certificate by itself.
    For a server that is not reachable from the internet, use a DNS-01 challenge
    (see operations.md, option 1); that needs a Caddy build with your DNS
    provider's plugin, which the stock image does not have.
@@ -24,7 +26,9 @@ Nothing to install on the second PC.
    the site name (for example `veritra.home.arpa`) and add one line,
    `tls internal`, inside that site block. Keep everything else: the log
    filters that keep tokens out of Caddy's logs and the security headers are
-   part of it. Start it with `docker compose --profile caddy up -d`.
+   part of it. Set `PRIVATE_MESSENGER_PUBLIC_ORIGIN=https://veritra.home.arpa`
+   (Compose refuses to start without it), then start it with
+   `docker compose --profile caddy up -d`.
    Caddy creates its own CA and makes the certificate. Veritra's own rule
    (operations.md) is a DNS name: no IP addresses and no `.local` names.
 2. Make the name resolve on the second PC. Add one line to

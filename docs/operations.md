@@ -524,6 +524,13 @@ every category row once. The mobile client writes the bounded pages to a local
 
 ## Upgrade and rollback
 
+**Upgrading a Compose install from a release before these changes.** Compose
+now refuses to start until `PRIVATE_MESSENGER_PUBLIC_ORIGIN` is set (an empty
+value runs without account recovery and history backups). With an off-host
+copy, create the empty `veritra-off-host` file on that storage before the
+next backup run, or the run fails at the off-host step (its local backup is
+kept). Nothing else changes for existing data.
+
 1. Run a completed backup and copy its whole directory off-host.
 2. Stop the service and verify the server process exited.
 3. Install the pinned release artifact or container, then start one replica.
@@ -832,7 +839,7 @@ The app accepts only HTTPS and has no "skip certificate check". For a second PC 
 
 1. **Domain name:** Use a hostname in a domain you control, e.g. `chat.example.com`.
 2. **DNS:** Point the record at the server PC's local LAN address (or public DNS record resolving to the private IP).
-3. **Caddy setup:** In `deploy/caddy/Caddyfile`, set your hostname (replace `messenger.example.com` and email), set `VERITRA_IMAGE` in `deploy/docker-compose.yml`, and start Caddy with:
+3. **Caddy setup:** In `deploy/caddy/Caddyfile`, set your hostname (replace `messenger.example.com` and email), set `VERITRA_IMAGE` in `deploy/docker-compose.yml`, set `PRIVATE_MESSENGER_PUBLIC_ORIGIN=https://chat.example.com` (Compose refuses to start without it; an empty value runs without account recovery and history backups), and start Caddy with:
    ```sh
    docker compose --profile caddy up -d
    ```
@@ -841,7 +848,7 @@ The app accepts only HTTPS and has no "skip certificate check". For a second PC 
 
 #### Path B: Internal CA (local network only, no public domain)
 
-1. **Server PC configuration:** Edit `deploy/caddy/Caddyfile` in place. Change the site block domain to a local DNS name (for example, `veritra.home.arpa`) and add `tls internal` inside that site block. Keep the security headers and log filters intact (they prevent token leakage in Caddy logs). Start Caddy:
+1. **Server PC configuration:** Edit `deploy/caddy/Caddyfile` in place. Change the site block domain to a local DNS name (for example, `veritra.home.arpa`) and add `tls internal` inside that site block. Keep the security headers and log filters intact (they prevent token leakage in Caddy logs). Set `PRIVATE_MESSENGER_PUBLIC_ORIGIN=https://veritra.home.arpa` (Compose refuses to start without it). Start Caddy:
    ```sh
    docker compose --profile caddy up -d
    ```
