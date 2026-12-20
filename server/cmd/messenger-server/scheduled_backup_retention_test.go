@@ -43,7 +43,7 @@ func TestScheduledBackupOffsiteFailureKeepsLocalRetention(t *testing.T) {
 	source := seedInstance(t, "live")
 	clock := time.Date(2026, 10, 25, 0, 0, 0, 0, time.UTC)
 	options := scheduledBackupOptions{
-		LocalDir: filepath.Join(source.DataDir, "backups"), OffsiteDir: t.TempDir(), Keep: 2,
+		LocalDir: filepath.Join(source.DataDir, "backups"), OffsiteDir: mountedOffsite(t), Keep: 2,
 		Now: func() time.Time { return clock },
 	}
 	withFault(t, "offsite:copy", &os.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC})
@@ -61,7 +61,7 @@ func TestScheduledBackupOffsiteFailureKeepsLocalRetention(t *testing.T) {
 	if len(local) > options.Keep || !slices.Contains(local, backupName(clock)) {
 		t.Fatalf("local backups after repeated off-host failures: %v (keep %d, newest %s)", local, options.Keep, backupName(clock))
 	}
-	if entries, _ := os.ReadDir(options.OffsiteDir); len(entries) != 0 {
+	if entries := offsiteEntries(t, options.OffsiteDir); len(entries) != 0 {
 		t.Fatalf("off-host directory changed: %v", entries)
 	}
 }

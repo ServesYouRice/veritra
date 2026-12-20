@@ -24,6 +24,11 @@ const (
 // LastDrillAt and LastDrillPassed record the most recent restore drill:
 // the one every scheduled backup runs, or `verify-backup` run against this
 // data directory (for example on an off-host copy).
+//
+// LastSuccessAt is a whole run. LastLocalSuccessAt is a local backup that
+// passed its drill, whatever happened to the off-host copy afterwards, and
+// LastOffsiteSuccessAt a verified copy on the off-host storage. Only
+// LastOffsiteDrillAt shows that such a copy was restored.
 type Status struct {
 	LastAttemptAt       time.Time  `json:"last_attempt_at"`
 	LastSuccessAt       *time.Time `json:"last_success_at,omitempty"`
@@ -32,6 +37,12 @@ type Status struct {
 	ConsecutiveFailures int        `json:"consecutive_failures"`
 	LastDrillAt         *time.Time `json:"last_drill_at,omitempty"`
 	LastDrillPassed     bool       `json:"last_drill_passed,omitempty"`
+
+	LastLocalSuccessAt     *time.Time `json:"last_local_success_at,omitempty"`
+	OffsiteConfigured      bool       `json:"offsite_configured,omitempty"`
+	LastOffsiteSuccessAt   *time.Time `json:"last_offsite_success_at,omitempty"`
+	LastOffsiteDrillAt     *time.Time `json:"last_offsite_drill_at,omitempty"`
+	LastOffsiteDrillPassed bool       `json:"last_offsite_drill_passed,omitempty"`
 }
 
 // Steps a scheduled backup can fail at.
@@ -118,6 +129,39 @@ func RecordDrill(dataDir string, passed bool, now time.Time) error {
 		now = now.UTC()
 		status.LastDrillAt = &now
 		status.LastDrillPassed = passed
+		return write(dataDir, status)
+	})
+}
+
+// RecordLocalSuccess marks a local backup that passed its restore drill, and
+// whether the run goes on to copy it off-host. It keeps every other field.
+func RecordLocalSuccess(dataDir string, offsiteConfigured bool, now time.Time) error {
+	return withLock(dataDir, func() error {
+		status, _ := Read(dataDir)
+		now = now.UTC()
+		status.LastLocalSuccessAt = &now
+		status.OffsiteConfigured = offsiteConfigured
+		return write(dataDir, status)
+	})
+}
+
+// RecordOffsiteSuccess marks a copy that was verified on the off-host storage.
+func RecordOffsiteSuccess(dataDir string, now time.Time) error {
+	return withLock(dataDir, func() error {
+		status, _ := Read(dataDir)
+		now = now.UTC()
+		status.LastOffsiteSuccessAt = &now
+		return write(dataDir, status)
+	})
+}
+
+// RecordOffsiteDrill records a restore drill that read an off-host copy.
+func RecordOffsiteDrill(dataDir string, passed bool, now time.Time) error {
+	return withLock(dataDir, func() error {
+		status, _ := Read(dataDir)
+		now = now.UTC()
+		status.LastOffsiteDrillAt = &now
+		status.LastOffsiteDrillPassed = passed
 		return write(dataDir, status)
 	})
 }

@@ -15,7 +15,7 @@ import (
 
 func TestScheduledBackupVerifiesCopiesAndPrunes(t *testing.T) {
 	source := seedInstance(t, "live")
-	offsite := t.TempDir()
+	offsite := mountedOffsite(t)
 	clock := time.Date(2026, 9, 24, 0, 0, 0, 0, time.UTC)
 	options := scheduledBackupOptions{
 		LocalDir: filepath.Join(source.DataDir, "backups"), OffsiteDir: offsite, Keep: 2,
@@ -43,7 +43,9 @@ func TestScheduledBackupVerifiesCopiesAndPrunes(t *testing.T) {
 		}
 		var names []string
 		for _, entry := range entries {
-			names = append(names, entry.Name())
+			if entry.Name() != offsiteMarkerName {
+				names = append(names, entry.Name())
+			}
 		}
 		want := []string{"veritra-20200101T000000Z", "veritra-20260926T000000Z", "veritra-20260927T000000Z", "veritra-manual-copy"}
 		if len(names) != len(want) {
@@ -68,7 +70,7 @@ func TestScheduledBackupVerifiesCopiesAndPrunes(t *testing.T) {
 
 func TestScheduledBackupFailureIsRecordedWithoutSuccess(t *testing.T) {
 	source := seedInstance(t, "live")
-	offsite := t.TempDir()
+	offsite := mountedOffsite(t)
 	clock := time.Date(2026, 9, 24, 0, 0, 0, 0, time.UTC)
 	options := scheduledBackupOptions{
 		LocalDir: filepath.Join(source.DataDir, "backups"), OffsiteDir: offsite, Keep: 3,
@@ -85,7 +87,7 @@ func TestScheduledBackupFailureIsRecordedWithoutSuccess(t *testing.T) {
 			t.Fatalf("status=%#v", status)
 		}
 	}
-	if entries, _ := os.ReadDir(offsite); len(entries) != 0 {
+	if entries := offsiteEntries(t, offsite); len(entries) != 0 {
 		t.Fatalf("a partial off-host backup was published: %v", entries)
 	}
 	faultHook = func(string) error { return nil }

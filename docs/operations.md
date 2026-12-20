@@ -1210,6 +1210,7 @@ downward API) and let only the collector's namespace reach port 9090.
 | `VeritraBackupStale` (critical) | No verified backup for 26 h | Read the newest backup run's `scheduled-backup` log; check that the backup job is scheduled at all |
 | `VeritraBackupNeverSucceeded` (critical) | No verified backup since install | Run a backup now (`scheduled-backup`; in the owner's cluster the `backup-now` admin run) |
 | `VeritraBackupFailing` (warning) | The last backup run(s) failed | `last_failure_step` in `<data dir>/backup-status.json` names the step (backup, verify, ...); check disk space first |
+| `VeritraOffHostBackupStale` (critical) | The backup job has an off-host directory, but no copy there was verified for 26 h (or ever) | Check that the storage is mounted and holds `veritra-off-host`, then run a backup; the local backup may still be fine |
 | `VeritraServerDown` (critical) | Metrics not scraped for 5 min, or no target at all | Check the server pod or process, then the network policy and the collector |
 
 **External uptime check.** Monitor `https://<host>/healthz` from outside
@@ -1376,14 +1377,24 @@ How a provider's refusal is treated:
 1. writes a backup to `<data dir>/backups/veritra-<UTC time>`;
 2. proves it with a disposable restore drill (restore into a scratch
    directory, migrate, check); a backup is not a success until this passes;
-3. copies it to `PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR`, verifies every file
+3. if `PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR` is set, checks that off-host
+   storage is mounted there, copies the backup to it, verifies every file
    there against the manifest, and only then publishes it under its name;
 4. keeps the newest `PRIVATE_MESSENGER_BACKUP_KEEP` (default 7) scheduled
    backups in each place. Nothing else in those directories is removed.
 
 The off-host directory is a mount from separately controlled storage (NFS,
 SMB, an rclone or restic mount). Its credentials live in that mount's own
-configuration, so none pass through the server's environment or logs. Run the
+configuration, so none pass through the server's environment or logs. Create
+an empty file named `veritra-off-host` on that storage once. Before it copies
+or prunes anything there, the job refuses a directory that is absent, lacks
+that file (the storage is not mounted) or is on the same file system as the
+live data (not compared on Windows). It cannot tell a second disk in the same
+host from remote storage; that part is yours. Without the variable the run
+makes a local backup only and prints `off-host copy: NONE`; use that when
+something else copies `<data dir>/backups`, as rclone does on k3s. Compose
+sets the variable when `PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH` names the host
+directory. Run the
 job daily with `deploy/systemd/private-messenger-backup.timer`, or with
 `docker compose --profile backup run --rm backup` from the host scheduler.
 
@@ -1394,6 +1405,15 @@ below plus a server start, usually minutes for a single node. Alert when
 (no verified backup yet), or when `veritra_backup_consecutive_failures` is
 above zero (see [Monitoring and alerts](#monitoring-and-alerts)). The metrics and `<data dir>/backup-status.json` hold times, a
 failure step and a count only.
+
+The last verified local backup, the last verified off-host copy and the last
+restore test of an off-host copy are recorded apart
+(`veritra_backup_local_*` and `veritra_backup_offhost_*`; `doctor` prints all
+three). A failed off-host copy leaves the local result green and the off-host
+one at its old time. For the restore test, run `verify-backup` on a copy in
+the off-host directory, monthly and after any change to the storage:
+`docker compose --profile backup run --rm backup verify-backup
+/offsite/veritra-<UTC time>`.
 
 `messenger-server verify-backup <path>` runs the same restore drill on any
 backup, for example on the off-host copy from a clean host. It passes only

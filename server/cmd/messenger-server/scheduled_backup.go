@@ -3,11 +3,14 @@ package main
 // Scheduled backups (card I45, T45B). One run takes a backup, proves it with
 // a disposable restore drill, copies it to the off-host directory, verifies
 // the copy, and prunes old local backups. Only a run that passes all of that
-// counts as a success in the status file the server reports from.
+// counts as a success in the status file the server reports from, which also
+// records the local backup and the off-host copy apart.
 //
 // The off-host destination is a directory that the host mounts (NFS, SMB,
 // an rclone or restic mount, ...), so no storage credential passes through
-// this process, its environment or its logs.
+// this process, its environment or its logs. A mount that is missing looks
+// like an ordinary folder on the server's own disk, so requireOffsiteMount
+// checks it before anything is copied or pruned there.
 
 import (
 	"context"
@@ -28,7 +31,47 @@ import (
 const (
 	backupNamePrefix  = "veritra-"
 	defaultBackupKeep = 7
+	// offsiteMarkerName is the empty file the operator creates once on the
+	// off-host storage. It is absent while that storage is not mounted.
+	offsiteMarkerName = "veritra-off-host"
 )
+
+// sameFileSystem is a variable so tests, which have one disk, can stand in
+// for mounted storage.
+var sameFileSystem = onSameFileSystem
+
+// requireOffsiteMount reports why dir is not the mounted off-host storage:
+// it is absent, it lacks the operator's marker, or it is on the disk that
+// holds the live data, so losing that disk would lose the copy as well.
+func requireOffsiteMount(cfg config.Config, dir string) error {
+	info, err := os.Stat(dir)
+	if os.IsNotExist(err) {
+		return errors.New("the off-host directory is not there; is its storage mounted?")
+	}
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return errors.New("the off-host path is not a directory")
+	}
+	marker, err := os.Lstat(filepath.Join(dir, offsiteMarkerName))
+	if os.IsNotExist(err) || (err == nil && !marker.Mode().IsRegular()) {
+		return fmt.Errorf("the off-host directory has no %s file, so its storage does not look mounted; on the mounted storage, create that empty file once", offsiteMarkerName)
+	}
+	if err != nil {
+		return err
+	}
+	for _, live := range []string{cfg.DataDir, filepath.Dir(cfg.DatabasePath), cfg.StoragePath} {
+		same, err := sameFileSystem(dir, live)
+		if err != nil {
+			return err
+		}
+		if same {
+			return errors.New("the off-host directory is on the same file system as the live data, so it would be lost with this host; mount separate storage there")
+		}
+	}
+	return nil
+}
 
 type scheduledBackupOptions struct {
 	LocalDir   string
@@ -91,8 +134,17 @@ func scheduledBackup(ctx context.Context, cfg config.Config, options scheduledBa
 	if drillErr != nil {
 		return failAfterBackup(backupstatus.StepVerify, drillErr)
 	}
+	if err := backupstatus.RecordLocalSuccess(cfg.DataDir, options.OffsiteDir != "", options.Now()); err != nil {
+		return failAfterBackup(backupstatus.StepVerify, err)
+	}
 	if options.OffsiteDir != "" {
+		if err := requireOffsiteMount(cfg, options.OffsiteDir); err != nil {
+			return failAfterBackup(backupstatus.StepOffsite, err)
+		}
 		if err := copyBackupOffsite(local, filepath.Join(options.OffsiteDir, name)); err != nil {
+			return failAfterBackup(backupstatus.StepOffsite, err)
+		}
+		if err := backupstatus.RecordOffsiteSuccess(cfg.DataDir, options.Now()); err != nil {
 			return failAfterBackup(backupstatus.StepOffsite, err)
 		}
 	}
@@ -100,6 +152,10 @@ func scheduledBackup(ctx context.Context, cfg config.Config, options scheduledBa
 		return fail(backupstatus.StepPrune, err)
 	}
 	if options.OffsiteDir != "" {
+		// The storage may have gone away since the copy.
+		if err := requireOffsiteMount(cfg, options.OffsiteDir); err != nil {
+			return fail(backupstatus.StepPrune, err)
+		}
 		if err := pruneBackups(options.OffsiteDir, options.Keep); err != nil {
 			return fail(backupstatus.StepPrune, err)
 		}
@@ -108,7 +164,61 @@ func scheduledBackup(ctx context.Context, cfg config.Config, options scheduledBa
 		return err
 	}
 	fmt.Fprintf(stdout, "scheduled backup verified: %s\n", name)
+	if options.OffsiteDir != "" {
+		fmt.Fprintln(stdout, "off-host copy: verified")
+	} else {
+		fmt.Fprintln(stdout, "off-host copy: NONE (PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR is not set); this backup is lost with this host unless something else copies it")
+	}
 	return nil
+}
+
+// recordStandaloneOffsiteDrill records a `verify-backup` result as a drill of
+// the off-host copy when path is in the mounted off-host directory.
+func recordStandaloneOffsiteDrill(cfg config.Config, path string, passed bool, now time.Time, stderr io.Writer) {
+	offsite := strings.TrimSpace(os.Getenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR"))
+	if offsite == "" || requireOffsiteMount(cfg, offsite) != nil {
+		return
+	}
+	if _, err := os.Stat(cfg.DatabasePath); err != nil {
+		return
+	}
+	root, rootErr := filepath.EvalSymlinks(offsite)
+	target, targetErr := filepath.EvalSymlinks(path)
+	if rootErr != nil || targetErr != nil {
+		return
+	}
+	root, rootErr = filepath.Abs(root)
+	target, targetErr = filepath.Abs(target)
+	if rootErr != nil || targetErr != nil || filepath.Dir(target) != root {
+		return
+	}
+	if err := backupstatus.RecordOffsiteDrill(cfg.DataDir, passed, now); err != nil {
+		fmt.Fprintln(stderr, "warning: could not record the off-host restore drill result in backup-status.json")
+	}
+}
+
+// reportBackups prints what backup-status.json holds, with the local backup,
+// the off-host copy and its restore test apart: only the last two say whether
+// this host can be lost.
+func reportBackups(cfg config.Config, stdout io.Writer) {
+	status, ok := backupstatus.Read(cfg.DataDir)
+	if !ok {
+		fmt.Fprintln(stdout, "backups: none recorded")
+		return
+	}
+	at := func(when *time.Time) string {
+		if when == nil {
+			return "never"
+		}
+		return when.UTC().Format(time.RFC3339)
+	}
+	fmt.Fprintf(stdout, "last verified local backup: %s\n", at(status.LastLocalSuccessAt))
+	fmt.Fprintf(stdout, "last verified off-host copy: %s\n", at(status.LastOffsiteSuccessAt))
+	drill := at(status.LastOffsiteDrillAt)
+	if status.LastOffsiteDrillAt != nil && !status.LastOffsiteDrillPassed {
+		drill += " (FAILED)"
+	}
+	fmt.Fprintf(stdout, "last restore test of an off-host copy: %s\n", drill)
 }
 
 // recordStandaloneDrill records a `verify-backup` result in the status the

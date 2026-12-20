@@ -126,6 +126,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		err := verifyBackup(ctx, cfg, fs.Args(), stdout)
 		if len(fs.Args()) == 1 {
 			recordStandaloneDrill(cfg, err == nil, time.Now(), stderr)
+			recordStandaloneOffsiteDrill(cfg, fs.Arg(0), err == nil, time.Now(), stderr)
 		}
 		return err
 	case "scheduled-backup":
@@ -401,6 +402,7 @@ func doctor(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	fmt.Fprintln(stdout, "storage: ok")
 	reportStorageLimit(ctx, store, limitSource, stdout)
 	reportRecovery(cfg, stdout)
+	reportBackups(cfg, stdout)
 	fmt.Fprintln(stdout, "telemetry: disabled")
 	if cfg.EnableMetrics {
 		fmt.Fprintln(stdout, "local metrics: /metrics")

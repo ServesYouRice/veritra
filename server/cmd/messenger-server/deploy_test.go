@@ -150,3 +150,20 @@ func TestComposeForwardsThePublicOrigin(t *testing.T) {
 		t.Fatal("the systemd environment example does not mention PRIVATE_MESSENGER_PUBLIC_ORIGIN")
 	}
 }
+
+// The backup service has no off-host directory until the operator names one,
+// so a folder next to the data is never taken for a remote copy (C13).
+func TestComposeHasNoDefaultOffsiteDirectory(t *testing.T) {
+	compose := readDeployFile(t, "docker-compose.yml")
+	if strings.Contains(compose, "./offsite") {
+		t.Fatal("compose defaults the off-host copy to a local folder")
+	}
+	if !strings.Contains(compose, `PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR: "${PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH:+/offsite}"`) {
+		t.Fatal("the backup service reports an off-host directory although none is set")
+	}
+	for _, name := range []string{"docker-compose.yml", "systemd/private-messenger-backup.service"} {
+		if !strings.Contains(readDeployFile(t, name), offsiteMarkerName) {
+			t.Fatalf("%s does not name the marker file", name)
+		}
+	}
+}
