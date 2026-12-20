@@ -833,6 +833,33 @@ void main() {
       state.dispose();
     });
 
+    testWidgets('a result whose channel is gone leaves the selection',
+        (tester) async {
+      await start(channelId: 'chan_gone');
+      state.conversations = [
+        Conversation(
+            id: 'conv_1', kind: 'community_shared', communityId: 'comm')
+      ];
+      state.channelsByCommunity = {
+        'comm': [
+          Channel(
+              id: 'chan_b',
+              name: 'chan_b',
+              communityId: 'comm',
+              kind: 'open',
+              conversationId: 'conv_1',
+              layoutGeneration: 1)
+        ]
+      };
+      state.selectChannel('conv_1', 'chan_b');
+      await showHit(tester);
+      await tester.tap(snippet().last);
+      await tester.pumpAndSettle();
+      expect(state.selectedChannelFor('conv_1'), 'chan_b');
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
     testWidgets('tapping a result opens that chat at the message', (
       tester,
     ) async {

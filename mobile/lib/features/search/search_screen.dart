@@ -568,9 +568,26 @@ class _SearchScreenState extends State<SearchScreen> {
       unawaited(_search(query.text));
       return;
     }
-    // A shared group shows one channel: the one the message was posted in.
-    if (hit.channelId != null) {
-      widget.state.selectChannel(hit.conversationId, hit.channelId);
+    // A shared group shows one channel: the one the message was posted in,
+    // while it is still an open or announcement channel of that group.
+    final conversation = widget.state.conversations
+        .where((item) => item.id == hit.conversationId)
+        .firstOrNull;
+    final channel = conversation?.communityId == null
+        ? null
+        : widget.state.channelsByCommunity[conversation!.communityId]
+            ?.where(
+              (item) =>
+                  item.id == hit.channelId &&
+                  item.conversationId == hit.conversationId &&
+                  item.isRouted &&
+                  item.kind != 'private',
+            )
+            .firstOrNull;
+    if (conversation != null &&
+        conversation.isCommunityShared &&
+        channel != null) {
+      widget.state.selectChannel(hit.conversationId, channel.id);
     }
     widget.state.selectAndPrepare(hit.conversationId);
     Navigator.of(context).push(
