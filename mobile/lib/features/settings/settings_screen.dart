@@ -453,8 +453,8 @@ class SettingsScreen extends StatelessWidget {
                     ],
                   ),
                   _header(l10n.settingsSectionDangerZone),
-                  // Destructive actions live together at the bottom, with Sign
-                  // out last (U18).
+                  // Destructive actions live at the bottom, with Sign out
+                  // last (U18).
                   TileGroup(
                     children: <Widget>[
                       ListTile(
@@ -471,6 +471,13 @@ class SettingsScreen extends StatelessWidget {
                             ? null
                             : () => _confirmDeleteAccount(context),
                       ),
+                    ],
+                  ),
+                  // Review 2026-12-12: signing out here is not deleting
+                  // anything, so it sits in its own group, still last.
+                  const SizedBox(height: BoneSpacing.md),
+                  TileGroup(
+                    children: <Widget>[
                       ListTile(
                         key: const ValueKey<String>('settings-sign-out'),
                         leading: Icon(
@@ -481,6 +488,7 @@ class SettingsScreen extends StatelessWidget {
                           l10n.settingsSignOut,
                           style: TextStyle(color: theme.colorScheme.error),
                         ),
+                        subtitle: Text(l10n.settingsSignOutThisDevice),
                         onTap:
                             state.busy ? null : () => _confirmLogout(context),
                       ),

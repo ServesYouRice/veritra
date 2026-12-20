@@ -299,6 +299,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get settingsSignOut => 'Одјави се';
 
   @override
+  String get settingsSignOutThisDevice =>
+      'Само овај уређај. Остали уређаји остају пријављени.';
+
+  @override
   String get settingsSignOutOthers => 'Одјави друге уређаје';
 
   @override
@@ -6093,6 +6097,10 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get settingsSignOut => 'Odjavi se';
+
+  @override
+  String get settingsSignOutThisDevice =>
+      'Samo ovaj uređaj. Ostali uređaji ostaju prijavljeni.';
 
   @override
   String get settingsSignOutOthers => 'Odjavi druge uređaje';

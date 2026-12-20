@@ -297,6 +297,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsSignOut => 'Sign out';
 
   @override
+  String get settingsSignOutThisDevice =>
+      'Only this device. Your other devices stay signed in.';
+
+  @override
   String get settingsSignOutOthers => 'Sign out other devices';
 
   @override

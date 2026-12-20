@@ -93,6 +93,7 @@
   "settingsTestPushUnavailable": "Доступно када се овај уређај региструје",
   "settingsTestPushRegistered": "Регистровано: {provider}",
   "settingsSignOut": "Одјави се",
+  "settingsSignOutThisDevice": "Само овај уређај. Остали уређаји остају пријављени.",
   "settingsSignOutOthers": "Одјави друге уређаје",
   "settingsSignOutOthersDetail": "Завршава све сесије осим ове",
   "settingsBackup": "Шифрована резервна копија",

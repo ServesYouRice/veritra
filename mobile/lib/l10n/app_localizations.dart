@@ -609,6 +609,12 @@ abstract class AppLocalizations {
   /// **'Sign out'**
   String get settingsSignOut;
 
+  /// No description provided for @settingsSignOutThisDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Only this device. Your other devices stay signed in.'**
+  String get settingsSignOutThisDevice;
+
   /// No description provided for @settingsSignOutOthers.
   ///
   /// In en, this message translates to:

@@ -147,6 +147,7 @@
     "placeholders": {"provider": {"type": "String", "example": "UnifiedPush"}}
   },
   "settingsSignOut": "Sign out",
+  "settingsSignOutThisDevice": "Only this device. Your other devices stay signed in.",
   "settingsSignOutOthers": "Sign out other devices",
   "settingsSignOutOthersDetail": "Ends every session except this one",
   "settingsBackup": "Encrypted backup",
