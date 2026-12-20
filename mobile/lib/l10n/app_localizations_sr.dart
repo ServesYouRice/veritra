@@ -2512,6 +2512,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get chatCancelReply => 'Откажи одговор';
 
   @override
+  String get chatChannelChanged =>
+      'Овај канал се променио. Провери га и пошаљи поново.';
+
+  @override
   String chatPostingIn(String channel, String community) {
     return 'Објава у #$channel · $community';
   }
@@ -8305,6 +8309,10 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get chatCancelReply => 'Otkaži odgovor';
+
+  @override
+  String get chatChannelChanged =>
+      'Ovaj kanal se promenio. Proveri ga i pošalji ponovo.';
 
   @override
   String chatPostingIn(String channel, String community) {

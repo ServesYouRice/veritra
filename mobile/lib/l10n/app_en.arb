@@ -897,6 +897,7 @@
   "chatReplyingTo": "Replying to: {preview}",
   "@chatReplyingTo": {"placeholders": {"preview": {"type": "String"}}},
   "chatCancelReply": "Cancel reply",
+  "chatChannelChanged": "This channel changed. Check it and send again.",
   "chatPostingIn": "Posting in #{channel} · {community}",
   "@chatPostingIn": {"placeholders": {"channel": {"type": "String"}, "community": {"type": "String"}}},
   "chatUnsentDraft": "Unsent text from before: {preview}",

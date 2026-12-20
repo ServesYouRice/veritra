@@ -4623,7 +4623,7 @@ class AppState extends ChangeNotifier
     if (_disposed || !_syncOwnerActive(owner, generation)) return false;
     // A channel moved, removed or re-laid out meanwhile: the draft stays.
     if (_channelRouteFor(conversationId, channelId) != route) {
-      _opErrors[Ops.send] = _channelChanged;
+      _opErrors[Ops.send] = l10n.chatChannelChanged;
       notifyListeners();
       return false;
     }
@@ -4635,9 +4635,6 @@ class AppState extends ChangeNotifier
       channelId: channelId,
     );
   }
-
-  static const _channelChanged =
-      'This channel changed. Check it and send again.';
 
   Map<String, Object?> _composedBody(String id, String text) => composeMessage(
         text,
@@ -4948,7 +4945,7 @@ class AppState extends ChangeNotifier
     if (service == null || _mlsCrypto == null) return false;
     if (current == null || client == null) return false;
     if (!mayPost(conversationId, channelId: channelId)) {
-      _opErrors[Ops.attachment] = 'Only admins can post';
+      _opErrors[Ops.attachment] = l10n.chatPostingRestricted;
       notifyListeners();
       return false;
     }
@@ -5654,7 +5651,7 @@ class AppState extends ChangeNotifier
     );
     if (route == null && _isSharedGroup(conversationId)) {
       if (channelId != null) {
-        _opErrors[Ops.send] = _channelChanged;
+        _opErrors[Ops.send] = l10n.chatChannelChanged;
         notifyListeners();
       }
       return false;
@@ -5662,7 +5659,7 @@ class AppState extends ChangeNotifier
     final routeChannelId = channelId ?? _selectedChannels[conversationId];
     if (restrictedPostTypes.contains(type) &&
         !mayPost(conversationId, channelId: routeChannelId)) {
-      _opErrors[Ops.send] = 'Only admins can post';
+      _opErrors[Ops.send] = l10n.chatPostingRestricted;
       notifyListeners();
       return false;
     }
@@ -6013,11 +6010,11 @@ class AppState extends ChangeNotifier
         // waited its turn; the composer keeps the draft on a refusal.
         if (route != null &&
             _channelRouteFor(conversation.id, route.channelId) != route) {
-          throw const UserFacingException(_channelChanged);
+          throw UserFacingException(l10n.chatChannelChanged);
         }
         if (restrictedPostTypes.contains(type) &&
             !mayPost(conversation.id, channelId: route?.channelId)) {
-          throw const UserFacingException('Only admins can post');
+          throw UserFacingException(l10n.chatPostingRestricted);
         }
         // W11: this account's profile key (and the group's, once a commit has
         // added devices) rides along with a post.

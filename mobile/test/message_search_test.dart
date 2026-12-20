@@ -833,6 +833,76 @@ void main() {
       state.dispose();
     });
 
+    testWidgets('closing a result\'s chat shows the earlier channel again',
+        (tester) async {
+      await start(channelId: 'chan_a');
+      state.conversations = [
+        Conversation(
+            id: 'conv_1', kind: 'community_shared', communityId: 'comm')
+      ];
+      state.channelsByCommunity = {
+        'comm': [
+          for (final id in ['chan_a', 'chan_b'])
+            Channel(
+                id: id,
+                name: id,
+                communityId: 'comm',
+                kind: 'open',
+                conversationId: 'conv_1',
+                layoutGeneration: 1)
+        ]
+      };
+      state.selectChannel('conv_1', 'chan_b');
+      await showHit(tester);
+      // A fast double tap opens one chat.
+      await tester.tap(snippet().last);
+      await tester.tap(snippet().last, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatScreen), findsOneWidget);
+      expect(state.selectedChannelFor('conv_1'), 'chan_a');
+      Navigator.of(tester.element(find.byType(ChatScreen))).pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatScreen), findsNothing);
+      expect(state.selectedChannelFor('conv_1'), 'chan_b');
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('an ended session clears and closes Search', (tester) async {
+      await start();
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => SearchScreen(state: state),
+              ),
+            ),
+            child: const Text('open search'),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open search'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'swordfish');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(snippet(), findsOneWidget);
+      api.unauthorized = true;
+      unawaited(state.refreshConversations());
+      for (var i = 0; i < 20 && state.session != null; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      }
+      await tester.pump(const Duration(seconds: 1));
+      expect(state.session, isNull);
+      expect(snippet(), findsNothing);
+      expect(find.byType(SearchScreen), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
     testWidgets('a result whose channel is gone leaves the selection',
         (tester) async {
       await start(channelId: 'chan_gone');
@@ -892,9 +962,16 @@ class _SearchApi extends ApiClient {
 
   final List<String> metadataQueries = <String>[];
 
+  /// When set, the server answers 401: the session has ended.
+  bool unauthorized = false;
+
   @override
-  Future<List<Conversation>> conversations(String token) async =>
-      <Conversation>[Conversation(id: 'conv_1', kind: 'group', title: 'Team')];
+  Future<List<Conversation>> conversations(String token) async {
+    if (unauthorized) throw ApiException(401);
+    return <Conversation>[
+      Conversation(id: 'conv_1', kind: 'group', title: 'Team'),
+    ];
+  }
 
   @override
   Future<List<Device>> devices(String token) async => <Device>[];

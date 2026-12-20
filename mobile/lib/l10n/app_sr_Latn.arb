@@ -668,6 +668,7 @@
   "chatTypingMany": "Nekoliko osoba kuca…",
   "chatReplyingTo": "Odgovor na: {preview}",
   "chatCancelReply": "Otkaži odgovor",
+  "chatChannelChanged": "Ovaj kanal se promenio. Proveri ga i pošalji ponovo.",
   "chatPostingIn": "Objava u #{channel} · {community}",
   "chatUnsentDraft": "Neposlat tekst od ranije: {preview}",
   "chatUnsentDraftUse": "Koristi ovde",

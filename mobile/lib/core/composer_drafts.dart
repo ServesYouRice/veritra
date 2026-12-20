@@ -1,20 +1,3 @@
-/// Unsent composer text and the message it replies to, per conversation
-/// (T49C-4).
-///
-/// A chat screen reads its conversation's draft when it opens and writes it
-/// back as it changes, so leaving the conversation (another destination in
-/// the wide layout, another conversation, or back to the list) keeps what
-/// was typed.
-///
-/// Drafts are message text before encryption. They live in this object's
-/// memory and, through [onChanged], in the encrypted local database so they
-/// survive a restart (W6): never written anywhere else, never sent to the
-/// server, never logged, and cleared when the session ends. It is not a
-/// listenable on purpose: typing must not notify the app state.
-///
-/// The reply target is held as the message's key, not as a copy of the
-/// message: whoever draws or sends it reads the message from the current
-/// history, so an edit shows and a deleted or vanished target is dropped.
 /// Separates a conversation ID from a channel ID in a draft key. A control
 /// character, so no ID can contain it.
 const String _channelSeparator = '\u001f';
@@ -33,9 +16,27 @@ bool isChannelDraftKey(String key) => key.contains(_channelSeparator);
 /// The conversation part of a draft key.
 String draftConversationOf(String key) => key.split(_channelSeparator).first;
 
-/// Unsent text and reply targets, by draft key ([draftKeyFor]). The methods
-/// below name the key `conversationId` because, outside a shared group's
-/// channels, the key is the conversation ID.
+/// Unsent composer text and the message it replies to, per conversation,
+/// or per channel in a community's shared group (T49C-4).
+///
+/// A chat screen reads its conversation's draft when it opens and writes it
+/// back as it changes, so leaving the conversation (another destination in
+/// the wide layout, another conversation, or back to the list) keeps what
+/// was typed.
+///
+/// Drafts are message text before encryption. They live in this object's
+/// memory and, through [onChanged], in the encrypted local database so they
+/// survive a restart (W6): never written anywhere else, never sent to the
+/// server, never logged, and cleared when the session ends. It is not a
+/// listenable on purpose: typing must not notify the app state.
+///
+/// The reply target is held as the message's key, not as a copy of the
+/// message: whoever draws or sends it reads the message from the current
+/// history, so an edit shows and a deleted or vanished target is dropped.
+///
+/// Held by draft key ([draftKeyFor]). The methods below name the key
+/// `conversationId` because, outside a shared group's channels, the key is
+/// the conversation ID.
 class ComposerDrafts {
   final Map<String, String> _text = <String, String>{};
   final Map<String, String> _replyTo = <String, String>{};

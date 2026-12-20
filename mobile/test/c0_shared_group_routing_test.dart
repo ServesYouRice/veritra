@@ -1,7 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:private_messenger/core/link_preview_service.dart';
 import 'package:private_messenger/crypto/link_preview.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:private_messenger/crypto/attachment_crypto.dart';
+import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/composer_drafts.dart';
@@ -156,6 +161,34 @@ void main() {
     expect(state.errorFor(Ops.send), 'Only admins can post');
   });
 
+  test('a refused send speaks the app\'s language', () async {
+    final sr = lookupAppLocalizations(const Locale('sr'));
+    final crypto = _Mls();
+    final state = _state(crypto)..l10n = sr;
+    addTearDown(state.dispose);
+    state.conversations = [
+      Conversation(
+        id: 'shared',
+        kind: 'community_shared',
+        communityId: 'comm',
+        createdBy: 'carol',
+      ),
+    ];
+    state.channelsByCommunity = {
+      'comm': [_channel('chan_b', 'announcement')]
+    };
+    state.selectChannel('shared', 'chan_b');
+    expect(await state.sendMessageTo('shared', 'news'), isFalse);
+    expect(state.errorFor(Ops.send), sr.chatPostingRestricted);
+
+    state.channelsByCommunity = {
+      'comm': [_channel('chan_a', 'open')]
+    };
+    state.selectChannel('shared', 'chan_gone');
+    expect(await state.sendMessageTo('shared', 'hello'), isFalse);
+    expect(state.errorFor(Ops.send), sr.chatChannelChanged);
+  });
+
   group('drafts per channel', () {
     AppState twoChannels() {
       final state = _state(_Mls());
@@ -236,29 +269,115 @@ void main() {
       expect(inA, 1);
     });
 
-    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
-      testWidgets('a channel draft stays while the group is briefly unknown',
-          (tester) async {
-        final state = twoChannels();
-        addTearDown(state.dispose);
-        state.composerDrafts.setText('shared', 'group-wide text');
-        await tester.pumpWidget(chat(state));
-        await tester.pumpAndSettle();
-        await tester.enterText(find.byType(TextField).last, 'only for A');
-        // A refresh that drops the group for a moment.
-        final all = state.conversations;
-        state.conversations = const [];
-        state.selectChannel('shared', 'chan_b');
-        state.selectChannel('shared', 'chan_a');
-        await tester.pump();
-        final field = find.byType(TextField).last;
-        expect(tester.widget<TextField>(field).controller!.text, 'only for A');
-        state.conversations = all;
-        await tester.pump(const Duration(seconds: 1));
-        await tester.pumpWidget(const SizedBox());
-        expect(state.composerDrafts.textFor('shared'), 'group-wide text');
+    testWidgets('files waiting in one channel never wait in another',
+        (tester) async {
+      final crypto = _Mls();
+      final state = AppState(
+        apiClientFactory: (_) => _Api(),
+        syncServiceFactory: (_, __) => _QuietSync(),
+        localStore: MemoryLocalStore(),
+        cryptoService: crypto,
+        attachmentService: AttachmentCryptoService(_NoBindings()),
+      )
+        ..session = _owner
+        ..api = _Api()
+        ..conversations = [
+          Conversation(
+            id: 'shared',
+            kind: 'community_shared',
+            communityId: 'comm',
+            createdBy: 'alice',
+          ),
+        ]
+        ..channelsByCommunity = {
+          'comm': [_channel('chan_a', 'open'), _channel('chan_b', 'open')]
+        };
+      addTearDown(state.dispose);
+      // Pasting files into the composer is a desktop feature.
+      debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+      state.selectChannel('shared', 'chan_a');
+      final dir = Directory.systemTemp.createTempSync('c0_tray_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/report-for-a.txt')..writeAsStringSync('a');
+      const pasteboard = MethodChannel('pasteboard');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(pasteboard,
+          (call) async => call.method == 'files' ? <String>[file.path] : null);
+      addTearDown(() => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(pasteboard, null));
+      await tester.pumpWidget(chat(state));
+      await tester.pumpAndSettle();
+      final field = tester.element(find.byType(EditableText).last);
+      await tester.runAsync(() async {
+        Actions.invoke(
+            field, const PasteTextIntent(SelectionChangedCause.keyboard));
+        await Future<void>.delayed(const Duration(milliseconds: 200));
       });
+      await tester.pump();
+      expect(find.textContaining('report-for-a'), findsOneWidget);
 
+      state.selectChannel('shared', 'chan_b');
+      await tester.pump();
+      final inB = find.textContaining('report-for-a').evaluate().length;
+      state.selectChannel('shared', 'chan_a');
+      await tester.pump();
+      final backInA = find.textContaining('report-for-a').evaluate().length;
+      await tester.pumpWidget(const SizedBox());
+      debugDefaultTargetPlatformOverride = null;
+      expect(inB, 0);
+      expect(backInA, 1);
+    });
+
+    testWidgets('an old draft cannot be moved where posting is restricted',
+        (tester) async {
+      phone(tester);
+      final state = _state(_Mls());
+      addTearDown(state.dispose);
+      // Alice is a plain member, and chan_b is an announcement channel.
+      state.conversations = [
+        Conversation(
+          id: 'shared',
+          kind: 'community_shared',
+          communityId: 'comm',
+          createdBy: 'carol',
+        ),
+      ];
+      state.channelsByCommunity = {
+        'comm': [_channel('chan_b', 'announcement')]
+      };
+      state.selectChannel('shared', 'chan_b');
+      state.composerDrafts.setText('shared', 'typed before channels');
+      await tester.pumpWidget(chat(state));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('chat-unsent-draft')), findsOneWidget);
+      expect(find.byTooltip('Use here'), findsNothing);
+      expect(state.composerDrafts.textFor('shared'), 'typed before channels');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('a channel draft stays while the group is briefly unknown',
+        (tester) async {
+      final state = twoChannels();
+      addTearDown(state.dispose);
+      state.composerDrafts.setText('shared', 'group-wide text');
+      await tester.pumpWidget(chat(state));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'only for A');
+      // A refresh that drops the group for a moment.
+      final all = state.conversations;
+      state.conversations = const [];
+      state.selectChannel('shared', 'chan_b');
+      state.selectChannel('shared', 'chan_a');
+      await tester.pump();
+      final field = find.byType(TextField).last;
+      expect(tester.widget<TextField>(field).controller!.text, 'only for A');
+      state.conversations = all;
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+      expect(state.composerDrafts.textFor('shared'), 'group-wide text');
+    });
+
+    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
       testWidgets('the channel is named above the composer ($mode)',
           (tester) async {
         phone(tester);
@@ -589,4 +708,9 @@ class _Previews extends LinkPreviewService {
     modes.add(mode);
     return gate.future;
   }
+}
+
+class _NoBindings implements NativeCryptoBindings {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

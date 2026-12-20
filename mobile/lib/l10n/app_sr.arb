@@ -700,6 +700,7 @@
   "chatTypingMany": "Неколико особа куца…",
   "chatReplyingTo": "Одговор на: {preview}",
   "chatCancelReply": "Откажи одговор",
+  "chatChannelChanged": "Овај канал се променио. Провери га и пошаљи поново.",
   "chatPostingIn": "Објава у #{channel} · {community}",
   "chatUnsentDraft": "Непослат текст од раније: {preview}",
   "chatUnsentDraftUse": "Користи овде",

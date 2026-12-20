@@ -256,7 +256,6 @@ final class InsertMessageEffect extends MessageEffect {
       );
 }
 
-/// Replaces the text of [targetKey], only if [editorAccountId] sent it.
 /// The channel of a shared group that an own post in [effects] went to: the
 /// channel its own stored copy names, or null.
 String? sentChannelOf(List<MessageEffect> effects, String conversationId) {
@@ -270,6 +269,7 @@ String? sentChannelOf(List<MessageEffect> effects, String conversationId) {
   return null;
 }
 
+/// Replaces the text of [targetKey], only if [editorAccountId] sent it.
 final class EditMessageEffect extends MessageEffect {
   const EditMessageEffect({
     required this.targetKey,
@@ -3675,16 +3675,13 @@ END''');
   /// Every channel draft, by draft key. An unreadable row is skipped.
   Future<Map<String, ({String text, String? replyTo})>>
       readChannelDrafts() async => {
-            for (final row in await _channelDraftRows(null))
+            for (final row in await _channelDraftRows())
               if (_decodeChannelDraft(row.value) case final draft?)
                 row.name.substring(channelDraftPrefix.length): draft,
           };
 
-  Future<List<LocalMetadataData>> _channelDraftRows(String? conversationId) {
-    // With a conversation, its channels only: the key separator follows it.
-    final prefix = conversationId == null
-        ? channelDraftPrefix
-        : '$channelDraftPrefix$conversationId\u001f';
+  Future<List<LocalMetadataData>> _channelDraftRows() {
+    const prefix = channelDraftPrefix;
     return (select(localMetadata)
           ..where(
             (table) =>

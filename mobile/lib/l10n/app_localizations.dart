@@ -4101,6 +4101,12 @@ abstract class AppLocalizations {
   /// **'Cancel reply'**
   String get chatCancelReply;
 
+  /// No description provided for @chatChannelChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'This channel changed. Check it and send again.'**
+  String get chatChannelChanged;
+
   /// No description provided for @chatPostingIn.
   ///
   /// In en, this message translates to:

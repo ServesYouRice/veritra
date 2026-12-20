@@ -93,8 +93,21 @@ class _ChatScreenState extends State<ChatScreen> {
       TextEditingController.fromValue(_draftValue(_shownDraftKey));
   final scroll = ScrollController();
 
-  /// Files waiting to be sent from this conversation (W9, B4).
-  final _attachments = ComposerAttachments();
+  /// Files waiting to be sent (W9, B4), one tray per draft key: in a shared
+  /// group each channel keeps its own, so a file never moves to another.
+  final Map<String, ComposerAttachments> _trays =
+      <String, ComposerAttachments>{};
+
+  ComposerAttachments get _attachments =>
+      _trays[_shownDraftKey] ??= ComposerAttachments();
+
+  /// Empties and closes every tray, for a conversation change or dispose.
+  void _dropTrays() {
+    for (final tray in _trays.values) {
+      unawaited(tray.clear().whenComplete(tray.dispose));
+    }
+    _trays.clear();
+  }
 
   /// Records a voice note into [_attachments] (B1).
   late final VoiceRecorderController _voice = VoiceRecorderController(
@@ -136,6 +149,9 @@ class _ChatScreenState extends State<ChatScreen> {
     // A channel's draft stays while the channel is only briefly unknown (the
     // list is refreshing): the group-wide draft never replaces it that way.
     if (!isChannelDraftKey(key) && isChannelDraftKey(_shownDraftKey)) return;
+    // A recording belongs to the channel it was started in; it is dropped
+    // rather than added to another channel's tray.
+    if (_voice.isRecording) unawaited(_voice.cancel());
     setState(_loadDraft);
   }
 
@@ -160,7 +176,17 @@ class _ChatScreenState extends State<ChatScreen> {
     composer.value = _textValue(
       current.trim().isEmpty ? unsent : '$current\n$unsent',
     );
-    if (reply != null && _replyingTo == null) _setReplyTarget(reply);
+    // Its reply target comes along only when it is in this channel.
+    final target = reply == null
+        ? null
+        : widget.state.historyFor(widget.conversationId).forKey(reply);
+    if (target != null &&
+        target.channelId == _shownChannel(widget.state) &&
+        _replyingTo == null) {
+      _setReplyTarget(reply);
+    }
+    // The moved text is saved before the old copy is deleted.
+    widget.state.flushDrafts();
     _discardUnsentDraft();
   }
 
@@ -323,10 +349,10 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     // The same screen now shows another conversation: its own draft, never
     // the previous one's.
+    _dropTrays();
     _loadDraft();
     _pinIndex = 0;
     _initialUnreadCount = _unreadCountFor(widget.conversationId);
-    unawaited(_attachments.clear());
     unawaited(widget.state.refreshApprovalHoldSummary(widget.conversationId));
   }
 
@@ -341,8 +367,7 @@ class _ChatScreenState extends State<ChatScreen> {
     scroll.removeListener(_maybeLoadOlder);
     scroll.dispose();
     composer.dispose();
-    unawaited(_attachments.clear());
-    _attachments.dispose();
+    _dropTrays();
     _voice.dispose();
     super.dispose();
   }
@@ -650,7 +675,9 @@ class _ChatScreenState extends State<ChatScreen> {
                                     .isNotEmpty)
                               _UnsentDraftBar(
                                 text: _drafts.textFor(widget.conversationId),
-                                onUse: _useUnsentDraft,
+                                // Not into a channel this account may not
+                                // post in.
+                                onUse: restricted ? null : _useUnsentDraft,
                                 onDiscard: _discardUnsentDraft,
                               ),
                             if (!readOnly &&
@@ -1750,13 +1777,6 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 }
 
-/// Everything the open conversation reads from [AppState] (T49C-1). The chat
-/// rebuilds only when this changes, so a notification about another
-/// conversation, the device list or the connection leaves it alone.
-///
-/// Lists and models compare by identity: AppState replaces them instead of
-/// editing them in place. A new read from the state anywhere in this file's
-/// build methods must be added here, or that part of the chat stays stale.
 /// The names of the channel a shared group's chat posts to and of its
 /// community (null when not decrypted yet), or null outside a channel.
 ({String? channel, String? community})? _postingNames(
@@ -1786,6 +1806,13 @@ class _ChatScreenState extends State<ChatScreen> {
   );
 }
 
+/// Everything the open conversation reads from [AppState] (T49C-1). The chat
+/// rebuilds only when this changes, so a notification about another
+/// conversation, the device list or the connection leaves it alone.
+///
+/// Lists and models compare by identity: AppState replaces them instead of
+/// editing them in place. A new read from the state anywhere in this file's
+/// build methods must be added here, or that part of the chat stays stale.
 List<Object?> _chatScreenSelection(AppState state, String conversationId) {
   final history = state.historyFor(conversationId);
   final pending = state.pendingFor(conversationId);
@@ -3644,7 +3671,7 @@ class _UnsentDraftBar extends StatelessWidget {
   });
 
   final String text;
-  final VoidCallback onUse;
+  final VoidCallback? onUse;
   final VoidCallback onDiscard;
 
   @override
@@ -3669,11 +3696,12 @@ class _UnsentDraftBar extends StatelessWidget {
               style: theme.textTheme.bodySmall,
             ),
           ),
-          IconButton(
-            tooltip: l10n.chatUnsentDraftUse,
-            onPressed: onUse,
-            icon: const Icon(Icons.move_down, size: 18),
-          ),
+          if (onUse != null)
+            IconButton(
+              tooltip: l10n.chatUnsentDraftUse,
+              onPressed: onUse,
+              icon: const Icon(Icons.move_down, size: 18),
+            ),
           IconButton(
             tooltip: l10n.chatDiscard,
             onPressed: onDiscard,
