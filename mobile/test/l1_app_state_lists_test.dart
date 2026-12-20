@@ -1133,6 +1133,26 @@ void main() {
   }, skip: skip);
 
   test(
+      'second review: a device refresh whose retry finishes recovery leaves '
+      'no "type your key again" prompt', () async {
+    final (:api, :key, other: _, chained: _) = await ownerWithRecoveryKey();
+    final (:state, crypto: _) = await recovered(api, heldKey: key);
+    final before = api.chain.length;
+    // Completion could not read the list: the seed is kept, unspent.
+    api.listRead = 'unavailable';
+    await state.debugPostRecoveryDeviceList();
+    expect(api.chain, hasLength(before));
+    api.listRead = 'normal';
+    // The retry finishes recovery during this refresh.
+    await state.refreshDevices();
+    await _until(() => api.chain.length == before + 1);
+    // Let the refresh's background work end, then the prompt must be gone
+    // without any further refresh.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    expect(state.recoveryListNeedsRetype, isFalse);
+  }, skip: skip);
+
+  test(
       'review 2026-12-12: replacing the key on the forced screen first posts '
       'a stored recovery version that has not landed', () async {
     final (:api, :key, other: _, chained: _) = await ownerWithRecoveryKey();
