@@ -133,8 +133,10 @@ void main() {
           theme: theme,
         );
         expect(tester.takeException(), isNull);
-        expect(find.text(englishL10n.inviteMaxUses.toUpperCase()), findsOneWidget);
-        expect(find.text(englishL10n.inviteExpires.toUpperCase()), findsOneWidget);
+        expect(
+            find.text(englishL10n.inviteMaxUses.toUpperCase()), findsOneWidget);
+        expect(
+            find.text(englishL10n.inviteExpires.toUpperCase()), findsOneWidget);
       });
     }
   }
