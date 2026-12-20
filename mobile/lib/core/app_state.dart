@@ -2652,8 +2652,11 @@ class AppState extends ChangeNotifier
       _opErrors.remove(Ops.devices);
       // L1 repair: take revoked siblings off the list. Never blocks.
       unawaited(_repairDeviceList(list).catchError((Object _) {}));
-      unawaited(_retryRecoveryDeviceList().catchError((Object _) {}));
-      unawaited(_refreshOwnListState().catchError((Object _) {}));
+      // The retype prompt is judged after the retry, which may finish it.
+      unawaited(_retryRecoveryDeviceList()
+          .catchError((Object _) {})
+          .then((_) => _refreshOwnListState())
+          .catchError((Object _) {}));
     } finally {
       if (_refreshOwned(current, generation)) devicesLoaded = true;
     }
