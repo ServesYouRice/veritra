@@ -402,6 +402,11 @@ func doctor(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	if err := store.CheckReady(ctx); err != nil {
 		return fmt.Errorf("database readiness: %w", err)
 	}
+	// The check serve runs before it migrates, so doctor never calls a
+	// database healthy that the server refuses to start on.
+	if err := store.CheckSchemaCompatible(ctx, migrations.FS); err != nil {
+		return err
+	}
 	if err := storage.ValidateDatabaseFile(ctx, cfg.DatabasePath); err != nil {
 		return fmt.Errorf("database integrity: %w", err)
 	}

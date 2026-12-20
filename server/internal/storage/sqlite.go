@@ -368,13 +368,11 @@ func (s *Store) BackupTo(ctx context.Context, dest string) error {
 // rebuilt or rewrote something this binary reads, so it must not run there.
 var ErrIncompatibleSchema = errors.New("database schema is incompatible with this binary")
 
-func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
-	// Read every migration before writing anything, so the compatibility
-	// check knows the whole set and the legacy backfill below knows all the
-	// checksums.
+// readMigrations returns the migration file names, sorted, and their bytes.
+func readMigrations(migrations fs.FS) ([]string, map[string][]byte, error) {
 	entries, err := fs.ReadDir(migrations, ".")
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	var names []string
 	for _, entry := range entries {
@@ -387,9 +385,32 @@ func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
 	for _, name := range names {
 		sqlBytes, err := fs.ReadFile(migrations, name)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		contents[name] = sqlBytes
+	}
+	return names, contents, nil
+}
+
+// CheckSchemaCompatible returns the error Migrate would refuse to start
+// with (wrapping ErrIncompatibleSchema) when the database records a contract
+// migration that migrations does not carry. It only reads, so doctor can
+// run the same check as serve.
+func (s *Store) CheckSchemaCompatible(ctx context.Context, migrations fs.FS) error {
+	names, contents, err := readMigrations(migrations)
+	if err != nil {
+		return err
+	}
+	return s.checkContractSteps(ctx, contents, names)
+}
+
+func (s *Store) Migrate(ctx context.Context, migrations fs.FS) error {
+	// Read every migration before writing anything, so the compatibility
+	// check knows the whole set and the legacy backfill below knows all the
+	// checksums.
+	names, contents, err := readMigrations(migrations)
+	if err != nil {
+		return err
 	}
 	// Refuse before writing anything, so a refused start changes nothing.
 	if err := s.checkContractSteps(ctx, contents, names); err != nil {
