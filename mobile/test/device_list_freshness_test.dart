@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/device_lists.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:private_messenger/storage/local_store.dart';
+import 'package:private_messenger/crypto/mls_limits.dart';
 
 /// Review C5: a pin says what a list approved when it was last read; it does
 /// not say that the last check worked. While the last check failed, what the
@@ -16,7 +17,8 @@ Uint8List _statement(int version, List<int> devices, {bool valid = true}) =>
     Uint8List.fromList([version, valid ? 1 : 0, ...devices]);
 
 List<int> _id(int device) => 'dev_$device'.codeUnits;
-Uint8List _key(int device) => Uint8List(32)..fillRange(0, 32, device);
+Uint8List _key(int device) => Uint8List(deviceSigningKeyBytes)
+  ..fillRange(0, deviceSigningKeyBytes, device);
 
 class _Verifier implements DeviceListVerifier {
   DeviceListSummary _read(List<int> statement) {
@@ -50,8 +52,7 @@ class _Verifier implements DeviceListVerifier {
       all.last,
       all.first.listHash,
       [
-        for (final pair in all.last.entries)
-          DeviceListListedPair(pair, 1, 0),
+        for (final pair in all.last.entries) DeviceListListedPair(pair, 1, 0),
       ],
     );
   }
