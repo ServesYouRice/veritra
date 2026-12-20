@@ -412,6 +412,29 @@ void main() {
   });
 
   testWidgets(
+      'follow-up (review 2026-12-12): a device not yet on its list asks for '
+      'the recovery key again before replacing it', (tester) async {
+    tall(tester);
+    final state = signedIn()
+      ..recoveryFollowUp = RecoveryFollowUpStep.recoveryKey
+      ..recoveryListNeedsRetype = true;
+    await tester.pumpWidget(app(RecoveryFollowUpScreen(state: state)));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Type your recovery key again to finish recovery'),
+      findsOneWidget,
+    );
+    expect(find.widgetWithText(TextField, 'Recovery key'), findsOneWidget);
+    // Replacing the key needs this device on the list, so it waits.
+    expect(find.text('Create a recovery key'), findsNothing);
+    state.recoveryListNeedsRetype = false;
+    state.notifyListeners();
+    await tester.pumpAndSettle();
+    expect(find.text('Create a recovery key'), findsOneWidget);
+    state.dispose();
+  });
+
+  testWidgets(
     'a waiting recovery shows on other devices and can be cancelled',
     (tester) async {
       tall(tester);

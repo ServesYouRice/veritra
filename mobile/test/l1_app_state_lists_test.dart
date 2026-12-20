@@ -969,8 +969,9 @@ void main() {
   Future<({AppState state, NativeCryptoService crypto})> recovered(
     _ListApi api, {
     RecoveryKeyDraft? heldKey,
+    MemoryLocalStore? store,
   }) async {
-    final store = MemoryLocalStore();
+    store ??= MemoryLocalStore();
     final crypto = NativeCryptoService(bindings: bindings, localStore: store);
     final state = _state(api, crypto);
     addTearDown(state.dispose);
@@ -1061,6 +1062,29 @@ void main() {
     },
     skip: skip,
   );
+
+  test(
+      'review 2026-12-12: an interruption after the held seed is spent '
+      'keeps the signed version, so no retype is needed', () async {
+    final (:api, :key, other: _, chained: _) = await ownerWithRecoveryKey();
+    final store = _StatementSaveFailsOnce();
+    final (:state, crypto: _) =
+        await recovered(api, heldKey: key, store: store);
+    final before = api.chain.length;
+    // The app stops before its own write of the signed version lands.
+    await state.debugPostRecoveryDeviceList();
+    expect(store.failed, isTrue);
+    expect(api.chain, hasLength(before));
+    // After a restart the stored version is posted: the seed is not needed.
+    await state.debugPostRecoveryDeviceList();
+    expect(api.chain, hasLength(before + 1));
+    final head =
+        bindings.checkDeviceListChain(idBytes(_account), api.chain).head;
+    expect(head.change, DeviceListChange.recovery);
+    expect(head.entries.single.deviceId, idBytes('dev_rec'));
+    await state.refreshDevices();
+    await _until(() => !state.recoveryListNeedsRetype);
+  }, skip: skip);
 
   for (final sealedOn in [false, true]) {
     test(
@@ -2316,5 +2340,20 @@ class _AuditApi extends _DiscoveryApi {
   Future<List<MlsPendingChange>> mlsPendingChanges(String token) async {
     if (pendingList.isNotEmpty) _servedStale = true;
     return pendingList;
+  }
+}
+
+/// Fails the app's own write of the signed recovery version once, as if
+/// the app stopped right after signing.
+class _StatementSaveFailsOnce extends MemoryLocalStore {
+  bool failed = false;
+
+  @override
+  Future<void> saveSetting(String name, String value) async {
+    if (!failed && name == 'l1.recovery_list_statement' && value.isNotEmpty) {
+      failed = true;
+      throw StateError('stopped');
+    }
+    return super.saveSetting(name, value);
   }
 }

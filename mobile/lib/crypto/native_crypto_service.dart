@@ -1237,6 +1237,7 @@ class NativeCryptoService
     required DeviceListBody body,
     required List<DeviceListPair> history,
     Uint8List? entropy,
+    Map<String, String> Function(Uint8List statement)? keep,
   }) =>
       _serial(() async {
         final previous = await _requiredState();
@@ -1247,12 +1248,14 @@ class NativeCryptoService
             history: history,
             entropy: entropy,
           );
-          // A held seed was dropped by the signing: store that at once.
+          // A held seed was dropped by the signing: store that at once,
+          // together with what [keep] needs to post the signature later.
           if (entropy == null) {
             await localStore.commitLocalMlsState(
               expectedCounter: previous.counter,
               expectedCursor: await localStore.loadSyncCursor(),
               state: _sealNext(previous),
+              c7Settings: keep?.call(statement) ?? const <String, String>{},
             );
           }
           return statement;

@@ -188,11 +188,15 @@ abstract interface class DeviceListCryptoService implements DeviceListVerifier {
   Future<void> holdRecoveryListSeed(Uint8List entropy);
 
   /// Signs change 4 from the held seed, or from [entropy] when given.
+  /// [keep] names settings, made from the signed statement, that are stored
+  /// in the same write that drops a held seed, so a stop in between never
+  /// loses both the seed and the signature.
   Future<Uint8List> signRecoveryDeviceList({
     required List<int> prev,
     required DeviceListBody body,
     required List<DeviceListPair> history,
     Uint8List? entropy,
+    Map<String, String> Function(Uint8List statement)? keep,
   });
 
   /// Drops a held recovery list seed. Returns whether one was held.
