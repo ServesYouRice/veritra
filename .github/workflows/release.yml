@@ -165,6 +165,12 @@ jobs:
           done
       - name: Verify the tag target before promotion
         run: test "$(git rev-list -n 1 "$GITHUB_REF_NAME")" = "$GITHUB_SHA"
+      # The image of the last published release, read before anything moves,
+      # so a re-run of a failed release still names the one before it.
+      - name: Record the previous release image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/previous-release-image.sh "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" > dist/previous-image.txt
       - name: Promote verified image tags
         # Both tags come from the attested digest, never from the build tag,
         # and both are read back against it.
@@ -172,7 +178,7 @@ jobs:
           IMAGE: ${{ steps.image.outputs.image }}
           DIGEST: ${{ steps.container.outputs.digest }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: sh scripts/promote-release-image.sh "$IMAGE" "$DIGEST" "$RELEASE_TAG" dist/previous-image.txt > dist/container-image-digest.txt
+        run: sh scripts/promote-release-image.sh "$IMAGE" "$DIGEST" "$RELEASE_TAG" > dist/container-image-digest.txt
       # The reviewer's inventory of this candidate, read from the source and
       # the artifacts above, never typed in by hand.
       - name: Write the release inventory

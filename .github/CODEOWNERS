@@ -23,6 +23,7 @@
 /scripts/release-readiness.sh @ServesYouRice
 /scripts/release-image.sh @ServesYouRice
 /scripts/promote-release-image.sh @ServesYouRice
+/scripts/previous-release-image.sh @ServesYouRice
 /scripts/release-inventory.py @ServesYouRice
 /scripts/release-inventory_test.py @ServesYouRice
 /scripts/release-image_test.py @ServesYouRice
