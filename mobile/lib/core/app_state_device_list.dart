@@ -576,11 +576,9 @@ extension AppStateDeviceList on AppState {
       if (statement == null) {
         final status = await pins.refresh(account, force: true);
         final head = status.pin;
-        // Only on a head the server just showed: a seed spent on an older
-        // one is refused, and the key must be typed again.
-        if (status.state != DeviceListState.ok ||
-            head == null ||
-            !status.fresh) {
+        if (status.state != DeviceListState.ok || head == null) {
+          // Kept for the next device refresh ([_retryRecoveryDeviceList]).
+          unawaited(_refreshOwnListState().catchError((Object _) {}));
           return;
         }
         final own = await crypto.currentSigningKey();
@@ -638,7 +636,22 @@ extension AppStateDeviceList on AppState {
     final device = current?.deviceId;
     if (current == null || account == null || device == null) return;
     final statement = await _storedRecoveryStatement(account, device);
-    if (statement == null) return;
+    if (statement == null) {
+      // A held seed that was never spent (the completion could not read
+      // the list, or stopped before signing): try it again. Without a
+      // held seed this changes nothing and Settings asks for the key.
+      await _loadRecoveredMark();
+      final pins = _deviceListPins;
+      final own =
+          _recoveredDevice ? await _listCrypto?.currentSigningKey() : null;
+      if (pins == null || own == null) return;
+      final pin = await pins.store.loadDeviceListPin(account);
+      if (pin == null ||
+          pin.standing(idBytes(device), own) != PinStanding.approved) {
+        await _postRecoveryDeviceList(current);
+      }
+      return;
+    }
     try {
       await _sendRecoveryStatement(current, statement);
     } on Object catch (err) {

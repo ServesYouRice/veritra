@@ -1086,6 +1086,43 @@ void main() {
     await _until(() => !state.recoveryListNeedsRetype);
   }, skip: skip);
 
+  test(
+      'review 2026-12-12: a completion whose list check failed signs from '
+      'the held seed on the next device refresh', () async {
+    final (:api, :key, other: _, chained: _) = await ownerWithRecoveryKey();
+    final (:state, crypto: _) = await recovered(api, heldKey: key);
+    final before = api.chain.length;
+    api.listRead = 'unavailable';
+    await state.debugPostRecoveryDeviceList();
+    api.listRead = 'normal';
+    await state.refreshDevices();
+    await _until(() => api.chain.length == before + 1);
+    expect(
+      bindings.checkDeviceListChain(idBytes(_account), api.chain).head.change,
+      DeviceListChange.recovery,
+    );
+    await _until(() => !state.recoveryListNeedsRetype);
+  }, skip: skip);
+
+  test(
+      'review 2026-12-12: replacing the key on the forced screen first posts '
+      'a stored recovery version that has not landed', () async {
+    final (:api, :key, other: _, chained: _) = await ownerWithRecoveryKey();
+    final (:state, crypto: _) = await recovered(api, heldKey: key);
+    final before = api.chain.length;
+    api.publishFailures = 1;
+    await state.debugPostRecoveryDeviceList();
+    expect(api.chain, hasLength(before));
+    state.recoveryFollowUp = RecoveryFollowUpStep.recoveryKey;
+    final fresh = await state.createRecoveryKeyDraft();
+    addTearDown(fresh.dispose);
+    expect(await state.saveRecoveryKey(fresh), RecoveryActionResult.done);
+    final head =
+        bindings.checkDeviceListChain(idBytes(_account), api.chain).head;
+    expect(api.chain, hasLength(before + 2));
+    expect(head.change, DeviceListChange.recoveryKey);
+  }, skip: skip);
+
   for (final sealedOn in [false, true]) {
     test(
         'held-seed recovery with sealed sending '
@@ -1854,6 +1891,9 @@ class _ListApi extends ApiClient with LegacySyncPageFake {
   bool acceptGenesis = true;
   int conflictsLeft = 0;
   int revokeAttempts = 0;
+
+  /// Publishes that fail as an unreachable server would.
+  int publishFailures = 0;
   final Map<String, List<int>?> revoked = <String, List<int>?>{};
   final List<List<int>> recoveryKeyLists = <List<int>>[];
   List<Device> serverDevices = const <Device>[];
@@ -1989,6 +2029,10 @@ class _ListApi extends ApiClient with LegacySyncPageFake {
 
   @override
   Future<int> publishDeviceList(String token, List<int> statement) async {
+    if (publishFailures > 0) {
+      publishFailures--;
+      throw ApiException(503, '');
+    }
     _take(statement);
     return chain.length;
   }

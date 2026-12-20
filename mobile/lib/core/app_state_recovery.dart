@@ -288,6 +288,9 @@ extension AccountRecoveryActions on AppState {
       if (recoveryFollowUp == RecoveryFollowUpStep.restore) {
         throw UserFacingException(l10n.recoveryKeyStepMovedBack);
       }
+      // Review 2026-12-12: a recovered device signs the new key's version
+      // itself, so its own recovery version must land first.
+      await _retryRecoveryDeviceList();
       final values = await _recoveryCrypto.deriveRecoveryKey(draft._entropy);
       try {
         final status = await _putRecoveryKeyWithDeviceList(
@@ -317,6 +320,9 @@ extension AccountRecoveryActions on AppState {
       }
     });
     if (needsRecentAuth) return RecoveryActionResult.needsRecentAuth;
+    // A refusal may mean this device is still off its list: the follow-up
+    // then asks for the old key ([recoveryListNeedsRetype]).
+    if (!ok) unawaited(_refreshOwnListState().catchError((Object _) {}));
     if (ok && stored) unawaited(runK1BackupIfDue(force: true));
     return ok ? RecoveryActionResult.done : RecoveryActionResult.failed;
   }
