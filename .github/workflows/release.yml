@@ -71,6 +71,13 @@ jobs:
         env:
           PRIVATE_MESSENGER_DATA_DIR: ${{ runner.temp }}/veritra-release-version
         run: test "$(server=dist/messenger-server-linux-amd64; "$server" version)" = "veritra $GITHUB_REF_NAME ($GITHUB_SHA)"
+      # The migrations this release carries and which of them are contract
+      # steps: a rollback to another release by binary alone is safe only
+      # when that release carries every contract step listed here.
+      - name: Record the schema range
+        env:
+          PRIVATE_MESSENGER_DATA_DIR: ${{ runner.temp }}/veritra-release-version
+        run: dist/messenger-server-linux-amd64 schema-range > dist/schema-range.json
       - name: Generate SPDX SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
@@ -165,7 +172,7 @@ jobs:
           IMAGE: ${{ steps.image.outputs.image }}
           DIGEST: ${{ steps.container.outputs.digest }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: sh scripts/promote-release-image.sh "$IMAGE" "$DIGEST" "$RELEASE_TAG" > dist/container-image-digest.txt
+        run: sh scripts/promote-release-image.sh "$IMAGE" "$DIGEST" "$RELEASE_TAG" dist/previous-image.txt > dist/container-image-digest.txt
       # The reviewer's inventory of this candidate, read from the source and
       # the artifacts above, never typed in by hand.
       - name: Write the release inventory

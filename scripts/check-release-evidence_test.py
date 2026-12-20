@@ -2323,49 +2323,78 @@ def promotion_cases() -> None:
     workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
     step = workflow[workflow.index("- name: Promote verified image tags"):]
     step = step[: step.index("\n      - ")]
-    assert "sh scripts/promote-release-image.sh \"$IMAGE\" \"$DIGEST\" \"$RELEASE_TAG\"" in step, step
+    assert "sh scripts/promote-release-image.sh \"$IMAGE\" \"$DIGEST\" \"$RELEASE_TAG\" dist/previous-image.txt" in step, step
+    assert "schema-range > dist/schema-range.json" in workflow[: workflow.index("- name: Attest release artifacts")]
     assert "DIGEST: ${{ steps.container.outputs.digest }}" in step and "build-" not in step, step
     image, digest, other = "ghcr.io/example/veritra", "sha256:" + "a" * 64, "sha256:" + "b" * 64
     with tempfile.TemporaryDirectory(prefix="veritra-promote-") as temp:
         stub = Path(temp) / "docker"
         log = Path(temp) / "docker.log"
         digests = Path(temp) / "digests"
-        # inspect answers with the digest that the digests file gives its tag.
+        # inspect answers with the digest that the digests file gives its tag;
+        # before create, latest is the "prev" entry, and without one the tag
+        # does not exist (or, with STUB_FAIL, the registry cannot be read).
         stub.write_text(
             "#!/bin/sh\n"
             'echo "$*" >> "$STUB_LOG"\n'
+            'if [ "$3" = create ]; then : > "$STUB_LOG.created"; fi\n'
             'if [ "$3" = inspect ]; then\n'
-            '  awk -v tag="${4##*:}" \'$1 == tag { print "Name: x"; print "Digest: " $2 }\' "$STUB_DIGESTS"\n'
+            '  tag=${4##*:}\n'
+            '  if [ "$tag" = latest ] && [ ! -e "$STUB_LOG.created" ]; then\n'
+            '    [ -n "${STUB_FAIL-}" ] && { echo "ERROR: unauthorized" >&2; exit 1; }\n'
+            '    tag=prev; grep -q "^prev " "$STUB_DIGESTS" || { echo "ERROR: not found" >&2; exit 1; }\n'
+            '  fi\n'
+            '  awk -v tag="$tag" \'$1 == tag { print "Name: x"; print "Digest: " $2 }\' "$STUB_DIGESTS"\n'
             "fi\n",
             encoding="utf-8",
         )
         stub.chmod(0o755)
 
-        def promote(*args: str, **tags: str) -> subprocess.CompletedProcess[str]:
+        previous = Path(temp) / "previous-image.txt"
+
+        def promote(*args: str, fail: bool = False, **tags: str) -> subprocess.CompletedProcess[str]:
             log.write_text("", encoding="utf-8")
+            Path(f"{log}.created").unlink(missing_ok=True)
+            previous.unlink(missing_ok=True)
             digests.write_text("".join(f"{tag.replace('_', '.')} {value}\n" for tag, value in tags.items()),
                                encoding="utf-8")
             env = dict(os.environ, PATH=f"{temp}{os.pathsep}{os.environ['PATH']}", STUB_LOG=str(log),
                        STUB_DIGESTS=str(digests))
+            if fail:
+                env["STUB_FAIL"] = "1"
             return subprocess.run([posix_shell.find("sh"), str(script), *args], text=True, capture_output=True,
                                   check=False, env=env)
 
-        good = promote(image, digest, "v1.2.3", v1_2_3=digest, latest=digest)
+        older = "sha256:" + "c" * 64
+        good = promote(image, digest, "v1.2.3", str(previous), v1_2_3=digest, latest=digest, prev=older)
         assert good.returncode == 0, good.stderr
         assert good.stdout == f"{image}:v1.2.3@{digest}\n", good.stdout
+        assert previous.read_text(encoding="utf-8") == f"{image}@{older}\n"
         calls = log.read_text(encoding="utf-8").splitlines()
-        assert calls[0] == f"buildx imagetools create --tag {image}:v1.2.3 --tag {image}:latest {image}@{digest}", calls
-        assert calls[1:] == [f"buildx imagetools inspect {image}:v1.2.3", f"buildx imagetools inspect {image}:latest"], calls
+        assert calls == [
+            f"buildx imagetools inspect {image}:latest",
+            f"buildx imagetools create --tag {image}:v1.2.3 --tag {image}:latest {image}@{digest}",
+            f"buildx imagetools inspect {image}:v1.2.3",
+            f"buildx imagetools inspect {image}:latest",
+        ], calls
+        # The first release has no previous image; an unreadable one stops.
+        first = promote(image, digest, "v1.2.3", str(previous), v1_2_3=digest, latest=digest)
+        assert first.returncode == 0 and previous.read_text(encoding="utf-8") == "none\n", first.stderr
+        blind = promote(image, digest, "v1.2.3", str(previous), fail=True, v1_2_3=digest, latest=digest)
+        assert blind.returncode != 0 and "could not read the current" in blind.stderr, blind.stderr
+        assert "create" not in log.read_text(encoding="utf-8")
         for tags, reason in (
             ({"v1_2_3": digest, "latest": other}, f"{image}:latest names {other}, not the attested {digest}"),
             ({"v1_2_3": other, "latest": digest}, f"{image}:v1.2.3 names {other}, not the attested {digest}"),
             ({"v1_2_3": digest}, f"{image}:latest names no digest"),
         ):
-            result = promote(image, digest, "v1.2.3", **tags)
+            result = promote(image, digest, "v1.2.3", str(previous), prev=older, **tags)
             assert result.returncode != 0 and reason in result.stderr, (tags, result.stderr)
         # A malformed digest, image or tag stops before anything is pushed.
-        for args in ((image, "build-abc", "v1.2.3"), (image, "sha256:" + "A" * 64, "v1.2.3"),
-                     (image + ":build-x", digest, "v1.2.3"), (image, digest, "latest"), (image, digest)):
+        out = str(previous)
+        for args in ((image, "build-abc", "v1.2.3", out), (image, "sha256:" + "A" * 64, "v1.2.3", out),
+                     (image + ":build-x", digest, "v1.2.3", out), (image, digest, "latest", out),
+                     (image, digest, "v1.2.3")):
             result = promote(*args)
             assert result.returncode != 0 and log.read_text(encoding="utf-8") == "", (args, result.stderr)
 
