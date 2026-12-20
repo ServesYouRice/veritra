@@ -10934,6 +10934,15 @@ class AppState extends ChangeNotifier
           // Every approved device is a leaf already: no gap to report.
           await _noteMissingJoins(change.conversationId, const <String>{}, now);
         }
+        if (discovered != null && discoveryComplete) {
+          // Only the tree resolves a gap, never a claimed package. Noted
+          // before the hold below may throw, so a held add still shows.
+          await _noteMissingJoins(
+            change.conversationId,
+            AppStateL1Joins._gapAccounts(discovered),
+            now,
+          );
+        }
         final approvedAdds = await _approvedForAdd(discovered ?? change.add);
         if (approvedAdds.isEmpty &&
             change.add.isNotEmpty &&
@@ -10941,14 +10950,6 @@ class AppState extends ChangeNotifier
           throw DeviceListNotApprovedException([
             for (final item in change.add) item.deviceId,
           ]);
-        }
-        if (discovered != null && discoveryComplete) {
-          // Only the tree resolves a gap, never a claimed package.
-          await _noteMissingJoins(
-            change.conversationId,
-            AppStateL1Joins._gapAccounts(discovered),
-            now,
-          );
         }
         final adds = approvedAdds.isEmpty
             ? const <DeviceKeyPackage>[]

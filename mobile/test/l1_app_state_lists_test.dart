@@ -97,6 +97,32 @@ void main() {
     skip: skip,
   );
 
+  test(
+      'second review: adds held by a failed list check still record the '
+      'missing joins', () async {
+    final api = _DiscoveryApi(bindings);
+    final crypto = NativeCryptoService(
+      bindings: bindings,
+      localStore: MemoryLocalStore(),
+    );
+    final state = _state(api, crypto);
+    addTearDown(state.dispose);
+    await state.createOwner(_origin, 'owner', 'password', 'setup');
+    await state.startConversation(kind: 'group');
+    await _addSignedPhone(bindings, api, crypto);
+    api
+      ..listRead = 'unavailable'
+      ..pending = true;
+    state.handleAppLifecycleState(AppLifecycleState.resumed);
+    String? joins;
+    for (var i = 0; i < 200 && (joins ?? '').isEmpty; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      joins = await crypto.localStore.loadSetting('l1.missing_joins');
+    }
+    expect(api.bundles, hasLength(1), reason: 'nothing added');
+    expect(joins, contains('conv_discovery'));
+  }, skip: skip);
+
   test('failed add discovery still permits a removal commit', () async {
     final api = _DiscoveryApi(bindings);
     final crypto = NativeCryptoService(
