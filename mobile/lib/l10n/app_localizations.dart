@@ -357,6 +357,12 @@ abstract class AppLocalizations {
   /// **'Applies to all your devices. When off, you send no read receipts and you do not see when others have read your messages. Sent and delivered ticks stay.'**
   String get settingsReadReceiptsDetail;
 
+  /// No description provided for @settingsReadReceiptsServerNote.
+  ///
+  /// In en, this message translates to:
+  /// **'Even when off, the server still sees your unread count and when you type.'**
+  String get settingsReadReceiptsServerNote;
+
   /// No description provided for @settingsReadReceiptsFailed.
   ///
   /// In en, this message translates to:
