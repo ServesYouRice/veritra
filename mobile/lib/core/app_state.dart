@@ -168,6 +168,7 @@ class SetupProbeResult {
     this.instanceName,
     this.passkeys,
     this.origin,
+    this.accountRecovery,
   });
 
   const SetupProbeResult.idle() : this(state: SetupProbeState.idle);
@@ -183,6 +184,10 @@ class SetupProbeResult {
 
   /// The canonical origin that was probed.
   final String? origin;
+
+  /// Whether the server can recover a lost account (C12); null when an older
+  /// server does not say.
+  final bool? accountRecovery;
 
   bool get isReachable => state == SetupProbeState.reachable;
 
@@ -2115,6 +2120,10 @@ class AppState extends ChangeNotifier
         instanceName: name is String ? name : null,
         passkeys: PasskeyServerInfo.fromStatus(status),
         origin: origin,
+        accountRecovery: switch (status['account_recovery']) {
+          final bool said => said,
+          _ => null,
+        },
       );
     } on HandshakeException {
       return const SetupProbeResult(state: SetupProbeState.tlsFailure);

@@ -153,6 +153,7 @@
   "connectFreshInstanceTitle": "Ovaj server je nov",
   "connectFreshInstanceMessage": "Nalog vlasnika još ne postoji — napravite ga ispod.",
   "connectFreshInstanceAction": "Podesi ovaj server",
+  "connectRecoveryOffMessage": "Oporavak naloga je isključen na ovom serveru, pa se nalog ne može vratiti nakon gubitka svih uređaja, a rezervne kopije istorije su isključene. Da biste ih uključili, podesite PRIVATE_MESSENGER_PUBLIC_ORIGIN na serveru.",
   "connectInstanceUrl": "Adresa servera",
   "connectCheckApproval": "Proveri sada",
   "connectLinkInstead": "Umesto toga poveži ovaj uređaj",

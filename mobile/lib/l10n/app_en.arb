@@ -240,6 +240,7 @@
   "connectFreshInstanceTitle": "This server is new",
   "connectFreshInstanceMessage": "No owner account exists yet — create it below.",
   "connectFreshInstanceAction": "Set up this server",
+  "connectRecoveryOffMessage": "Account recovery is off on this server, so an account cannot be recovered after losing every device, and history backups are off. To turn them on, set PRIVATE_MESSENGER_PUBLIC_ORIGIN on the server.",
   "connectInstanceUrl": "Server address",
   "connectCheckApproval": "Check now",
   "connectLinkInstead": "Link this device instead",

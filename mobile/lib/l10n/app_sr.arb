@@ -167,6 +167,7 @@
   "connectFreshInstanceTitle": "Овај сервер је нов",
   "connectFreshInstanceMessage": "Налог власника још не постоји — направите га испод.",
   "connectFreshInstanceAction": "Подеси овај сервер",
+  "connectRecoveryOffMessage": "Опоравак налога је искључен на овом серверу, па се налог не може вратити након губитка свих уређаја, а резервне копије историје су искључене. Да бисте их укључили, подесите PRIVATE_MESSENGER_PUBLIC_ORIGIN на серверу.",
   "connectInstanceUrl": "Адреса сервера",
   "connectCheckApproval": "Провери сада",
   "connectLinkInstead": "Уместо тога повежи овај уређај",

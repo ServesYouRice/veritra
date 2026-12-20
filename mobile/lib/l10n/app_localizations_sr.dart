@@ -529,6 +529,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get connectFreshInstanceAction => 'Подеси овај сервер';
 
   @override
+  String get connectRecoveryOffMessage =>
+      'Опоравак налога је искључен на овом серверу, па се налог не може вратити након губитка свих уређаја, а резервне копије историје су искључене. Да бисте их укључили, подесите PRIVATE_MESSENGER_PUBLIC_ORIGIN на серверу.';
+
+  @override
   String get connectInstanceUrl => 'Адреса сервера';
 
   @override
@@ -6309,6 +6313,10 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get connectFreshInstanceAction => 'Podesi ovaj server';
+
+  @override
+  String get connectRecoveryOffMessage =>
+      'Oporavak naloga je isključen na ovom serveru, pa se nalog ne može vratiti nakon gubitka svih uređaja, a rezervne kopije istorije su isključene. Da biste ih uključili, podesite PRIVATE_MESSENGER_PUBLIC_ORIGIN na serveru.';
 
   @override
   String get connectInstanceUrl => 'Adresa servera';
