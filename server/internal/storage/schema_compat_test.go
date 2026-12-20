@@ -48,6 +48,16 @@ CREATE TABLE future_additive_probe (id TEXT PRIMARY KEY);
 `
 )
 
+// currentContractSteps are the contract steps among the embedded migrations
+// (docs/operations.md, "The rollback rule").
+var currentContractSteps = []string{
+	"0092_l2_device_list_frank_keys.sql",
+	"0094_hash_invite_codes.sql",
+	"0097_service_accounts.sql",
+	"0098_d145_pq_key_sizes.sql",
+	"0099_d145_mls_handshake_size.sql",
+}
+
 func contractStepRows(t *testing.T, ctx context.Context, store *Store) []string {
 	t.Helper()
 	rows, err := store.db.QueryContext(ctx, `SELECT version FROM schema_contract_steps ORDER BY version`)
@@ -119,13 +129,12 @@ func TestBinaryWithoutTheNewestContractStepRefusesACurrentDatabase(t *testing.T)
 		t.Fatal("the older set still holds 0099")
 	}
 	history := appliedMigrationRows(t, ctx, store)
-	steps := contractStepRows(t, ctx, store)
 	requireRefusal(t, store.Migrate(ctx, upTo0098), "0099_d145_mls_handshake_size.sql")
 	if after := appliedMigrationRows(t, ctx, store); !reflect.DeepEqual(history, after) {
 		t.Fatalf("a refused start changed the history:\nbefore %v\nafter  %v", history, after)
 	}
-	if after := contractStepRows(t, ctx, store); !reflect.DeepEqual(steps, after) {
-		t.Fatalf("a refused start changed the marker: before %v after %v", steps, after)
+	if after := contractStepRows(t, ctx, store); !reflect.DeepEqual(after, currentContractSteps) {
+		t.Fatalf("a refused start changed the marker: %v, want %v", after, currentContractSteps)
 	}
 }
 
@@ -137,13 +146,7 @@ func TestMarkerIsBackfilledForADatabaseMigratedBeforeIt(t *testing.T) {
 	if err := store.Migrate(ctx, migrations.FS); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{
-		"0092_l2_device_list_frank_keys.sql",
-		"0094_hash_invite_codes.sql",
-		"0097_service_accounts.sql",
-		"0098_d145_pq_key_sizes.sql",
-		"0099_d145_mls_handshake_size.sql",
-	}
+	want := currentContractSteps
 	if got := contractStepRows(t, ctx, store); !reflect.DeepEqual(got, want) {
 		t.Fatalf("contract steps after a fresh migrate = %v, want %v", got, want)
 	}
