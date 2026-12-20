@@ -239,6 +239,18 @@ class _RetypeStepState extends State<_RetypeStep> {
           onPressed: _working ? null : _submit,
           child: Text(l10n.commonContinue),
         ),
+        // U23: Back to the restore step, as the key step offers it.
+        if (widget.state.canGoBackToRecoveryRestore) ...<Widget>[
+          const SizedBox(height: BoneSpacing.md),
+          TextButton.icon(
+            key: const ValueKey<String>('follow-up-back'),
+            onPressed: _working
+                ? null
+                : () => unawaited(widget.state.backToRecoveryRestoreStep()),
+            icon: const Icon(Icons.arrow_back),
+            label: Text(MaterialLocalizations.of(context).backButtonTooltip),
+          ),
+        ],
       ],
     );
   }
