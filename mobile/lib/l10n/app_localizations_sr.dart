@@ -2905,6 +2905,14 @@ class AppLocalizationsSr extends AppLocalizations {
       'Тај уређај још није на одобреној листи свог власника. Биће додат када буде.';
 
   @override
+  String get errorDeviceListsUnchecked =>
+      'Нисмо могли да проверимо уређаје свих учесника. Проверите везу и покушајте поново.';
+
+  @override
+  String get errorDeviceListBehind =>
+      'Још не можете да их додате. Сервер има старији списак њихових уређаја него што га је ова апликација видела, обично после враћања сервера из резервне копије. Покушајте касније.';
+
+  @override
   String get errorDeviceListConflict =>
       'Одобрена листа уређаја вашег налога промењена је на начин који не може да се провери. Упоредите безбедносне бројеве са контактом пре него што промените уређаје.';
 
@@ -8719,6 +8727,14 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   @override
   String get errorDeviceListNotApproved =>
       'Taj uređaj još nije na odobrenoj listi svog vlasnika. Biće dodat kada bude.';
+
+  @override
+  String get errorDeviceListsUnchecked =>
+      'Nismo mogli da proverimo uređaje svih učesnika. Proverite vezu i pokušajte ponovo.';
+
+  @override
+  String get errorDeviceListBehind =>
+      'Još ne možete da ih dodate. Server ima stariji spisak njihovih uređaja nego što ga je ova aplikacija videla, obično posle vraćanja servera iz rezervne kopije. Pokušajte kasnije.';
 
   @override
   String get errorDeviceListConflict =>

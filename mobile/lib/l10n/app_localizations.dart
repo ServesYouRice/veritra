@@ -4695,6 +4695,18 @@ abstract class AppLocalizations {
   /// **'That device isn\'t on its owner\'s approved list yet. It will be added once it is.'**
   String get errorDeviceListNotApproved;
 
+  /// No description provided for @errorDeviceListsUnchecked.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t check everyone\'s devices. Check your connection and try again.'**
+  String get errorDeviceListsUnchecked;
+
+  /// No description provided for @errorDeviceListBehind.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t add them yet. The server has an older list of their devices than this app has seen, usually after a server restore. Try again later.'**
+  String get errorDeviceListBehind;
+
   /// No description provided for @errorDeviceListConflict.
   ///
   /// In en, this message translates to:

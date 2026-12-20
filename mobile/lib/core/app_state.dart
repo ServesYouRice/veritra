@@ -3072,6 +3072,7 @@ class AppState extends ChangeNotifier
       final groupName =
           kind == 'group' && profiles != null ? title?.trim() : null;
       final encryptedName = groupName != null && groupName.isNotEmpty;
+      await _requireCheckedLists(memberAccountIds);
       created = await client.createConversationDetailed(
         current.token,
         kind: kind,

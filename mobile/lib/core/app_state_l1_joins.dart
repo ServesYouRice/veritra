@@ -164,6 +164,34 @@ extension AppStateL1Joins on AppState {
     notifyListeners();
   }
 
+  /// Second review of 2026-12-12: a new conversation is not created while
+  /// a member account's stored list cannot be checked now, since its
+  /// devices would be held and the chat would open without them. An account
+  /// whose list the server shows older than the pin (a server restored from
+  /// an older backup, owner 2026-12-21) gets its own words. Accounts this
+  /// app never saw a list for, or with a conflict (held and shown), pass.
+  Future<void> _requireCheckedLists(Iterable<String> accountIds) async {
+    final pins = _deviceListPins;
+    final self = session?.accountId;
+    if (pins == null) return;
+    for (final accountId in accountIds) {
+      if (accountId == self) continue;
+      if (await pins.store.loadDeviceListPin(accountId) == null) continue;
+      var status = await pins.refresh(accountId);
+      // A person asked for this chat: a check that did not succeed is tried
+      // again now rather than after the one-minute limit.
+      if (status.state == DeviceListState.ok && !status.fresh) {
+        status = await pins.refresh(accountId, force: true);
+      }
+      if (status.state != DeviceListState.ok || status.fresh) continue;
+      throw UserFacingException(
+        pins.isBehind(accountId)
+            ? l10n.errorDeviceListBehind
+            : l10n.errorDeviceListsUnchecked,
+      );
+    }
+  }
+
   /// The accounts [discovered] names.
   static Set<String> _gapAccounts(List<MlsDeviceRef> discovered) => <String>{
         for (final ref in discovered) ref.accountId,

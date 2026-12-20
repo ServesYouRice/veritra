@@ -1417,6 +1417,74 @@ void main() {
   }
 
   test(
+      'second review: a new chat whose contact list cannot be checked now '
+      'stops before anything is created, and works once it can', () async {
+    final api = _DiscoveryApi(bindings);
+    final crypto = NativeCryptoService(
+      bindings: bindings,
+      localStore: MemoryLocalStore(),
+    );
+    final state = _state(api, crypto);
+    addTearDown(state.dispose);
+    await state.createOwner(_origin, 'owner', 'password', 'setup');
+    api.others['acct_bob'] = [bobFork().genesis];
+    // Bob's list is stored from an earlier check.
+    await DeviceListPins(
+      store: crypto.localStore,
+      source: _ApiLists(api),
+      verifier: crypto,
+    ).refresh('acct_bob', force: true);
+    expect(await crypto.localStore.loadDeviceListPin('acct_bob'), isNotNull);
+
+    api.listRead = 'unavailable';
+    final refused = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(refused, isNull);
+    expect(state.error, englishL10n.errorDeviceListsUnchecked);
+    expect(await crypto.groupEpoch('conv_discovery'), isNull);
+    expect(api.bundles, isEmpty);
+
+    api.listRead = 'normal';
+    final created = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(created?.id, 'conv_discovery');
+  }, skip: skip);
+
+  test(
+      'owner 2026-12-21: after a server restore with an older list, a new '
+      'chat says why the contact cannot be added', () async {
+    final api = _DiscoveryApi(bindings);
+    final crypto = NativeCryptoService(
+      bindings: bindings,
+      localStore: MemoryLocalStore(),
+    );
+    final state = _state(api, crypto);
+    addTearDown(state.dispose);
+    await state.createOwner(_origin, 'owner', 'password', 'setup');
+    final fork = bobFork();
+    api.others['acct_bob'] = [fork.genesis, fork.left];
+    await DeviceListPins(
+      store: crypto.localStore,
+      source: _ApiLists(api),
+      verifier: crypto,
+    ).refresh('acct_bob', force: true);
+    expect((await crypto.localStore.loadDeviceListPin('acct_bob'))?.version, 2);
+    // The server was restored from a backup that has only version 1.
+    api.others['acct_bob'] = [fork.genesis];
+    final refused = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(refused, isNull);
+    expect(state.error, englishL10n.errorDeviceListBehind);
+    expect(await crypto.groupEpoch('conv_discovery'), isNull);
+  }, skip: skip);
+
+  test(
       'hold banner: one reason per account, the own account apart, a list '
       'not made yet is waiting; Check again reads the lists', () async {
     final (:api, :state) = await holdSetup({

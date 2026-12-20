@@ -167,6 +167,27 @@ void main() {
     });
   }
 
+  test('owner 2026-12-21: an older list from the server is told apart',
+      () async {
+    final honest = server.chain;
+    server.chain = server.chain.sublist(0, 1);
+    await pins.refresh(account);
+    expect(pins.isBehind(account), isTrue);
+    expect(await pins.approvedKey(account, 'dev_2'), isNull);
+    // An unreachable server is not "behind".
+    later();
+    server.offline = true;
+    await pins.refresh(account);
+    expect(pins.isBehind(account), isFalse);
+    // Caught up: added again, and no longer behind.
+    server
+      ..offline = false
+      ..chain = honest;
+    later();
+    expect(await pins.approvedKey(account, 'dev_2'), _key(2));
+    expect(pins.isBehind(account), isFalse);
+  });
+
   test('a device removed while the list could not be read is never added',
       () async {
     server.offline = true;

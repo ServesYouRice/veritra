@@ -137,6 +137,12 @@ class DeviceListResetPlan {
 
 /// Why a conflict reset ([DeviceListPins.trustServedBranch]) changed
 /// nothing. The conflict stays as it was.
+/// The server's head for an account is older than this app's pin, as after
+/// a server restored from an older backup ([DeviceListPins.isBehind]).
+class _DeviceListBehind implements Exception {
+  const _DeviceListBehind();
+}
+
 class DeviceListResetRefused implements Exception {
   const DeviceListResetRefused(this.reason);
   final String reason;
@@ -190,6 +196,15 @@ class DeviceListPins {
   /// when a check starts, so one that hangs or fails leaves the account out.
   final Set<String> _fresh = <String>{};
 
+  /// Accounts whose newest check found the server's list older than the
+  /// pin (owner, 2026-12-21: such an account is not added to new chats
+  /// until the list catches up, and the person is told why).
+  final Set<String> _behind = <String>{};
+
+  /// Whether [accountId]'s newest check found the server's list older than
+  /// the one this app pinned.
+  bool isBehind(String accountId) => _behind.contains(accountId);
+
   /// Bumped by each check and [invalidate]: only the newest check of an
   /// account may set or clear [_fresh], so an older one that lands late
   /// counts for nothing.
@@ -237,19 +252,25 @@ class DeviceListPins {
       status = pin == null
           ? await _firstSight(accountId)
           : await _advance(accountId, pin);
-    } on Object {
+    } on Object catch (err) {
       // The network, a bad page or a verify failure: the server can always
       // deny service, so this is not treated as an attack. A pin is kept for
       // what it already approved, but it is not fresh.
       final state =
           pin == null ? DeviceListState.unavailable : DeviceListState.ok;
       _lastState[accountId] = state;
-      if (_checks[accountId] == check) _fresh.remove(accountId);
+      if (_checks[accountId] == check) {
+        _fresh.remove(accountId);
+        err is _DeviceListBehind
+            ? _behind.add(accountId)
+            : _behind.remove(accountId);
+      }
       return DeviceListStatus(state, pin);
     }
     _lastState[accountId] = status.state;
     if (_checks[accountId] == check) {
       status.fresh ? _fresh.add(accountId) : _fresh.remove(accountId);
+      _behind.remove(accountId);
     }
     return status;
   }
@@ -275,6 +296,7 @@ class DeviceListPins {
       }
       if (!page.more) {
         if (page.headVersion != cursor) {
+          if (page.headVersion < cursor) throw const _DeviceListBehind();
           throw const FormatException('device list head mismatch');
         }
         return out;
@@ -538,6 +560,7 @@ class DeviceListPins {
     if (statements == null || statements.isEmpty) {
       // A lower head, or the account vanished: nothing changes, and the pin
       // is not fresh.
+      if (statements != null) throw const _DeviceListBehind();
       return DeviceListStatus(DeviceListState.ok, pin);
     }
     if (!_same(statements.first.statement, pin.headStatement)) {
