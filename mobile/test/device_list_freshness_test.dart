@@ -1,0 +1,209 @@
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:private_messenger/core/device_lists.dart';
+import 'package:private_messenger/crypto/native_crypto_bindings.dart';
+import 'package:private_messenger/storage/local_store.dart';
+
+/// Review C5: a pin says what a list approved when it was last read; it does
+/// not say that the last check worked. While the last check failed, what the
+/// pin approved still stands, and no device is newly added on it.
+///
+/// The chain rules are Rust's and are covered with real signatures in
+/// `l1_device_list_pins_test.dart`. Here a statement is
+/// `[version, valid, device...]`, so these tests need no native library.
+Uint8List _statement(int version, List<int> devices, {bool valid = true}) =>
+    Uint8List.fromList([version, valid ? 1 : 0, ...devices]);
+
+List<int> _id(int device) => 'dev_$device'.codeUnits;
+Uint8List _key(int device) => Uint8List(32)..fillRange(0, 32, device);
+
+class _Verifier implements DeviceListVerifier {
+  DeviceListSummary _read(List<int> statement) {
+    if (statement[1] != 1) {
+      throw const NativeCryptoException(NativeCryptoError.deviceListRule);
+    }
+    return DeviceListSummary(
+      change: DeviceListChange.add,
+      signerKind: 1,
+      signerDeviceId: Uint8List.fromList(_id(1)),
+      version: statement[0],
+      listHash: Uint8List(32)..[0] = statement[0],
+      prevHash: Uint8List(32)..[0] = statement[0] - 1,
+      createdAtMs: 1,
+      accountId: Uint8List.fromList('acct_bob'.codeUnits),
+      entries: [
+        for (final device in statement.skip(2))
+          DeviceListPair(_id(device), _key(device)),
+      ],
+      recoveryKey: null,
+    );
+  }
+
+  @override
+  DeviceListChainResult checkChain(
+    String accountId,
+    List<List<int>> statements,
+  ) {
+    final all = statements.map(_read).toList();
+    return DeviceListChainResult(
+      all.last,
+      all.first.listHash,
+      [
+        for (final pair in all.last.entries)
+          DeviceListListedPair(pair, 1, 0),
+      ],
+    );
+  }
+
+  @override
+  DeviceListSummary checkStep({
+    required String accountId,
+    required List<int>? prev,
+    required List<int> statement,
+    required List<DeviceListPair> history,
+  }) =>
+      _read(statement);
+}
+
+class _Server implements DeviceListSource {
+  List<Uint8List> chain = <Uint8List>[];
+  bool offline = false;
+  bool malformed = false;
+  bool gone = false;
+  int fetches = 0;
+
+  @override
+  Future<DeviceListPage?> fetchDeviceList(
+    String accountId, {
+    required int after,
+  }) async {
+    fetches++;
+    if (offline) throw StateError('offline');
+    if (malformed) return DeviceListPage.fromJson(const {'head_version': 'x'});
+    if (gone) return null;
+    return DeviceListPage(
+      headVersion: chain.length,
+      more: false,
+      statements: [
+        for (var i = after; i < chain.length; i++)
+          (version: i + 1, statement: chain[i]),
+      ],
+    );
+  }
+}
+
+void main() {
+  const account = 'acct_bob';
+  late MemoryLocalStore store;
+  late _Server server;
+  late DeviceListPins pins;
+  var now = DateTime.utc(2026, 12, 19, 12);
+
+  void later() => now = now.add(const Duration(minutes: 2));
+
+  Future<LeafVerdict> judge(int device) =>
+      pins.judge(account.codeUnits, _id(device), _key(device));
+
+  setUp(() async {
+    store = MemoryLocalStore();
+    server = _Server()
+      ..chain = [
+        _statement(1, [1]),
+        _statement(2, [1, 2]),
+      ];
+    now = DateTime.utc(2026, 12, 19, 12);
+    pins = DeviceListPins(
+      store: store,
+      source: server,
+      verifier: _Verifier(),
+      clock: () => now,
+    );
+    final status = await pins.refresh(account);
+    expect(status.state, DeviceListState.ok);
+    expect(status.fresh, isTrue);
+    expect(await pins.approvedKey(account, 'dev_2'), _key(2));
+    later();
+  });
+
+  final failures = <String, void Function()>{
+    'an unreachable server': () => server.offline = true,
+    'a malformed answer': () => server.malformed = true,
+    'an account the server no longer shows': () => server.gone = true,
+    'an older list': () => server.chain = server.chain.sublist(0, 1),
+    'a next version that does not verify': () => server.chain = [
+          ...server.chain,
+          _statement(3, [1], valid: false),
+        ],
+  };
+  for (final MapEntry(key: name, value: fail) in failures.entries) {
+    test('$name holds new adds, also during the backoff', () async {
+      final honest = server.chain;
+      fail();
+      final status = await pins.refresh(account);
+      // What the pin approved stands: history and leaves in a group.
+      expect(status.state, DeviceListState.ok);
+      expect(status.fresh, isFalse);
+      expect(status.pin!.version, 2);
+      expect(await judge(2), LeafVerdict.approved);
+      // Nothing new is added on it, now or while the next check waits.
+      expect(await pins.approvedKey(account, 'dev_2'), isNull);
+      final asked = server.fetches;
+      now = now.add(const Duration(seconds: 30));
+      expect((await pins.refresh(account)).fresh, isFalse);
+      expect(await pins.approvedKey(account, 'dev_2'), isNull);
+      expect(server.fetches, asked, reason: 'the one-minute limit holds');
+
+      // A good answer lets the add through again.
+      server
+        ..offline = false
+        ..malformed = false
+        ..gone = false
+        ..chain = honest;
+      later();
+      expect(await pins.approvedKey(account, 'dev_2'), _key(2));
+    });
+  }
+
+  test('a device removed while the list could not be read is never added',
+      () async {
+    server.offline = true;
+    expect(await pins.approvedKey(account, 'dev_2'), isNull);
+    server
+      ..offline = false
+      ..chain = [
+        ...server.chain,
+        _statement(3, [1]),
+      ];
+    later();
+    expect(await pins.approvedKey(account, 'dev_2'), isNull);
+    expect(await pins.approvedKey(account, 'dev_1'), _key(1));
+    expect(await judge(2), LeafVerdict.removed);
+  });
+
+  test('a check that never answers holds adds as well', () async {
+    server.offline = false;
+    final hung = DeviceListPins(
+      store: store,
+      source: _Hung(),
+      verifier: _Verifier(),
+      clock: () => now,
+    );
+    await expectLater(
+      hung
+          .approvedKey(account, 'dev_2')
+          .timeout(const Duration(milliseconds: 20)),
+      throwsA(anything),
+    );
+    expect(await hung.approvedKey(account, 'dev_2'), isNull);
+  });
+}
+
+class _Hung implements DeviceListSource {
+  @override
+  Future<DeviceListPage?> fetchDeviceList(
+    String accountId, {
+    required int after,
+  }) =>
+      Future<DeviceListPage?>.delayed(const Duration(minutes: 5));
+}

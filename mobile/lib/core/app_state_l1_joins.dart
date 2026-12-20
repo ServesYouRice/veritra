@@ -169,19 +169,27 @@ extension AppStateL1Joins on AppState {
         for (final ref in discovered) ref.accountId,
       };
 
-  /// Claims one package for each of [requested] by explicit ID. The server
+  /// Claims one package for each of [listed] by explicit ID. The server
   /// refuses a whole batch (403) when one device in it is revoked or off
   /// its head, which a stale pin can still list until repair: then each
   /// device is claimed alone and the refused ones are skipped, so one such
   /// device cannot keep its siblings out. Every answer must be a unique
-  /// subset of [requested].
+  /// subset of what was asked. A device whose account's list could not be
+  /// checked now is not claimed: its add would wait anyway, and the package
+  /// would be spent.
   Future<List<DeviceKeyPackage>> _claimListedDevices(
     Session current,
     ApiClient client,
     String conversationId,
-    List<MlsDeviceRef> requested, {
+    List<MlsDeviceRef> listed, {
     bool Function()? stillOwner,
   }) async {
+    final approved = (await _approvedForAdd(listed)).toSet();
+    if (stillOwner != null && !stillOwner()) return const <DeviceKeyPackage>[];
+    final requested = [
+      for (final ref in listed)
+        if (approved.contains(ref.deviceId)) ref,
+    ];
     if (requested.isEmpty) return const <DeviceKeyPackage>[];
     List<DeviceKeyPackage> packages;
     try {

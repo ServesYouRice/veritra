@@ -10931,9 +10931,7 @@ class AppState extends ChangeNotifier
           // Every approved device is a leaf already: no gap to report.
           await _noteMissingJoins(change.conversationId, const <String>{}, now);
         }
-        final approvedAdds = discovered == null
-            ? await _approvedForAdd(change.add)
-            : [for (final ref in discovered) ref.deviceId];
+        final approvedAdds = await _approvedForAdd(discovered ?? change.add);
         if (approvedAdds.isEmpty &&
             change.add.isNotEmpty &&
             change.remove.isEmpty) {
