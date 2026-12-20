@@ -131,30 +131,23 @@ class _ChatScreenState extends State<ChatScreen> {
   /// Another channel of the same group was chosen while this screen stayed
   /// open: the composer shows that channel's own draft.
   void _followChannel() {
-    if (_draftKey != _shownDraftKey) setState(_loadDraft);
+    final key = _draftKey;
+    if (key == _shownDraftKey) return;
+    // A channel's draft stays while the channel is only briefly unknown (the
+    // list is refreshing): the group-wide draft never replaces it that way.
+    if (!isChannelDraftKey(key) && isChannelDraftKey(_shownDraftKey)) return;
+    setState(_loadDraft);
   }
 
   /// Names the channel a post goes to, above the composer of a shared
   /// group's chat; null elsewhere.
   String? _channelLine(BuildContext context) {
-    final channelId = _shownChannel(widget.state);
-    if (channelId == null) return null;
-    final state = widget.state;
-    final communityId = state.conversations
-        .where((item) => item.id == widget.conversationId)
-        .firstOrNull
-        ?.communityId;
-    final channel = (state.channelsByCommunity[communityId] ?? const [])
-        .where((item) => item.id == channelId)
-        .firstOrNull;
-    if (channel == null) return null;
-    final community =
-        state.communities.where((item) => item.id == communityId).firstOrNull;
+    final names = _postingNames(widget.state, widget.conversationId);
+    if (names == null) return null;
     final l10n = context.l10n;
     return l10n.chatPostingIn(
-      state.channelDisplayName(channel) ?? l10n.channelPlaceholderName,
-      (community == null ? null : state.communityDisplayName(community)) ??
-          l10n.communityPlaceholderName,
+      names.channel ?? l10n.channelPlaceholderName,
+      names.community ?? l10n.communityPlaceholderName,
     );
   }
 
@@ -162,10 +155,12 @@ class _ChatScreenState extends State<ChatScreen> {
   /// moved into this channel's composer, after any text already there.
   void _useUnsentDraft() {
     final unsent = _drafts.textFor(widget.conversationId);
+    final reply = _drafts.replyTargetFor(widget.conversationId);
     final current = composer.text;
     composer.value = _textValue(
       current.trim().isEmpty ? unsent : '$current\n$unsent',
     );
+    if (reply != null && _replyingTo == null) _setReplyTarget(reply);
     _discardUnsentDraft();
   }
 
@@ -645,8 +640,9 @@ class _ChatScreenState extends State<ChatScreen> {
                               state: widget.state,
                               conversationId: widget.conversationId,
                             ),
-                            if (!readOnly && _channelLine(context) != null)
-                              _ChannelLine(text: _channelLine(context)!),
+                            if (!readOnly)
+                              if (_channelLine(context) case final line?)
+                                _ChannelLine(text: line),
                             if (!readOnly &&
                                 _shownDraftKey != widget.conversationId &&
                                 _drafts
@@ -1715,6 +1711,8 @@ class _ChatScreenState extends State<ChatScreen> {
       final sentFiles = await sendPendingAttachments(
           context, state, conversationId, _attachments);
       if (!sentFiles || !mounted) return;
+      // Another channel's draft is in the composer now: it is not sent here.
+      if (_shownDraftKey != draftKey) return;
     }
     final text = composer.text.trim();
     if (text.isEmpty) {
@@ -1759,6 +1757,35 @@ class _ChatScreenState extends State<ChatScreen> {
 /// Lists and models compare by identity: AppState replaces them instead of
 /// editing them in place. A new read from the state anywhere in this file's
 /// build methods must be added here, or that part of the chat stays stale.
+/// The names of the channel a shared group's chat posts to and of its
+/// community (null when not decrypted yet), or null outside a channel.
+({String? channel, String? community})? _postingNames(
+  AppState state,
+  String conversationId,
+) {
+  final conversation = state.conversations
+      .where((item) => item.id == conversationId)
+      .firstOrNull;
+  final channelId = state.selectedChannelFor(conversationId);
+  final communityId = conversation?.communityId;
+  if (conversation == null ||
+      !conversation.isCommunityShared ||
+      channelId == null ||
+      communityId == null) {
+    return null;
+  }
+  final channel = (state.channelsByCommunity[communityId] ?? const [])
+      .where((item) => item.id == channelId)
+      .firstOrNull;
+  if (channel == null) return null;
+  final community =
+      state.communities.where((item) => item.id == communityId).firstOrNull;
+  return (
+    channel: state.channelDisplayName(channel),
+    community: community == null ? null : state.communityDisplayName(community),
+  );
+}
+
 List<Object?> _chatScreenSelection(AppState state, String conversationId) {
   final history = state.historyFor(conversationId);
   final pending = state.pendingFor(conversationId);
@@ -1775,6 +1802,7 @@ List<Object?> _chatScreenSelection(AppState state, String conversationId) {
     history.messages.isEmpty ? null : history,
     state.membersFor(conversationId),
     state.selectedChannelFor(conversationId),
+    _postingNames(state, conversationId),
     session?.accountId,
     session?.deviceId,
     state.l10n,

@@ -229,21 +229,22 @@ void main() {
       final b = draftKeyFor('conv_1', 'chan_b');
       final other = draftKeyFor('conv_10', 'chan_a');
       final store = createStore();
-      await store.saveDraft('conv_1', 'from before channels');
       await store.saveDraft(a, 'for A', replyTo: 'dev:1');
-      await store.saveDraft(b, 'for B');
+      // The same words wait in B, in the group-wide draft and elsewhere.
+      await store.saveDraft(b, 'for A');
+      await store.saveDraft('conv_1', 'for A');
       await store.saveDraft(other, 'for A');
       await reopen();
 
       final again = createStore();
       final drafts = await again.loadDrafts();
-      expect(drafts['conv_1']!.text, 'from before channels');
+      expect(drafts['conv_1']!.text, 'for A');
       expect(drafts[a]!.text, 'for A');
       expect(drafts[a]!.replyTo, 'dev:1');
-      expect(drafts[b]!.text, 'for B');
+      expect(drafts[b]!.text, 'for A');
 
-      // Sending from conversation 1 clears its channel's draft of that text
-      // in the same transaction, never another conversation's.
+      // Sending to channel A clears A's draft in the same transaction, and
+      // no other draft with the same words.
       await again.saveCryptoState(
         StoredCryptoState(
           counter: 1,
@@ -268,6 +269,19 @@ void main() {
             cryptoProtocol: 'mls10-openmls-v1',
           ),
           draftText: 'for A',
+          messageEffects: const <MessageEffect>[
+            InsertMessageEffect(
+              key: 'dev_own:act_1',
+              conversationId: 'conv_1',
+              senderAccountId: 'acct_own',
+              senderDeviceId: 'dev_own',
+              kind: LocalMessageKind.text,
+              body: 'for A',
+              channelId: 'chan_a',
+              createdAt: 1,
+              state: LocalMessageState.pending,
+            ),
+          ],
         ),
       );
       expect(

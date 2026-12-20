@@ -257,6 +257,19 @@ final class InsertMessageEffect extends MessageEffect {
 }
 
 /// Replaces the text of [targetKey], only if [editorAccountId] sent it.
+/// The channel of a shared group that an own post in [effects] went to: the
+/// channel its own stored copy names, or null.
+String? sentChannelOf(List<MessageEffect> effects, String conversationId) {
+  for (final effect in effects) {
+    if (effect is InsertMessageEffect &&
+        effect.conversationId == conversationId &&
+        effect.channelId != null) {
+      return effect.channelId;
+    }
+  }
+  return null;
+}
+
 final class EditMessageEffect extends MessageEffect {
   const EditMessageEffect({
     required this.targetKey,
@@ -2427,21 +2440,28 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
           // The composer draft this message was sent from goes in the same
           // transaction, so a crash cannot leave a sent message and its draft
           // (W6). A draft edited since is a different draft and stays.
-          final draft = await (select(localDrafts)
-                ..where((table) => table.conversationId.equals(conversationId)))
-              .getSingleOrNull();
-          if (draft != null && draft.body.trim() == draftText.trim()) {
-            await (delete(
-              localDrafts,
-            )..where((table) => table.conversationId.equals(conversationId)))
-                .go();
-          }
-          // The same for a channel's draft in this conversation.
-          for (final row in await _channelDraftRows(conversationId)) {
-            final stored = _decodeChannelDraft(row.value);
+          // A post to a channel clears only that channel's draft.
+          final channel = sentChannelOf(messageEffects, conversationId);
+          if (channel == null) {
+            final draft = await (select(localDrafts)
+                  ..where(
+                      (table) => table.conversationId.equals(conversationId)))
+                .getSingleOrNull();
+            if (draft != null && draft.body.trim() == draftText.trim()) {
+              await (delete(
+                localDrafts,
+              )..where((table) => table.conversationId.equals(conversationId)))
+                  .go();
+            }
+          } else {
+            final name = '$channelDraftPrefix$conversationId\u001f$channel';
+            final row = await (select(localMetadata)
+                  ..where((table) => table.name.equals(name)))
+                .getSingleOrNull();
+            final stored = row == null ? null : _decodeChannelDraft(row.value);
             if (stored != null && stored.text.trim() == draftText.trim()) {
               await (delete(localMetadata)
-                    ..where((table) => table.name.equals(row.name)))
+                    ..where((table) => table.name.equals(name)))
                   .go();
             }
           }

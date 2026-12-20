@@ -237,6 +237,28 @@ void main() {
     });
 
     for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+      testWidgets('a channel draft stays while the group is briefly unknown',
+          (tester) async {
+        final state = twoChannels();
+        addTearDown(state.dispose);
+        state.composerDrafts.setText('shared', 'group-wide text');
+        await tester.pumpWidget(chat(state));
+        await tester.pumpAndSettle();
+        await tester.enterText(find.byType(TextField).last, 'only for A');
+        // A refresh that drops the group for a moment.
+        final all = state.conversations;
+        state.conversations = const [];
+        state.selectChannel('shared', 'chan_b');
+        state.selectChannel('shared', 'chan_a');
+        await tester.pump();
+        final field = find.byType(TextField).last;
+        expect(tester.widget<TextField>(field).controller!.text, 'only for A');
+        state.conversations = all;
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpWidget(const SizedBox());
+        expect(state.composerDrafts.textFor('shared'), 'group-wide text');
+      });
+
       testWidgets('the channel is named above the composer ($mode)',
           (tester) async {
         phone(tester);

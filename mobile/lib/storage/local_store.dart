@@ -9,8 +9,7 @@ import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../core/composer_drafts.dart'
-    show draftConversationOf, isChannelDraftKey;
+import '../core/composer_drafts.dart' show draftKeyFor, isChannelDraftKey;
 import '../core/models.dart';
 import '../core/server_origin.dart' show canonicalizeServerOrigin;
 import '../crypto/message_format.dart' show pinLimitPerChat;
@@ -2585,13 +2584,13 @@ class MemoryLocalStore implements LocalStore {
     _setCryptoState(transition.state);
     final sentText = transition.draftText;
     final sentFrom = transition.envelope.conversationId;
-    // The conversation's draft, or one of its channels' drafts.
-    if (sentText != null) {
-      _drafts.removeWhere(
-        (key, draft) =>
-            draftConversationOf(key) == sentFrom &&
-            draft.text.trim() == sentText.trim(),
-      );
+    // The draft it was sent from: the channel's, for a post to a channel.
+    final sentKey = draftKeyFor(
+      sentFrom,
+      sentChannelOf(transition.messageEffects, sentFrom),
+    );
+    if (sentText != null && _drafts[sentKey]?.text.trim() == sentText.trim()) {
+      _drafts.remove(sentKey);
     }
     if (transition.replacesSealedEntry) {
       final index = _outbox.indexWhere((item) => item.idempotencyKey == key);
