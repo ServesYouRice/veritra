@@ -4101,6 +4101,24 @@ abstract class AppLocalizations {
   /// **'Cancel reply'**
   String get chatCancelReply;
 
+  /// No description provided for @chatPostingIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Posting in #{channel} · {community}'**
+  String chatPostingIn(String channel, String community);
+
+  /// No description provided for @chatUnsentDraft.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsent text from before: {preview}'**
+  String chatUnsentDraft(String preview);
+
+  /// No description provided for @chatUnsentDraftUse.
+  ///
+  /// In en, this message translates to:
+  /// **'Use here'**
+  String get chatUnsentDraftUse;
+
   /// No description provided for @chatSendingFile.
   ///
   /// In en, this message translates to:

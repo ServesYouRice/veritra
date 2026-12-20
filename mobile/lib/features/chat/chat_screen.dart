@@ -90,7 +90,7 @@ class _ChatScreenState extends State<ChatScreen> {
   // outlives this screen: switching destinations in the wide layout, or
   // between conversations, disposes it (T49C-4).
   late final TextEditingController composer =
-      TextEditingController.fromValue(_draftValue(widget.conversationId));
+      TextEditingController.fromValue(_draftValue(_shownDraftKey));
   final scroll = ScrollController();
 
   /// Files waiting to be sent from this conversation (W9, B4).
@@ -107,9 +107,86 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// The key of the message the next send replies to, if any. The message
   /// itself is read from the current history ([_replyTarget]), never kept.
-  late String? _replyingTo = _drafts.replyTargetFor(widget.conversationId);
+  late String? _replyingTo = _drafts.replyTargetFor(_shownDraftKey);
 
   ComposerDrafts get _drafts => widget.state.composerDrafts;
+
+  /// Where the composer's draft belongs now: the conversation, or in a
+  /// community's shared group, the channel shown.
+  String get _draftKey =>
+      draftKeyFor(widget.conversationId, _shownChannel(widget.state));
+
+  /// The key whose draft the composer holds.
+  late String _shownDraftKey = _draftKey;
+
+  /// The channel of a shared group this chat shows, or null.
+  String? _shownChannel(AppState state) {
+    final conversation = state.conversations
+        .where((item) => item.id == widget.conversationId)
+        .firstOrNull;
+    if (conversation == null || !conversation.isCommunityShared) return null;
+    return state.selectedChannelFor(widget.conversationId);
+  }
+
+  /// Another channel of the same group was chosen while this screen stayed
+  /// open: the composer shows that channel's own draft.
+  void _followChannel() {
+    if (_draftKey != _shownDraftKey) setState(_loadDraft);
+  }
+
+  /// Names the channel a post goes to, above the composer of a shared
+  /// group's chat; null elsewhere.
+  String? _channelLine(BuildContext context) {
+    final channelId = _shownChannel(widget.state);
+    if (channelId == null) return null;
+    final state = widget.state;
+    final communityId = state.conversations
+        .where((item) => item.id == widget.conversationId)
+        .firstOrNull
+        ?.communityId;
+    final channel = (state.channelsByCommunity[communityId] ?? const [])
+        .where((item) => item.id == channelId)
+        .firstOrNull;
+    if (channel == null) return null;
+    final community =
+        state.communities.where((item) => item.id == communityId).firstOrNull;
+    final l10n = context.l10n;
+    return l10n.chatPostingIn(
+      state.channelDisplayName(channel) ?? l10n.channelPlaceholderName,
+      (community == null ? null : state.communityDisplayName(community)) ??
+          l10n.communityPlaceholderName,
+    );
+  }
+
+  /// A draft kept for the whole group from before drafts were per channel:
+  /// moved into this channel's composer, after any text already there.
+  void _useUnsentDraft() {
+    final unsent = _drafts.textFor(widget.conversationId);
+    final current = composer.text;
+    composer.value = _textValue(
+      current.trim().isEmpty ? unsent : '$current\n$unsent',
+    );
+    _discardUnsentDraft();
+  }
+
+  void _discardUnsentDraft() {
+    _drafts.setText(widget.conversationId, '');
+    _drafts.setReplyTarget(widget.conversationId, null);
+    setState(() {});
+  }
+
+  /// Puts the draft of [_draftKey] in the composer. The previous one is
+  /// already saved.
+  void _loadDraft() {
+    _shownDraftKey = _draftKey;
+    composer.removeListener(_saveDraft);
+    composer.removeListener(_noticeTyping);
+    composer.value = _draftValue(_shownDraftKey);
+    _lastTypedText = composer.text;
+    composer.addListener(_saveDraft);
+    composer.addListener(_noticeTyping);
+    _replyingTo = _drafts.replyTargetFor(_shownDraftKey);
+  }
 
   /// True once the reader has scrolled far enough back that the newest
   /// messages are off screen.
@@ -145,6 +222,7 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     _initialUnreadCount = _unreadCountFor(widget.conversationId);
     widget.state.enterChatView();
+    widget.state.addListener(_followChannel);
     composer.addListener(_saveDraft);
     _lastTypedText = composer.text;
     composer.addListener(_noticeTyping);
@@ -240,21 +318,17 @@ class _ChatScreenState extends State<ChatScreen> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.state, widget.state)) {
       oldWidget.state.leaveChatView();
+      oldWidget.state.removeListener(_followChannel);
       widget.state.enterChatView();
+      widget.state.addListener(_followChannel);
     }
     if (oldWidget.conversationId == widget.conversationId &&
         identical(oldWidget.state, widget.state)) {
       return;
     }
     // The same screen now shows another conversation: its own draft, never
-    // the previous one's. The previous draft is already saved.
-    composer.removeListener(_saveDraft);
-    composer.removeListener(_noticeTyping);
-    composer.value = _draftValue(widget.conversationId);
-    _lastTypedText = composer.text;
-    composer.addListener(_saveDraft);
-    composer.addListener(_noticeTyping);
-    _replyingTo = _drafts.replyTargetFor(widget.conversationId);
+    // the previous one's.
+    _loadDraft();
     _pinIndex = 0;
     _initialUnreadCount = _unreadCountFor(widget.conversationId);
     unawaited(_attachments.clear());
@@ -264,6 +338,7 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void dispose() {
     widget.state.leaveChatView();
+    widget.state.removeListener(_followChannel);
     _highlightTimer?.cancel();
     composer.removeListener(_saveDraft);
     composer.removeListener(_noticeTyping);
@@ -277,15 +352,17 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  TextEditingValue _draftValue(String conversationId) {
-    final text = widget.state.composerDrafts.textFor(conversationId);
+  TextEditingValue _draftValue(String key) =>
+      _textValue(widget.state.composerDrafts.textFor(key));
+
+  TextEditingValue _textValue(String text) {
     return TextEditingValue(
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
     );
   }
 
-  void _saveDraft() => _drafts.setText(widget.conversationId, composer.text);
+  void _saveDraft() => _drafts.setText(_shownDraftKey, composer.text);
 
   /// The text as of the last typing check, so a cursor move or a draft being
   /// restored is not taken for typing.
@@ -301,7 +378,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _setReplyTarget(String? messageKey) {
-    _drafts.setReplyTarget(widget.conversationId, messageKey);
+    _drafts.setReplyTarget(_shownDraftKey, messageKey);
     setState(() => _replyingTo = messageKey);
   }
 
@@ -314,7 +391,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (key == null) return null;
     final target = widget.state.historyFor(widget.conversationId).forKey(key);
     if (target != null && target.deletedAt == null) return target;
-    _drafts.setReplyTarget(widget.conversationId, null);
+    _drafts.setReplyTarget(_shownDraftKey, null);
     _replyingTo = null;
     return null;
   }
@@ -568,6 +645,18 @@ class _ChatScreenState extends State<ChatScreen> {
                               state: widget.state,
                               conversationId: widget.conversationId,
                             ),
+                            if (!readOnly && _channelLine(context) != null)
+                              _ChannelLine(text: _channelLine(context)!),
+                            if (!readOnly &&
+                                _shownDraftKey != widget.conversationId &&
+                                _drafts
+                                    .textFor(widget.conversationId)
+                                    .isNotEmpty)
+                              _UnsentDraftBar(
+                                text: _drafts.textFor(widget.conversationId),
+                                onUse: _useUnsentDraft,
+                                onDiscard: _discardUnsentDraft,
+                              ),
                             if (!readOnly &&
                                 !restricted &&
                                 conversation != null &&
@@ -1619,6 +1708,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final conversationId = widget.conversationId;
     // The channel is fixed on tap, before any file upload is awaited.
     final channelId = state.selectedChannelFor(conversationId);
+    final draftKey = _shownDraftKey;
     // Each waiting file goes first, as its own encrypted attachment.
     if (_attachments.isNotEmpty) {
       if (state.isBusy(Ops.attachment)) return;
@@ -1640,9 +1730,8 @@ class _ChatScreenState extends State<ChatScreen> {
       // the submitted draft is safe to clear. Preserve newer edits. The
       // stored draft is cleared even if this screen closed meanwhile, so the
       // sent text does not come back as a draft.
-      state.composerDrafts
-          .clearSent(conversationId, text: text, replyTo: replyingTo);
-      if (!mounted) {
+      state.composerDrafts.clearSent(draftKey, text: text, replyTo: replyingTo);
+      if (!mounted || _shownDraftKey != draftKey) {
         return;
       }
       if (_replyingTo == replyingTo) {
@@ -3488,6 +3577,82 @@ class _MentionSuggestions extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Names the channel and community a post goes to, above the composer.
+class _ChannelLine extends StatelessWidget {
+  const _ChannelLine({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      key: const Key('chat-channel-line'),
+      padding: const EdgeInsets.fromLTRB(
+          BoneSpacing.lg, BoneSpacing.xs, BoneSpacing.lg, 0),
+      child: Text(
+        text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: theme.textTheme.bodySmall
+            ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+      ),
+    );
+  }
+}
+
+/// Text left from before drafts were kept per channel. It belongs to no
+/// channel, so it is offered here, never put in a channel's composer by
+/// itself.
+class _UnsentDraftBar extends StatelessWidget {
+  const _UnsentDraftBar({
+    required this.text,
+    required this.onUse,
+    required this.onDiscard,
+  });
+
+  final String text;
+  final VoidCallback onUse;
+  final VoidCallback onDiscard;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    final preview = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return Padding(
+      key: const Key('chat-unsent-draft'),
+      padding: const EdgeInsets.fromLTRB(
+          BoneSpacing.lg, BoneSpacing.sm, BoneSpacing.sm, 0),
+      child: Row(
+        children: <Widget>[
+          Icon(Icons.edit_note,
+              size: 18, color: theme.colorScheme.onSurfaceVariant),
+          const SizedBox(width: BoneSpacing.sm),
+          Expanded(
+            child: Text(
+              l10n.chatUnsentDraft(preview),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+          IconButton(
+            tooltip: l10n.chatUnsentDraftUse,
+            onPressed: onUse,
+            icon: const Icon(Icons.move_down, size: 18),
+          ),
+          IconButton(
+            tooltip: l10n.chatDiscard,
+            onPressed: onDiscard,
+            icon: const Icon(Icons.close, size: 18),
+          ),
+        ],
+      ),
     );
   }
 }

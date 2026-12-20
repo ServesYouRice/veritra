@@ -1,7 +1,12 @@
 import 'dart:async';
 import 'package:private_messenger/core/link_preview_service.dart';
 import 'package:private_messenger/crypto/link_preview.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:private_messenger/core/composer_drafts.dart';
+import 'package:private_messenger/features/chat/chat_screen.dart';
+import 'package:private_messenger/l10n/l10n.dart';
 import 'package:private_messenger/core/api_client.dart';
 import 'package:private_messenger/core/app_state.dart';
 import 'package:private_messenger/core/models.dart';
@@ -149,6 +154,149 @@ void main() {
     expect(await second, isFalse);
     expect(crypto.routed, [('shared', 'chan_a', 1)]);
     expect(state.errorFor(Ops.send), 'Only admins can post');
+  });
+
+  group('drafts per channel', () {
+    AppState twoChannels() {
+      final state = _state(_Mls());
+      state.channelsByCommunity = {
+        'comm': [_channel('chan_a', 'open'), _channel('chan_b', 'open')]
+      };
+      state.selectChannel('shared', 'chan_a');
+      return state;
+    }
+
+    Widget chat(
+      AppState state, {
+      double textScale = 1,
+      ThemeMode themeMode = ThemeMode.light,
+    }) =>
+        MaterialApp(
+          theme: ThemeData.light(),
+          darkTheme: ThemeData.dark(),
+          themeMode: themeMode,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(textScale)),
+              child: ChatScreen(state: state, conversationId: 'shared'),
+            ),
+          ),
+        );
+
+    /// A narrow phone. At 200% text a chat needs about 680 dp of height
+    /// before these lines are added (a separate fault); 800 dp has room.
+    void phone(WidgetTester tester) {
+      tester.view.physicalSize = const Size(320, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    testWidgets('a draft stays in its own channel', (tester) async {
+      final state = twoChannels();
+      addTearDown(state.dispose);
+      await tester.pumpWidget(chat(state));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.byType(TextField).last, 'local draft for first channel');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+      state.selectChannel('shared', 'chan_b');
+      await tester.pumpWidget(chat(state));
+      await tester.pumpAndSettle();
+      final inB = find.text('local draft for first channel').evaluate().length;
+      // Back in A, its draft is there again.
+      await tester.pumpWidget(const SizedBox());
+      state.selectChannel('shared', 'chan_a');
+      await tester.pumpWidget(chat(state));
+      await tester.pumpAndSettle();
+      final inA = find.text('local draft for first channel').evaluate().length;
+      await tester.pumpWidget(const SizedBox());
+      expect(inB, 0);
+      expect(inA, 1);
+    });
+
+    testWidgets('changing channel with the chat open swaps the draft',
+        (tester) async {
+      final state = twoChannels();
+      addTearDown(state.dispose);
+      await tester.pumpWidget(chat(state));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).last, 'only for A');
+      state.selectChannel('shared', 'chan_b');
+      await tester.pumpAndSettle();
+      final inB = find.text('only for A').evaluate().length;
+      state.selectChannel('shared', 'chan_a');
+      await tester.pumpAndSettle();
+      final inA = find.text('only for A').evaluate().length;
+      await tester.pumpWidget(const SizedBox());
+      expect(inB, 0);
+      expect(inA, 1);
+    });
+
+    for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+      testWidgets('the channel is named above the composer ($mode)',
+          (tester) async {
+        phone(tester);
+        final state = twoChannels();
+        addTearDown(state.dispose);
+        await tester.pumpWidget(chat(state, textScale: 2, themeMode: mode));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('chat-channel-line')), findsOneWidget);
+        expect(find.textContaining('Posting in #'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      });
+    }
+
+    testWidgets('no channel line outside a shared group', (tester) async {
+      final state = twoChannels();
+      addTearDown(state.dispose);
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: ChatScreen(state: state, conversationId: 'group'),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('chat-channel-line')), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('an old group-wide draft waits in a tray, not in a channel',
+        (tester) async {
+      phone(tester);
+      final state = twoChannels();
+      addTearDown(state.dispose);
+      state.composerDrafts.setText('shared', 'typed before channels');
+      await tester.pumpWidget(chat(state, textScale: 2));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final field = find.byType(TextField).last;
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      expect(find.byKey(const Key('chat-unsent-draft')), findsOneWidget);
+      final semantics = tester.ensureSemantics();
+      await tester.pump();
+      // A screen reader announces each button by its tooltip.
+      for (final name in ['Use here', 'Discard']) {
+        final node = tester.getSemantics(find.byTooltip(name));
+        expect(node.tooltip, name);
+        expect(node.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
+      }
+      semantics.dispose();
+      await tester.tap(find.byTooltip('Use here'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(field).controller!.text,
+          'typed before channels');
+      expect(find.byKey(const Key('chat-unsent-draft')), findsNothing);
+      expect(state.composerDrafts.textFor('shared'), isEmpty);
+      expect(state.composerDrafts.textFor(draftKeyFor('shared', 'chan_a')),
+          'typed before channels');
+      // Lets the debounced draft save run.
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpWidget(const SizedBox());
+    });
   });
 
   group('models', () {

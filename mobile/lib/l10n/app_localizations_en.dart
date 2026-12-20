@@ -2494,6 +2494,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatCancelReply => 'Cancel reply';
 
   @override
+  String chatPostingIn(String channel, String community) {
+    return 'Posting in #$channel · $community';
+  }
+
+  @override
+  String chatUnsentDraft(String preview) {
+    return 'Unsent text from before: $preview';
+  }
+
+  @override
+  String get chatUnsentDraftUse => 'Use here';
+
+  @override
   String get chatSendingFile => 'Sending file';
 
   @override

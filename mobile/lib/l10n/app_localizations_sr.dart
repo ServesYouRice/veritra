@@ -2512,6 +2512,19 @@ class AppLocalizationsSr extends AppLocalizations {
   String get chatCancelReply => 'Откажи одговор';
 
   @override
+  String chatPostingIn(String channel, String community) {
+    return 'Објава у #$channel · $community';
+  }
+
+  @override
+  String chatUnsentDraft(String preview) {
+    return 'Непослат текст од раније: $preview';
+  }
+
+  @override
+  String get chatUnsentDraftUse => 'Користи овде';
+
+  @override
   String get chatSendingFile => 'Слање датотеке';
 
   @override
@@ -8292,6 +8305,19 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get chatCancelReply => 'Otkaži odgovor';
+
+  @override
+  String chatPostingIn(String channel, String community) {
+    return 'Objava u #$channel · $community';
+  }
+
+  @override
+  String chatUnsentDraft(String preview) {
+    return 'Neposlat tekst od ranije: $preview';
+  }
+
+  @override
+  String get chatUnsentDraftUse => 'Koristi ovde';
 
   @override
   String get chatSendingFile => 'Slanje datoteke';

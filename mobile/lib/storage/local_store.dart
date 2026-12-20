@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../core/composer_drafts.dart'
+    show draftConversationOf, isChannelDraftKey;
 import '../core/models.dart';
 import '../core/server_origin.dart' show canonicalizeServerOrigin;
 import '../crypto/message_format.dart' show pinLimitPerChat;
@@ -2582,11 +2584,14 @@ class MemoryLocalStore implements LocalStore {
     }
     _setCryptoState(transition.state);
     final sentText = transition.draftText;
-    final draft = _drafts[transition.envelope.conversationId];
-    if (sentText != null &&
-        draft != null &&
-        draft.text.trim() == sentText.trim()) {
-      _drafts.remove(transition.envelope.conversationId);
+    final sentFrom = transition.envelope.conversationId;
+    // The conversation's draft, or one of its channels' drafts.
+    if (sentText != null) {
+      _drafts.removeWhere(
+        (key, draft) =>
+            draftConversationOf(key) == sentFrom &&
+            draft.text.trim() == sentText.trim(),
+      );
     }
     if (transition.replacesSealedEntry) {
       final index = _outbox.indexWhere((item) => item.idempotencyKey == key);
@@ -5074,26 +5079,40 @@ class SecureLocalStore implements LocalStore {
       );
 
   @override
-  Future<Map<String, StoredDraft>> loadDrafts() async => {
-        for (final row in await (await _database()).readDrafts())
-          row.conversationId: StoredDraft(text: row.body, replyTo: row.replyTo),
-      };
+  Future<Map<String, StoredDraft>> loadDrafts() async {
+    final database = await _database();
+    return {
+      for (final row in await database.readDrafts())
+        row.conversationId: StoredDraft(text: row.body, replyTo: row.replyTo),
+      for (final entry in (await database.readChannelDrafts()).entries)
+        entry.key: StoredDraft(
+          text: entry.value.text,
+          replyTo: entry.value.replyTo,
+        ),
+    };
+  }
 
+  /// A channel's draft ([isChannelDraftKey]) goes in the metadata table, so
+  /// the drafts table keeps one row per conversation, as before.
   @override
   Future<void> saveDraft(
     String conversationId,
     String text, {
     String? replyTo,
   }) async =>
-      (await _database()).saveDraft(
-        conversationId: conversationId,
-        body: text,
-        replyTo: replyTo,
-      );
+      isChannelDraftKey(conversationId)
+          ? (await _database()).saveChannelDraft(conversationId, text, replyTo)
+          : (await _database()).saveDraft(
+              conversationId: conversationId,
+              body: text,
+              replyTo: replyTo,
+            );
 
   @override
   Future<void> deleteDraft(String conversationId) async =>
-      (await _database()).deleteDraft(conversationId);
+      isChannelDraftKey(conversationId)
+          ? (await _database()).deleteChannelDraft(conversationId)
+          : (await _database()).deleteDraft(conversationId);
 
   @override
   Future<Map<String, DateTime?>> loadConversationMutes() async => {
