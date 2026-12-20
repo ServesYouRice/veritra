@@ -31,9 +31,9 @@ else, for any self-hoster, is in [`docs/operations.md`](docs/operations.md).
   answers 500 where a table changed. Either way roll forward, or restore the
   pre-upgrade backup together with its binary (the `restore` admin run with
   the older digest); never revert the release commit alone. `messenger-server
-  schema-range` on a release's binary prints the oldest migration a rollback
-  target must carry. Run `backup-now` before promoting a release that adds a
-  migration.
+  schema-range` on a release's binary prints its contract steps; a rollback
+  target must carry all of them. Run `backup-now` before promoting a release
+  that adds a migration.
 
 ## Ports and health
 

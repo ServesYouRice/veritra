@@ -582,8 +582,9 @@ rolled back to, run `messenger-server schema-range` on its binary: it prints
 one JSON line, for example
 `{"format":"veritra-schema-range/1","latest_migration":"...","oldest_compatible_migration":"...","contract_migrations":[...]}`,
 without opening a database. Reverting from release N to release M by the
-binary alone is safe only when M carries N's `oldest_compatible_migration`
-(normally: M's `latest_migration` is at least that one). New migrations
+binary alone is safe only when every name in N's `contract_migrations` is
+also in M's (`oldest_compatible_migration` is the newest of them, as a
+summary); a release without a recorded range counts as unsafe. New migrations
 declare `-- rollback: additive` or `-- rollback: contract` in their header
 (`server/migrations/contract.go`; a test refuses one without it). To
 rehearse a rollback locally: `scripts/rehearse-schema-rollback.sh OLD_REV`

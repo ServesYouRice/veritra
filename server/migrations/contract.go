@@ -86,12 +86,17 @@ func RollbackDeclaration(sqlBytes []byte) (string, []string) {
 
 // SchemaRange is what a release records about its schema
 // (`messenger-server schema-range`). LatestMigration is the newest migration
-// the binary carries. OldestCompatibleMigration is the newest contract step
-// it carries: a database this binary has migrated can only be opened by a
-// binary that carries that migration. Rolling back from release N to an
-// earlier release M by swapping the binary alone is safe only when M carries
-// N's OldestCompatibleMigration; otherwise roll forward, or restore the
-// backup taken before the upgrade together with the binary that wrote it.
+// the binary carries. ContractMigrations are the contract steps it carries,
+// and a database it has migrated records all of them. OldestCompatibleMigration
+// is the newest of those (empty when there are none), as a one-line summary.
+//
+// The rule, exactly as the start-up check applies it: rolling back from
+// release N to release M by swapping the binary alone is safe only when every
+// name in N's ContractMigrations is also in M's. Comparing numbers is not
+// enough when migrations merged out of number order. A release without a
+// recorded range (any release built before this check) is unknown: treat it
+// as unsafe. Otherwise roll forward, or restore the backup taken before the
+// upgrade together with the binary that wrote it.
 type SchemaRange struct {
 	Format                    string   `json:"format"`
 	LatestMigration           string   `json:"latest_migration"`
