@@ -22,6 +22,7 @@
 /scripts/check-ci-evidence_test.py @ServesYouRice
 /scripts/release-readiness.sh @ServesYouRice
 /scripts/release-image.sh @ServesYouRice
+/scripts/promote-release-image.sh @ServesYouRice
 /scripts/release-image_test.py @ServesYouRice
 /scripts/check-go-toolchain.sh @ServesYouRice
 /scripts/check-go-toolchain_test.py @ServesYouRice

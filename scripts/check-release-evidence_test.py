@@ -2315,6 +2315,61 @@ def codeowners_cases() -> None:
             assert "/" + path in owners, f"CODEOWNERS does not cover {path}, which the release gate runs"
 
 
+def promotion_cases() -> None:
+    """release.yml promotes the version and latest tags from the attested
+    digest, never from the build tag, and reads both back. Review finding:
+    both tags came from build-<sha> and only the version tag was checked."""
+    script = ROOT / "scripts/promote-release-image.sh"
+    workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    step = workflow[workflow.index("- name: Promote verified image tags"):]
+    step = step[: step.index("\n      - ")]
+    assert "sh scripts/promote-release-image.sh \"$IMAGE\" \"$DIGEST\" \"$RELEASE_TAG\"" in step, step
+    assert "DIGEST: ${{ steps.container.outputs.digest }}" in step and "build-" not in step, step
+    image, digest, other = "ghcr.io/example/veritra", "sha256:" + "a" * 64, "sha256:" + "b" * 64
+    with tempfile.TemporaryDirectory(prefix="veritra-promote-") as temp:
+        stub = Path(temp) / "docker"
+        log = Path(temp) / "docker.log"
+        digests = Path(temp) / "digests"
+        # inspect answers with the digest that the digests file gives its tag.
+        stub.write_text(
+            "#!/bin/sh\n"
+            'echo "$*" >> "$STUB_LOG"\n'
+            'if [ "$3" = inspect ]; then\n'
+            '  awk -v tag="${4##*:}" \'$1 == tag { print "Name: x"; print "Digest: " $2 }\' "$STUB_DIGESTS"\n'
+            "fi\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+
+        def promote(*args: str, **tags: str) -> subprocess.CompletedProcess[str]:
+            log.write_text("", encoding="utf-8")
+            digests.write_text("".join(f"{tag.replace('_', '.')} {value}\n" for tag, value in tags.items()),
+                               encoding="utf-8")
+            env = dict(os.environ, PATH=f"{temp}{os.pathsep}{os.environ['PATH']}", STUB_LOG=str(log),
+                       STUB_DIGESTS=str(digests))
+            return subprocess.run([posix_shell.find("sh"), str(script), *args], text=True, capture_output=True,
+                                  check=False, env=env)
+
+        good = promote(image, digest, "v1.2.3", v1_2_3=digest, latest=digest)
+        assert good.returncode == 0, good.stderr
+        assert good.stdout == f"{image}:v1.2.3@{digest}\n", good.stdout
+        calls = log.read_text(encoding="utf-8").splitlines()
+        assert calls[0] == f"buildx imagetools create --tag {image}:v1.2.3 --tag {image}:latest {image}@{digest}", calls
+        assert calls[1:] == [f"buildx imagetools inspect {image}:v1.2.3", f"buildx imagetools inspect {image}:latest"], calls
+        for tags, reason in (
+            ({"v1_2_3": digest, "latest": other}, f"{image}:latest names {other}, not the attested {digest}"),
+            ({"v1_2_3": other, "latest": digest}, f"{image}:v1.2.3 names {other}, not the attested {digest}"),
+            ({"v1_2_3": digest}, f"{image}:latest names no digest"),
+        ):
+            result = promote(image, digest, "v1.2.3", **tags)
+            assert result.returncode != 0 and reason in result.stderr, (tags, result.stderr)
+        # A malformed digest, image or tag stops before anything is pushed.
+        for args in ((image, "build-abc", "v1.2.3"), (image, "sha256:" + "A" * 64, "v1.2.3"),
+                     (image + ":build-x", digest, "v1.2.3"), (image, digest, "latest"), (image, digest)):
+            result = promote(*args)
+            assert result.returncode != 0 and log.read_text(encoding="utf-8") == "", (args, result.stderr)
+
+
 def release_readiness_cases() -> None:
     """scripts/release-readiness.sh says which gates ran (review finding).
 
@@ -2396,6 +2451,7 @@ def release_readiness_cases() -> None:
 
 def main() -> int:
     codeowners_cases()
+    promotion_cases()
     signature_vector_cases()
     release_readiness_cases()
     root, manifest = fixture()
