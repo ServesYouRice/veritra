@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -182,6 +183,56 @@ void main() {
     expect(await judge(2), LeafVerdict.removed);
   });
 
+  group('overlapping checks: only the newest one counts', () {
+    late _Gate gate;
+
+    setUp(() {
+      gate = _Gate(server);
+      pins = DeviceListPins(
+        store: store,
+        source: gate,
+        verifier: _Verifier(),
+        clock: () => now,
+      );
+    });
+
+    test('an older success after a newer failure holds adds', () async {
+      gate.hold = true;
+      final older = pins.refresh(account);
+      await Future<void>.delayed(Duration.zero);
+      gate.hold = false;
+      server.offline = true;
+      final newer = await pins.refresh(account, force: true);
+      expect(newer.fresh, isFalse);
+      server.offline = false;
+      gate.holds.single.complete();
+      await older;
+      expect(await pins.approvedKey(account, 'dev_2'), isNull);
+    });
+
+    test('a success begun before a list update does not count', () async {
+      gate.hold = true;
+      final older = pins.refresh(account);
+      await Future<void>.delayed(Duration.zero);
+      // device_list.updated: version 3 drops dev_2.
+      pins.invalidate(account);
+      final newer = pins.refresh(account);
+      await Future<void>.delayed(Duration.zero);
+      gate.hold = false;
+      gate.holds.first.complete();
+      await older;
+      server.chain = [
+        ...server.chain,
+        _statement(3, [1]),
+      ];
+      expect(await pins.approvedKey(account, 'dev_2'), isNull);
+      gate.holds[1].complete();
+      await newer;
+      later();
+      expect(await pins.approvedKey(account, 'dev_2'), isNull);
+    });
+  });
+
   test('a check that never answers holds adds as well', () async {
     server.offline = false;
     final hung = DeviceListPins(
@@ -207,4 +258,25 @@ class _Hung implements DeviceListSource {
     required int after,
   }) =>
       Future<DeviceListPage?>.delayed(const Duration(minutes: 5));
+}
+
+/// Holds each fetch while [hold] is set, until the test completes it.
+class _Gate implements DeviceListSource {
+  _Gate(this.inner);
+  final _Server inner;
+  final List<Completer<void>> holds = <Completer<void>>[];
+  bool hold = false;
+
+  @override
+  Future<DeviceListPage?> fetchDeviceList(
+    String accountId, {
+    required int after,
+  }) async {
+    if (hold) {
+      final release = Completer<void>();
+      holds.add(release);
+      await release.future;
+    }
+    return inner.fetchDeviceList(accountId, after: after);
+  }
 }

@@ -190,12 +190,20 @@ class DeviceListPins {
   /// when a check starts, so one that hangs or fails leaves the account out.
   final Set<String> _fresh = <String>{};
 
+  /// Bumped by each check and [invalidate]: only the newest check of an
+  /// account may set or clear [_fresh], so an older one that lands late
+  /// counts for nothing.
+  final Map<String, int> _checks = <String, int>{};
+  int _nextCheck(String accountId) =>
+      _checks[accountId] = (_checks[accountId] ?? 0) + 1;
+
   int get _nowMs => _clock().millisecondsSinceEpoch;
 
   /// Forgets the rate limit for [accountId] (a `device_list.updated` event,
   /// or this device just published a version).
   void invalidate(String accountId) {
     _lastFetch.remove(accountId);
+    _nextCheck(accountId);
     _fresh.remove(accountId);
   }
 
@@ -222,6 +230,7 @@ class DeviceListPins {
       );
     }
     _lastFetch[accountId] = now;
+    final check = _nextCheck(accountId);
     _fresh.remove(accountId);
     final DeviceListStatus status;
     try {
@@ -235,10 +244,13 @@ class DeviceListPins {
       final state =
           pin == null ? DeviceListState.unavailable : DeviceListState.ok;
       _lastState[accountId] = state;
+      if (_checks[accountId] == check) _fresh.remove(accountId);
       return DeviceListStatus(state, pin);
     }
     _lastState[accountId] = status.state;
-    if (status.fresh) _fresh.add(accountId);
+    if (_checks[accountId] == check) {
+      status.fresh ? _fresh.add(accountId) : _fresh.remove(accountId);
+    }
     return status;
   }
 
