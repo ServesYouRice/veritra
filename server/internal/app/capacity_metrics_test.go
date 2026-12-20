@@ -208,16 +208,16 @@ func TestBackupMetricsReportTheOffHostCopyApart(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		status backupstatus.Status
-		want   []string
+		want   []string // whole lines, as regular expressions
 	}{
 		{"local only", backupstatus.Status{LastSuccessAt: ptrTime(time.Now()), LastLocalSuccessAt: ptrTime(time.Unix(1_800_000_000, 0))}, []string{
-			"veritra_backup_local_last_success_timestamp_seconds 1800000000\n",
-			"veritra_backup_offhost_configured 0\n", "veritra_backup_offhost_last_success_age_seconds -1\n",
-			"veritra_backup_offhost_last_restore_drill_timestamp_seconds 0\n", "veritra_backup_offhost_last_restore_drill_success 0\n",
+			"veritra_backup_local_last_success_timestamp_seconds 1800000000",
+			"veritra_backup_offhost_configured 0", "veritra_backup_offhost_last_success_age_seconds -1",
+			"veritra_backup_offhost_last_restore_drill_timestamp_seconds 0", "veritra_backup_offhost_last_restore_drill_success 0",
 		}},
 		{"stale copy", backupstatus.Status{OffsiteConfigured: true, LastOffsiteSuccessAt: &copied, LastOffsiteDrillAt: ptrTime(time.Unix(1_800_000_000, 0)), LastOffsiteDrillPassed: true}, []string{
-			"veritra_backup_offhost_configured 1\n", "veritra_backup_offhost_last_success_age_seconds 10800",
-			"veritra_backup_offhost_last_restore_drill_timestamp_seconds 1800000000\n", "veritra_backup_offhost_last_restore_drill_success 1\n",
+			"veritra_backup_offhost_configured 1", "veritra_backup_offhost_last_success_age_seconds 10800[01]", // 30 h, or a second more
+			"veritra_backup_offhost_last_restore_drill_timestamp_seconds 1800000000", "veritra_backup_offhost_last_restore_drill_success 1",
 		}},
 	} {
 		metrics := newHTTPMetrics()
@@ -225,7 +225,7 @@ func TestBackupMetricsReportTheOffHostCopyApart(t *testing.T) {
 		recorder := httptest.NewRecorder()
 		metrics.handle(recorder, httptest.NewRequest("GET", "/metrics", nil))
 		for _, want := range tc.want {
-			if !strings.Contains(recorder.Body.String(), want) {
+			if !regexp.MustCompile(`(?m)^` + want + `$`).MatchString(recorder.Body.String()) {
 				t.Errorf("%s: metrics lack %q", tc.name, want)
 			}
 		}
