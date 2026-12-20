@@ -493,6 +493,44 @@ def candidate_binding_errors(root: Path, policy: dict[str, Any], candidate: str)
     return errors
 
 
+# D144: OpenMLS and voprf run on release candidates until the stable
+# releases ship, and no release may carry those. Both lock files must lock
+# each crate, and every OpenMLS crate and voprf must be a stable version.
+# Only versions are checked: the features (the post-quantum ciphersuites of
+# #197) are the owner's and stay as they are.
+CRYPTO_LOCKS = ("Cargo.lock", "crypto/rust/Cargo.lock")
+STABLE_CRATES = ("openmls", "voprf")
+
+
+def locked_packages(lock: str) -> list[tuple[str, str]]:
+    """(name, version) of every [[package]] in a Cargo.lock."""
+    packages: list[tuple[str, str]] = []
+    for block in re.split(r"(?m)^\[\[package\]\]\s*$", lock)[1:]:
+        name = re.search(r'(?m)^name = "([^"]+)"\s*$', block)
+        version = re.search(r'(?m)^version = "([^"]+)"\s*$', block)
+        if name and version:
+            packages.append((name.group(1), version.group(1)))
+    return packages
+
+
+def crypto_pin_errors(root: Path, candidate: str) -> list[str]:
+    """Why the candidate's locks do not pin stable OpenMLS and voprf."""
+    errors: list[str] = []
+    for path in CRYPTO_LOCKS:
+        blob = git(root, "cat-file", "blob", f"{candidate}:{path}")
+        if blob is None:
+            errors.append(f"candidate commit does not contain {path}")
+            continue
+        packages = locked_packages(blob.decode("utf-8", "replace"))
+        for crate in STABLE_CRATES:
+            if not any(name == crate for name, _ in packages):
+                errors.append(f"{path} does not lock {crate}")
+        for name, version in packages:
+            if (name == "voprf" or name.startswith("openmls")) and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+                errors.append(f"{path} locks {name} {version}, not a stable release (D144)")
+    return errors
+
+
 def preflight(
     root: Path, policy: dict[str, Any], candidate: str, approvals_commit: str | None
 ) -> tuple[list[str], dict[str, dict[str, Any]]]:
@@ -504,6 +542,7 @@ def preflight(
     if policy.get("mobile_artifacts") != REQUIRED_MOBILE_ARTIFACTS:
         errors.append("release policy mobile artifact rules do not match the protected set")
     signing_pins(policy, errors)
+    errors.extend(crypto_pin_errors(root, candidate))
     if policy.get("approvals") != REQUIRED_APPROVALS:
         errors.append("release policy approvals do not match the protected set")
     # The protected approval rules apply whatever the policy file says.

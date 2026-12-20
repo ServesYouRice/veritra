@@ -184,7 +184,14 @@ def build_app_zip(
 
 # The crypto crate of the fixture candidate: the build record's commit must
 # have exactly this crypto/rust tree, and its lock hash this Cargo.lock's.
-CRYPTO_LOCK = b"# synthetic Cargo.lock\nversion = 4\n"
+def lock_bytes(*packages: tuple[str, str]) -> bytes:
+    body = "".join(f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n' for name, version in packages)
+    return ("# synthetic Cargo.lock\nversion = 4\n" + body).encode()
+
+
+# Both locks pin stable OpenMLS and voprf (D144); crypto_pin_cases varies them.
+STABLE_PINS = (("openmls", "0.10.0"), ("openmls_traits", "0.7.0"), ("voprf", "0.6.0"))
+CRYPTO_LOCK = lock_bytes(*STABLE_PINS)
 CRYPTO_FILES = {"crypto/rust/Cargo.lock": CRYPTO_LOCK, "crypto/rust/src/lib.rs": b"// synthetic crate\n"}
 
 
@@ -935,6 +942,7 @@ def fixture() -> tuple[Path, dict[str, object]]:
         "src.txt": b"frozen candidate\n",
         ".go-version": b"1.25.12\n",
         "release/release-policy.json": policy_bytes(FIXTURE_POLICY),
+        "Cargo.lock": CRYPTO_LOCK,
         **CRYPTO_FILES,
     }, "candidate")
     TREE = git(temp, "rev-parse", f"{COMMIT}^{{tree}}")
@@ -2201,6 +2209,35 @@ def with_record_list(records: list[object], valid: dict[str, object]) -> dict[st
     return manifest
 
 
+def crypto_pin_cases(root: Path) -> None:
+    """Release preflight needs stable OpenMLS and voprf in both locks (D144).
+    Review finding: the G27 advisory check passed with release candidates."""
+    global COMMIT, TREE, APPROVALS_COMMIT
+    old = (COMMIT, TREE, APPROVALS_COMMIT)
+    rc = (("openmls", "0.10.0-rc.1"), ("openmls_traits", "0.7.0"), ("voprf", "0.6.0"))
+    pre = (("openmls", "0.10.0"), ("openmls_traits", "0.7.0-rc.2"), ("voprf", "0.6.0-pre.2"))
+    cases = [
+        ({"Cargo.lock": lock_bytes(*rc)}, ["Cargo.lock locks openmls 0.10.0-rc.1, not a stable release"]),
+        ({"crypto/rust/Cargo.lock": lock_bytes(*pre)}, [
+            "crypto/rust/Cargo.lock locks openmls_traits 0.7.0-rc.2, not a stable release",
+            "crypto/rust/Cargo.lock locks voprf 0.6.0-pre.2, not a stable release",
+        ]),
+        ({"Cargo.lock": lock_bytes(("openmls", "0.10.0"))}, ["Cargo.lock does not lock voprf"]),
+        # A candidate without the workspace lock fails closed.
+        ({"Cargo.lock": None}, ["candidate commit does not contain Cargo.lock"]),
+    ]
+    try:
+        for files, reasons in cases:
+            new = commit_on(root, old[0], files, "candidate with other crypto pins")
+            COMMIT, TREE = new, git(root, "rev-parse", f"{new}^{{tree}}")
+            approved = commit_on(root, new, approval_files(), "approve it")
+            APPROVALS_COMMIT = commit_on(root, approved, {"README": b"later work\n"}, "later work")
+            expect_blocked(root, {}, *reasons, extra=("--preflight",))
+    finally:
+        COMMIT, TREE, APPROVALS_COMMIT = old
+        git(root, "checkout", "-q", "--detach", COMMIT)
+
+
 def binding_cases(root: Path, valid: dict[str, object]) -> None:
     """The policy and the checkout are the candidate commit's, exactly (TASK-131)."""
     drifted = "working tree release/release-policy.json differs from the candidate commit"
@@ -2367,6 +2404,7 @@ def main() -> int:
         qa01_cases(root, manifest)
         approval_cases(root, manifest)
         binding_cases(root, manifest)
+        crypto_pin_cases(root)
         crypto_source_cases(root, manifest)
         qa02_cases(root, manifest)
         android_cases(root, manifest)
