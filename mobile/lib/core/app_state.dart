@@ -4556,14 +4556,21 @@ class AppState extends ChangeNotifier
   /// Encrypts, queues, and delivers one message. Scoped to [Ops.send] so a
   /// slow or failed send only affects the composer, and the queued envelope
   /// stays retryable from its pending bubble either way.
-  Future<bool> sendMessageTo(String conversationId, String plaintext) {
+  Future<bool> sendMessageTo(
+    String conversationId,
+    String plaintext, {
+    String? channelId,
+  }) {
     final body = _composedBody(conversationId, plaintext);
+    // The channel is fixed on Send, before the preview is awaited.
+    final channel = channelId ?? _selectedChannels[conversationId];
     if (!_wantsLinkPreview(body)) {
       return _sendPayload(
         conversationId,
         AppPayloadType.text,
         body,
         draftText: plaintext,
+        channelId: channel,
       );
     }
     return _sendWithLinkPreview(
@@ -4571,6 +4578,7 @@ class AppState extends ChangeNotifier
       AppPayloadType.text,
       body,
       plaintext,
+      channel,
     );
   }
 
@@ -4594,9 +4602,11 @@ class AppState extends ChangeNotifier
     AppPayloadType type,
     Map<String, Object?> body,
     String draftText,
+    String? channelId,
   ) async {
     final owner = session;
     final generation = _sessionGeneration;
+    final route = _channelRouteFor(conversationId, channelId);
     if (owner == null || !_previewPending.add(conversationId)) return false;
     notifyListeners();
     var sendable = body;
@@ -4614,7 +4624,19 @@ class AppState extends ChangeNotifier
     }
     // A sign-out or account switch during the fetch ends this send.
     if (_disposed || !_syncOwnerActive(owner, generation)) return false;
-    return _sendPayload(conversationId, type, sendable, draftText: draftText);
+    // A channel moved, removed or re-laid out meanwhile: the draft stays.
+    if (_channelRouteFor(conversationId, channelId) != route) {
+      _opErrors[Ops.send] = l10n.chatChannelChanged;
+      notifyListeners();
+      return false;
+    }
+    return _sendPayload(
+      conversationId,
+      type,
+      sendable,
+      draftText: draftText,
+      channelId: channelId,
+    );
   }
 
   Map<String, Object?> _composedBody(String id, String text) => composeMessage(
@@ -4626,17 +4648,24 @@ class AppState extends ChangeNotifier
       );
 
   /// Replies to the message with local history key [targetKey] (D22).
-  Future<bool> replyTo(String conversationId, String targetKey, String text) {
+  Future<bool> replyTo(
+    String conversationId,
+    String targetKey,
+    String text, {
+    String? channelId,
+  }) {
     final body = <String, Object?>{
       ..._composedBody(conversationId, text),
       'reply_to_id': targetKey,
     };
+    final channel = channelId ?? _selectedChannels[conversationId];
     if (!_wantsLinkPreview(body)) {
       return _sendPayload(
         conversationId,
         AppPayloadType.reply,
         body,
         draftText: text,
+        channelId: channel,
       );
     }
     return _sendWithLinkPreview(
@@ -4644,6 +4673,7 @@ class AppState extends ChangeNotifier
       AppPayloadType.reply,
       body,
       text,
+      channel,
     );
   }
 
@@ -4881,11 +4911,13 @@ class AppState extends ChangeNotifier
     String? mediaType,
     AttachmentCancellationToken? cancellation,
     int? forwardedHops,
+    String? channelId,
   }) =>
       _sendEncryptedAttachment(
         conversationId,
         fileName: fileName,
         forwardedHops: forwardedHops,
+        channelId: channelId,
         prepare: (service, name, paddingLimit) => service.encryptFile(
           sourcePath: path,
           conversationId: conversationId,
@@ -4901,6 +4933,7 @@ class AppState extends ChangeNotifier
     String conversationId, {
     required String fileName,
     int? forwardedHops,
+    String? channelId,
     required Future<PreparedEncryptedAttachment> Function(
       AttachmentCryptoService service,
       String name,
@@ -4908,14 +4941,14 @@ class AppState extends ChangeNotifier
     ) prepare,
   }) async {
     // Upload can take long; the channel is the one open when the send began.
-    final channelId = _selectedChannels[conversationId];
+    channelId ??= _selectedChannels[conversationId];
     final service = attachmentService;
     final current = session;
     final client = api;
     if (service == null || _mlsCrypto == null) return false;
     if (current == null || client == null) return false;
     if (!mayPost(conversationId, channelId: channelId)) {
-      _opErrors[Ops.attachment] = 'Only admins can post';
+      _opErrors[Ops.attachment] = l10n.chatPostingRestricted;
       notifyListeners();
       return false;
     }
@@ -5619,11 +5652,17 @@ class AppState extends ChangeNotifier
       conversationId,
       channelId ?? _selectedChannels[conversationId],
     );
-    if (route == null && _isSharedGroup(conversationId)) return false;
+    if (route == null && _isSharedGroup(conversationId)) {
+      if (channelId != null) {
+        _opErrors[Ops.send] = l10n.chatChannelChanged;
+        notifyListeners();
+      }
+      return false;
+    }
     final routeChannelId = channelId ?? _selectedChannels[conversationId];
     if (restrictedPostTypes.contains(type) &&
         !mayPost(conversationId, channelId: routeChannelId)) {
-      _opErrors[Ops.send] = 'Only admins can post';
+      _opErrors[Ops.send] = l10n.chatPostingRestricted;
       notifyListeners();
       return false;
     }
@@ -5970,6 +6009,16 @@ class AppState extends ChangeNotifier
           return;
         }
         if (!_syncOwnerActive(owner, ownerGeneration)) return;
+        // The route and posting rights may have changed while this send
+        // waited its turn; the composer keeps the draft on a refusal.
+        if (route != null &&
+            _channelRouteFor(conversation.id, route.channelId) != route) {
+          throw UserFacingException(l10n.chatChannelChanged);
+        }
+        if (restrictedPostTypes.contains(type) &&
+            !mayPost(conversation.id, channelId: route?.channelId)) {
+          throw UserFacingException(l10n.chatPostingRestricted);
+        }
         // W11: this account's profile key (and the group's, once a commit has
         // added devices) rides along with a post.
         final sent = mls == null

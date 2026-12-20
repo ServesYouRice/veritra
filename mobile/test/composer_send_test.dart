@@ -41,6 +41,7 @@ class _SendingState extends AppState {
   final List<String> sends = <String>[];
   final Map<String, Completer<bool>> pending = <String, Completer<bool>>{};
   final Set<String> throwing = <String>{};
+  final List<String?> channels = <String?>[];
 
   /// Finishes the send of [name] with [result].
   void finish(String name, {bool result = true}) =>
@@ -54,8 +55,10 @@ class _SendingState extends AppState {
     String? mediaType,
     AttachmentCancellationToken? cancellation,
     int? forwardedHops,
+    String? channelId,
   }) {
     sends.add(fileName);
+    channels.add(channelId);
     if (throwing.contains(fileName)) {
       return Future<bool>.error(StateError('send failed'));
     }
@@ -157,6 +160,24 @@ void main() {
     expect(state.sends, <String>['a.txt'], reason: 'b was removed');
     expect(await done, isTrue);
     expect(tray.isEmpty, isTrue);
+  });
+
+  testWidgets('every file of a batch goes to the channel open at Send', (
+    tester,
+  ) async {
+    await pumpHost(tester);
+    tray
+      ..add(file('a.txt'))
+      ..add(file('b.txt'));
+    state.selectChannel('conv', 'chan_a');
+    final done = send();
+    await tester.pump();
+    state.selectChannel('conv', 'chan_b');
+    state.finish('a.txt');
+    await tester.pump();
+    state.finish('b.txt');
+    expect(await done, isTrue);
+    expect(state.channels, <String?>['chan_a', 'chan_a']);
   });
 
   testWidgets('clearing the tray during a send stops the rest', (tester) async {

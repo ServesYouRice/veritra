@@ -7,6 +7,9 @@ const String directCallsSetting = 'd134.direct_calls';
 /// The stored switch, read like `screen_guard_chats`.
 const String _chatPreviewsSetting = 'u12.chat_previews';
 
+/// Rows read per step while looking for a chat's preview at startup.
+const int _previewPage = 20;
+
 /// U12 (D131): the last message on a chat-list row. Everything here reads this
 /// device's own decrypted history (`LocalStore.loadMessages`, or the history an
 /// open or messaged chat already holds). Nothing is fetched, no key is used and
@@ -49,8 +52,8 @@ extension ChatPreviews on AppState {
 
   /// Reads the newest message of every chat that has not been opened or
   /// messaged this session, so a row has a preview after a cold start. Runs
-  /// once per chat until the history changes; the work is the same
-  /// `loadMessages` read the chat does when it opens.
+  /// once per chat until the history changes, and reads only the newest
+  /// rows, a page at a time, until one may be quoted.
   Future<void> loadChatPreviews() async {
     if (!showChatPreviews || session == null) return;
     final generation = _sessionGeneration;
@@ -71,14 +74,20 @@ extension ChatPreviews on AppState {
       for (final id in wanted) {
         LocalMessage? row;
         try {
-          final history = ConversationHistory(
-            conversationId: id,
-            messages: await localStore.loadMessages(id),
-            reactions: const [],
-          );
-          row = history.latestForPreview(
-            nowMs: DateTime.now().millisecondsSinceEpoch,
-          );
+          // Newest first, a page at a time, until a row the chat may quote.
+          for (var offset = 0;; offset += _previewPage) {
+            final page = await localStore.loadNewestMessages(
+              id,
+              limit: _previewPage,
+              offset: offset,
+            );
+            row = ConversationHistory(
+              conversationId: id,
+              messages: page,
+              reactions: const [],
+            ).latestForPreview(nowMs: DateTime.now().millisecondsSinceEpoch);
+            if (row != null || page.length < _previewPage) break;
+          }
         } catch (_) {
           // A failed read is a row without a preview, not a failed list.
         }

@@ -25,10 +25,30 @@ class _Store extends MemoryLocalStore {
   final Map<String, List<LocalMessage>> rows = <String, List<LocalMessage>>{};
   final List<String> reads = <String>[];
 
+  /// How many rows the newest-first reads handed out.
+  int rowsRead = 0;
+
   @override
   Future<List<LocalMessage>> loadMessages(String conversationId) async {
     reads.add(conversationId);
+    rowsRead += (rows[conversationId] ?? const <LocalMessage>[]).length;
     return rows[conversationId] ?? const <LocalMessage>[];
+  }
+
+  @override
+  Future<List<LocalMessage>> loadNewestMessages(
+    String conversationId, {
+    required int limit,
+    int offset = 0,
+  }) async {
+    if (offset == 0) reads.add(conversationId);
+    final sorted = <LocalMessage>[...?rows[conversationId]]..sort((a, b) {
+        final byTime = b.createdAt.compareTo(a.createdAt);
+        return byTime != 0 ? byTime : a.key.compareTo(b.key);
+      });
+    final page = sorted.skip(offset).take(limit).toList();
+    rowsRead += page.length;
+    return page;
   }
 }
 
@@ -328,6 +348,53 @@ void main() {
     expect(find.text('older'), findsNothing);
     // The kind line is gone from a row that has a preview.
     expect(find.text(englishL10n.conversationEncrypted), findsNothing);
+  });
+
+  testWidgets('a cold start reads only the newest rows of a long chat', (
+    tester,
+  ) async {
+    final store = _Store()
+      ..rows['c'] = <LocalMessage>[
+        for (var i = 0; i < 5000; i++)
+          _row('c', key: 'dev:m$i', body: 'message $i', createdAt: i),
+      ];
+    final state = await _state(tester, store, <Conversation>[
+      _dm('c', 'acct_pal'),
+    ]);
+    await tester.pumpWidget(_app(ChatListScreen(state: state)));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('message 4999'), findsOneWidget);
+    expect(store.rowsRead, lessThanOrEqualTo(20));
+  });
+
+  testWidgets('a quotable row behind many that are not is still found', (
+    tester,
+  ) async {
+    final store = _Store()
+      ..rows['c'] = <LocalMessage>[
+        _row('c', key: 'dev:old', body: 'older', createdAt: 1),
+        _row('c', key: 'dev:text', body: 'the last words', createdAt: 2),
+        for (var i = 0; i < 45; i++)
+          _row(
+            'c',
+            key: 'dev:act$i',
+            kind: LocalMessageKind.action,
+            body: '{}',
+            createdAt: 10 + i,
+          ),
+      ];
+    final state = await _state(tester, store, <Conversation>[
+      _dm('c', 'acct_pal'),
+    ]);
+    await tester.pumpWidget(_app(ChatListScreen(state: state)));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('the last words'), findsOneWidget);
+    expect(find.text('older'), findsNothing);
   });
 
   testWidgets('a row without a message keeps its kind line', (tester) async {

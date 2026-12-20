@@ -1,5 +1,23 @@
-/// Unsent composer text and the message it replies to, per conversation
-/// (T49C-4).
+/// Separates a conversation ID from a channel ID in a draft key. A control
+/// character, so no ID can contain it.
+const String _channelSeparator = '\u001f';
+
+/// The key a draft is held under: the conversation, or in a community's
+/// shared group, the channel inside it. Each open or announcement channel has
+/// its own draft, so text typed in one never shows in another.
+String draftKeyFor(String conversationId, String? channelId) =>
+    channelId == null
+        ? conversationId
+        : '$conversationId$_channelSeparator$channelId';
+
+/// Whether [key] names one channel's draft ([draftKeyFor]).
+bool isChannelDraftKey(String key) => key.contains(_channelSeparator);
+
+/// The conversation part of a draft key.
+String draftConversationOf(String key) => key.split(_channelSeparator).first;
+
+/// Unsent composer text and the message it replies to, per conversation,
+/// or per channel in a community's shared group (T49C-4).
 ///
 /// A chat screen reads its conversation's draft when it opens and writes it
 /// back as it changes, so leaving the conversation (another destination in
@@ -15,6 +33,10 @@
 /// The reply target is held as the message's key, not as a copy of the
 /// message: whoever draws or sends it reads the message from the current
 /// history, so an edit shows and a deleted or vanished target is dropped.
+///
+/// Held by draft key ([draftKeyFor]). The methods below name the key
+/// `conversationId` because, outside a shared group's channels, the key is
+/// the conversation ID.
 class ComposerDrafts {
   final Map<String, String> _text = <String, String>{};
   final Map<String, String> _replyTo = <String, String>{};
@@ -81,21 +103,28 @@ class ComposerDrafts {
     if (changed) onChanged?.call(conversationId);
   }
 
-  /// Forgets one conversation, for example after leaving it.
+  /// Forgets one conversation, its channels' drafts included, for example
+  /// after leaving it.
   void remove(String conversationId) {
-    final hadText = _text.remove(conversationId) != null;
-    final hadReply = _replyTo.remove(conversationId) != null;
-    if (hadText || hadReply) onChanged?.call(conversationId);
+    final keys = <String>{
+      ..._text.keys,
+      ..._replyTo.keys,
+    }.where((key) => draftConversationOf(key) == conversationId);
+    for (final key in keys.toList()) {
+      final hadText = _text.remove(key) != null;
+      final hadReply = _replyTo.remove(key) != null;
+      if (hadText || hadReply) onChanged?.call(key);
+    }
   }
 
   /// Forgets every conversation not in [conversationIds]: one that left the
   /// conversation list another way (removed by an admin, or missing after a
-  /// refresh) takes its draft with it.
+  /// refresh) takes its drafts with it.
   void retainOnly(Iterable<String> conversationIds) {
     final keep = conversationIds.toSet();
     final gone = <String>{
-      ..._text.keys.where((id) => !keep.contains(id)),
-      ..._replyTo.keys.where((id) => !keep.contains(id)),
+      for (final key in <String>{..._text.keys, ..._replyTo.keys})
+        if (!keep.contains(draftConversationOf(key))) draftConversationOf(key),
     };
     for (final id in gone) {
       remove(id);
