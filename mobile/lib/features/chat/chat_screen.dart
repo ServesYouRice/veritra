@@ -404,41 +404,46 @@ class _ChatScreenState extends State<ChatScreen> {
                         key: const Key('chat-title'),
                         borderRadius: BorderRadius.circular(BoneRadii.sm),
                         onTap: () => _openDetails(conversation.id),
-                        child: Row(
-                          children: <Widget>[
-                            conversationAvatar(
-                              context,
-                              conversation,
-                              profiles: widget.state.profiles,
-                              radius: 17,
-                              // Only the pushed layout: see conversationAvatar.
-                              hero: widget.showBackButton,
-                            ),
-                            const SizedBox(width: BoneSpacing.sm),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: <Widget>[
-                                  Text(
-                                    conversationTitle(
-                                        context.l10n, conversation,
-                                        profiles: widget.state.profiles),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  // Every chat is encrypted, and the chat's
-                                  // first line says so once (U13); the header
-                                  // names only a state that is not the default.
-                                  if (widget.state.isMuted(conversation.id))
-                                    Text(
-                                      context.l10n.chatStatusMuted,
-                                      style: theme.textTheme.labelSmall,
-                                    ),
-                                ],
+                        // Review 2026-12-12: the avatar alone made the
+                        // target 34 dp tall; 48 is the minimum.
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: Row(
+                            children: <Widget>[
+                              conversationAvatar(
+                                context,
+                                conversation,
+                                profiles: widget.state.profiles,
+                                radius: 17,
+                                // Only the pushed layout: see conversationAvatar.
+                                hero: widget.showBackButton,
                               ),
-                            ),
-                          ],
+                              const SizedBox(width: BoneSpacing.sm),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    Text(
+                                      conversationTitle(
+                                          context.l10n, conversation,
+                                          profiles: widget.state.profiles),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    // Every chat is encrypted, and the chat's
+                                    // first line says so once (U13); the header
+                                    // names only a state that is not the default.
+                                    if (widget.state.isMuted(conversation.id))
+                                      Text(
+                                        context.l10n.chatStatusMuted,
+                                        style: theme.textTheme.labelSmall,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                 actions: <Widget>[
@@ -3841,6 +3846,8 @@ class _Composer extends StatelessWidget {
                             : context.l10n.chatComposerHint,
                         filled: false,
                         isDense: true,
+                        // Review 2026-12-12: one line was 47 dp tall.
+                        constraints: const BoxConstraints(minHeight: 48),
                         border: InputBorder.none,
                         enabledBorder: InputBorder.none,
                         focusedBorder: InputBorder.none,
