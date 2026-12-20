@@ -104,10 +104,22 @@ Future<void> purgeOpenedAttachments({bool thisSlotOnly = false}) async {
     final directory =
         thisSlotOnly ? await openedFilesDirectory() : await _openedFilesRoot();
     if (await directory.exists()) await directory.delete(recursive: true);
-    final legacy = await _legacyOpenedFilesRoot();
-    if (await legacy.exists()) await legacy.delete(recursive: true);
   } on FileSystemException {
     // Best effort: the cache is cleared by the system.
+  } on MissingPluginException {
+    // No path provider (a test host).
+  }
+  if (thisSlotOnly) return;
+  try {
+    // Where the two folders are the same (Android, iOS, macOS) this is
+    // already done; elsewhere it clears what an older version left.
+    final legacy = await _legacyOpenedFilesRoot();
+    if (legacy.path != (await _openedFilesRoot()).path &&
+        await legacy.exists()) {
+      await legacy.delete(recursive: true);
+    }
+  } on FileSystemException {
+    // Best effort.
   } on MissingPluginException {
     // No path provider (a test host).
   }

@@ -169,6 +169,17 @@ void main() {
       skip: Platform.isLinux || Platform.isMacOS ? false : 'POSIX modes',
     );
 
+    test('a slot purge keeps other slots where both folders are one', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async => cache.path);
+      useOpenedFilesScope('alice');
+      final alice = await newOpenedCopy(await openedFilesDirectory(), 'a.jpg');
+      useOpenedFilesScope('bob');
+      await newOpenedCopy(await openedFilesDirectory(), 'b.jpg');
+      await purgeOpenedAttachments(thisSlotOnly: true);
+      expect(alice.parent.existsSync(), isTrue);
+    });
+
     test('the startup purge also clears copies an older version left',
         () async {
       final legacy = Directory('${temp.path}${sep}veritra-open${sep}primary')
