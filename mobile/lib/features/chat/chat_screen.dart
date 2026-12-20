@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart'
     show kPrimaryButton, kSecondaryMouseButton;
 import 'package:flutter/services.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import '../../calls/call_controller.dart';
 import '../../calls/room/room_engine.dart' show RoomCall, RoomSession;
@@ -2965,6 +2966,16 @@ class _MessageBubble extends StatelessWidget {
       excludeSemantics: !tileNodes,
       onLongPress: onActions == null ? null : () => onActions!(),
       onLongPressHint: onActions == null ? null : l10n.chatMessageActions,
+      // The bubble's children are excluded, so "What happened?" is offered
+      // on its own node (second review of 2026-12-12).
+      customSemanticsActions: onWhatHappened != null &&
+              !deleted &&
+              (unverifiable || (placeholder && _isUnapprovedSender))
+          ? <CustomSemanticsAction, VoidCallback>{
+              CustomSemanticsAction(label: l10n.chatHiddenWhatHappened):
+                  onWhatHappened!,
+            }
+          : null,
       label: (deleted
               ? l10n.chatDeletedSemantics(sender)
               : unverifiable

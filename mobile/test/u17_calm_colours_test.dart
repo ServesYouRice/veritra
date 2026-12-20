@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/api_client.dart';
 import 'package:private_messenger/core/app_state.dart';
@@ -520,6 +521,20 @@ void main() {
       await tester.pumpAndSettle();
       final asks = find.widgetWithText(TextButton, 'What happened?');
       expect(asks, findsNWidgets(2));
+      // Second review: a screen reader reaches it from the bubble's node.
+      final semantics = tester.ensureSemantics();
+      for (final words in <String>[
+        'Sender could not be verified. Message hidden.',
+        "A message from a device that isn't approved was hidden.",
+      ]) {
+        final data = tester.getSemantics(find.text(words)).getSemanticsData();
+        final labels = <String?>[
+          for (final id in data.customSemanticsActionIds ?? const <int>[])
+            CustomSemanticsAction.getAction(id)!.label,
+        ];
+        expect(labels, contains('What happened?'), reason: words);
+      }
+      semantics.dispose();
       for (var i = 0; i < 2; i++) {
         await tester.tap(asks.at(i));
         await tester.pumpAndSettle();
