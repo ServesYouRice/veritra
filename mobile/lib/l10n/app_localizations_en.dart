@@ -150,10 +150,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'Applies to all your devices. When off, you send no read receipts and you do not see when others have read your messages. Sent and delivered ticks stay.';
 
   @override
-  String get settingsReadReceiptsServerNote =>
-      'Even when off, the server still sees your unread count and when you type.';
-
-  @override
   String get settingsReadReceiptsFailed =>
       'The setting could not be changed. Check your connection and try again.';
 

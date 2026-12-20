@@ -151,10 +151,6 @@ class AppLocalizationsSr extends AppLocalizations {
       'Важи за све ваше уређаје. Када је искључено, не шаљете потврде о читању и не видите када су други прочитали ваше поруке. Ознаке послато и достављено остају.';
 
   @override
-  String get settingsReadReceiptsServerNote =>
-      'И када је искључено, сервер и даље види број непрочитаних и када куцате.';
-
-  @override
   String get settingsReadReceiptsFailed =>
       'Подешавање није могло да се промени. Проверите везу и покушајте поново.';
 
@@ -5949,10 +5945,6 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   @override
   String get settingsReadReceiptsDetail =>
       'Važi za sve vaše uređaje. Kada je isključeno, ne šaljete potvrde o čitanju i ne vidite kada su drugi pročitali vaše poruke. Oznake poslato i dostavljeno ostaju.';
-
-  @override
-  String get settingsReadReceiptsServerNote =>
-      'I kada je isključeno, server i dalje vidi broj nepročitanih i kada kucate.';
 
   @override
   String get settingsReadReceiptsFailed =>

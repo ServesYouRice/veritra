@@ -88,27 +88,6 @@ void main() {
     expect(find.text(englishL10n.settingsReadReceiptsNotSaved), findsNothing);
   });
 
-  testWidgets(
-      'review 2026-12-12: the switch says what the server still sees when '
-      'it is off', (tester) async {
-    final store = _Store();
-    store.read.complete(false);
-    final preferences = ReceiptPreferences(store);
-    await preferences.loaded;
-    await tester.pumpWidget(
-      _app(
-        ReadReceiptsTile(
-            preferences: preferences, onChanged: (_) async => true),
-      ),
-    );
-    expect(
-      find.text(englishL10n.settingsReadReceiptsServerNote),
-      findsOneWidget,
-    );
-    expect(englishL10n.settingsReadReceiptsServerNote, contains('type'));
-    expect(englishL10n.settingsReadReceiptsServerNote, contains('unread'));
-  });
-
   testWidgets('ticks show read state only once the stored choice is known', (
     tester,
   ) async {

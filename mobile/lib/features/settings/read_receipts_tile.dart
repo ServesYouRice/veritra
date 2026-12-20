@@ -30,14 +30,12 @@ class ReadReceiptsTile extends StatelessWidget {
         // A choice this device could not store applies for now but may be
         // lost at the next launch, so it says so instead of reverting
         // silently.
-        // Review 2026-12-12: off hides reading from people, not from the
-        // server, which still keeps a private cursor and relays typing.
         subtitle: preferences.saveFailed
             ? Text(
                 l10n.settingsReadReceiptsNotSaved,
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               )
-            : Text(l10n.settingsReadReceiptsServerNote),
+            : null,
         value: preferences.sendReadReceipts,
         onChanged: (value) async {
           final messenger = ScaffoldMessenger.maybeOf(context);
