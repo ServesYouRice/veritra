@@ -79,6 +79,35 @@ void main() {
     });
   });
 
+  for (final width in <double>[320, 360]) {
+    for (final scale in <double>[1, 2]) {
+      testWidgets(
+          'review 2026-12-12: the theme names stay whole at $width dp, '
+          '${(scale * 100).round()}% text', (tester) async {
+        tester.view.physicalSize = Size(width, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(_App(state: _state(), textScale: scale));
+        await tester.scrollUntilVisible(find.text('System'), 200);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        // One line each: as tall as the same text laid out unbounded.
+        for (final name in <String>['System', 'Light', 'Dark']) {
+          final text = find.descendant(
+              of: find.text(name), matching: find.byType(RichText));
+          final rich = tester.widget<RichText>(text);
+          final painter = TextPainter(
+            text: rich.text,
+            textScaler: rich.textScaler,
+            textDirection: TextDirection.ltr,
+          )..layout();
+          addTearDown(painter.dispose);
+          expect(tester.getSize(text).height, painter.height, reason: name);
+        }
+      });
+    }
+  }
+
   group('about', () {
     testWidgets('settings exposes About and the license page', (tester) async {
       await tester.pumpWidget(_App(state: _state()));
@@ -344,10 +373,11 @@ void main() {
 }
 
 class _App extends StatelessWidget {
-  const _App({required this.state, this.appearance});
+  const _App({required this.state, this.appearance, this.textScale = 1});
 
   final AppState state;
   final AppearanceController? appearance;
+  final double textScale;
 
   @override
   Widget build(BuildContext context) {
@@ -361,6 +391,11 @@ class _App extends StatelessWidget {
           theme: ThemeData(brightness: Brightness.light),
           darkTheme: ThemeData(brightness: Brightness.dark),
           themeMode: controller.mode,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(textScale)),
+            child: child!,
+          ),
           home: Scaffold(body: SettingsScreen(state: state)),
         ),
       ),
