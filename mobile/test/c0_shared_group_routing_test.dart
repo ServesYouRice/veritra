@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'package:private_messenger/core/link_preview_service.dart';
+import 'package:private_messenger/crypto/link_preview.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/api_client.dart';
 import 'package:private_messenger/core/app_state.dart';
@@ -61,6 +64,92 @@ AppState _state(_Mls crypto) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('a send waiting on its link preview', () {
+    test('keeps the channel it was sent from', () async {
+      final crypto = _Mls();
+      final state = _state(crypto);
+      addTearDown(state.dispose);
+      final previews = _Previews();
+      state.linkPreviews = previews;
+      state.channelsByCommunity = {
+        'comm': [_channel('chan_a', 'open'), _channel('chan_b', 'open')]
+      };
+      state.selectChannel('shared', 'chan_a');
+      final sent = state.sendMessageTo('shared', 'see https://github.com/a/b');
+      expect(previews.texts, hasLength(1));
+      state.selectChannel('shared', 'chan_b');
+      previews.gate.complete(null);
+      await sent;
+      expect(crypto.routed, [('shared', 'chan_a', 1)]);
+    });
+
+    test('a reply keeps the channel it was sent from', () async {
+      final crypto = _Mls();
+      final state = _state(crypto);
+      addTearDown(state.dispose);
+      final previews = _Previews();
+      state.linkPreviews = previews;
+      state.channelsByCommunity = {
+        'comm': [_channel('chan_a', 'open'), _channel('chan_b', 'open')]
+      };
+      state.selectChannel('shared', 'chan_a');
+      final sent = state.replyTo('shared', 'k', 'see https://github.com/a/b');
+      state.selectChannel('shared', 'chan_b');
+      previews.gate.complete(null);
+      await sent;
+      expect(crypto.routed, [('shared', 'chan_a', 1)]);
+    });
+
+    test('is refused, keeping the draft, when the layout changed', () async {
+      final crypto = _Mls();
+      final state = _state(crypto);
+      addTearDown(state.dispose);
+      final previews = _Previews();
+      state.linkPreviews = previews;
+      state.channelsByCommunity = {
+        'comm': [_channel('chan_a', 'open')]
+      };
+      state.selectChannel('shared', 'chan_a');
+      final sent = state.sendMessageTo('shared', 'see https://github.com/a/b');
+      state.channelsByCommunity = {
+        'comm': [_channel('chan_a', 'open', generation: 2)]
+      };
+      previews.gate.complete(null);
+      expect(await sent, isFalse);
+      expect(crypto.routed, isEmpty);
+      expect(state.errorFor(Ops.send), contains('channel changed'));
+    });
+  });
+
+  test('posting rights are checked again when a waiting send is queued',
+      () async {
+    final crypto = _Mls();
+    final state = _state(crypto);
+    addTearDown(state.dispose);
+    // Alice is a plain member here, so a restricted channel refuses her.
+    state.conversations = [
+      Conversation(
+        id: 'shared',
+        kind: 'community_shared',
+        communityId: 'comm',
+        createdBy: 'carol',
+      ),
+    ];
+    state.channelsByCommunity = {
+      'comm': [_channel('chan_a', 'open')]
+    };
+    crypto.afterEncrypt = () => state.channelsByCommunity = {
+          'comm': [_channel('chan_a', 'announcement')]
+        };
+    state.selectChannel('shared', 'chan_a');
+    final first = state.sendMessageTo('shared', 'one');
+    final second = state.sendMessageTo('shared', 'two');
+    expect(await first, isTrue);
+    expect(await second, isFalse);
+    expect(crypto.routed, [('shared', 'chan_a', 1)]);
+    expect(state.errorFor(Ops.send), 'Only admins can post');
+  });
 
   group('models', () {
     test('a community with the shared layout names its group', () {
@@ -317,4 +406,17 @@ class _QuietSync implements SyncService {
   Future<void> connect() async {}
   @override
   Future<void> dispose() async {}
+}
+
+class _Previews extends LinkPreviewService {
+  final List<String> texts = <String>[];
+  final List<LinkPreviewMode> modes = <LinkPreviewMode>[];
+  final Completer<LinkPreview?> gate = Completer<LinkPreview?>();
+
+  @override
+  Future<LinkPreview?> build(String text, LinkPreviewMode mode) {
+    texts.add(text);
+    modes.add(mode);
+    return gate.future;
+  }
 }

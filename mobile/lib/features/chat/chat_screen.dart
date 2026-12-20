@@ -1617,6 +1617,8 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _send() async {
     final state = widget.state;
     final conversationId = widget.conversationId;
+    // The channel is fixed on tap, before any file upload is awaited.
+    final channelId = state.selectedChannelFor(conversationId);
     // Each waiting file goes first, as its own encrypted attachment.
     if (_attachments.isNotEmpty) {
       if (state.isBusy(Ops.attachment)) return;
@@ -1630,8 +1632,9 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     final replyingTo = _replyTarget()?.key;
     final sent = replyingTo == null
-        ? await state.sendMessageTo(conversationId, text)
-        : await state.replyTo(conversationId, replyingTo, text);
+        ? await state.sendMessageTo(conversationId, text, channelId: channelId)
+        : await state.replyTo(conversationId, replyingTo, text,
+            channelId: channelId);
     if (sent) {
       // Durable acceptance, rather than HTTP delivery, is the point at which
       // the submitted draft is safe to clear. Preserve newer edits. The

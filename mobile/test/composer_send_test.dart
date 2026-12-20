@@ -54,6 +54,7 @@ class _SendingState extends AppState {
     String? mediaType,
     AttachmentCancellationToken? cancellation,
     int? forwardedHops,
+    String? channelId,
   }) {
     sends.add(fileName);
     if (throwing.contains(fileName)) {
