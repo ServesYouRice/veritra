@@ -96,6 +96,7 @@ void main() {
       String conversation = 'conv_1',
       String kind = LocalMessageKind.text,
       int? expiresAt,
+      String? channelId,
     }) =>
         InsertMessageEffect(
           key: 'dev_peer:$id',
@@ -108,6 +109,7 @@ void main() {
           createdAt: at,
           state: LocalMessageState.received,
           expiresAt: expiresAt,
+          channelId: channelId,
         );
 
     Future<List<String>> found(SecureLocalStore store, String query) async => [
@@ -285,6 +287,16 @@ void main() {
       expect(await found(store, 'ephemeralsecret'), isEmpty);
       expect(await found(store, 'words'), <String>['dev_peer:kept']);
       expect(await indexedTerms(database), <String>{'permanent', 'words'});
+    });
+
+    test('a hit names the channel its message was posted in', () async {
+      final store = createStore();
+      final database = await open(store);
+      await database.applyMessageEffects(<MessageEffect>[
+        message('a', 'channel words', channelId: 'chan_a'),
+      ]);
+      final hit = (await store.searchMessages('channel')).single;
+      expect(hit.channelId, 'chan_a');
     });
 
     test('signing out and resetting empty the index', () async {
@@ -767,6 +779,34 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ChatScreen), findsNothing);
       expect(snippet(), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('a result opens the channel it was posted in', (tester) async {
+      await start(channelId: 'chan_a');
+      state.conversations = [
+        Conversation(
+            id: 'conv_1', kind: 'community_shared', communityId: 'comm')
+      ];
+      state.channelsByCommunity = {
+        'comm': [
+          for (final id in ['chan_a', 'chan_b'])
+            Channel(
+                id: id,
+                name: id,
+                communityId: 'comm',
+                kind: 'open',
+                conversationId: 'conv_1',
+                layoutGeneration: 1)
+        ]
+      };
+      state.selectChannel('conv_1', 'chan_b');
+      await showHit(tester);
+      await tester.tap(snippet().last);
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatScreen), findsOneWidget);
+      expect(state.selectedChannelFor('conv_1'), 'chan_a');
       await tester.pumpWidget(const SizedBox());
       state.dispose();
     });

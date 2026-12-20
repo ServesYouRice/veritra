@@ -3776,6 +3776,7 @@ class _MemoryMessageHistory {
           createdAt: item.createdAt,
           snippet: snippetFor(item.body!, terms),
           expiresAt: item.expiresAt,
+          channelId: item.channelId,
         ),
     ];
   }

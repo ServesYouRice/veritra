@@ -568,6 +568,10 @@ class _SearchScreenState extends State<SearchScreen> {
       unawaited(_search(query.text));
       return;
     }
+    // A shared group shows one channel: the one the message was posted in.
+    if (hit.channelId != null) {
+      widget.state.selectChannel(hit.conversationId, hit.channelId);
+    }
     widget.state.selectAndPrepare(hit.conversationId);
     Navigator.of(context).push(
       sharedAxisRoute<void>(
