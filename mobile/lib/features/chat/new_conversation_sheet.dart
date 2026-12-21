@@ -237,6 +237,9 @@ class _NewConversationFormState extends State<_NewConversationForm> {
       title: kind == 'group' ? title.text.trim() : null,
       memberAccountIds:
           members.map((account) => account.id).toList(growable: false),
+      memberNames: <String, String>{
+        for (final account in members) account.id: account.label,
+      },
     );
     if (!mounted) {
       return;

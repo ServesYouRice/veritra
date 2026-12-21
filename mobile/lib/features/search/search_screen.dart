@@ -755,6 +755,7 @@ class _SearchScreenState extends State<SearchScreen> {
           final conversation = await widget.state.startConversation(
             kind: 'dm',
             memberAccountIds: <String>[result.id],
+            memberNames: <String, String>{result.id: result.label},
           );
           if (!mounted) return;
           if (conversation == null) {

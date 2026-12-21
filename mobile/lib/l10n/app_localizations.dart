@@ -4710,14 +4710,14 @@ abstract class AppLocalizations {
   /// No description provided for @errorDeviceListsUnchecked.
   ///
   /// In en, this message translates to:
-  /// **'Couldn\'t check everyone\'s devices. Check your connection and try again.'**
-  String get errorDeviceListsUnchecked;
+  /// **'Couldn\'t check {name}\'s devices. Check your connection and try again.'**
+  String errorDeviceListsUnchecked(String name);
 
   /// No description provided for @errorDeviceListBehind.
   ///
   /// In en, this message translates to:
-  /// **'Can\'t add them yet. The server has an older list of their devices than this app has seen, usually after a server restore. Try again later.'**
-  String get errorDeviceListBehind;
+  /// **'Can\'t add {name} yet. The server has an older list of their devices than this app has seen, usually after a server restore. Try again later.'**
+  String errorDeviceListBehind(String name);
 
   /// No description provided for @errorDeviceListConflict.
   ///

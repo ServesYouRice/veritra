@@ -1465,7 +1465,7 @@ void main() {
       memberAccountIds: ['acct_bob'],
     );
     expect(refused, isNull);
-    expect(state.error, englishL10n.errorDeviceListsUnchecked);
+    expect(state.error, englishL10n.errorDeviceListsUnchecked('acct_bob'));
     expect(await crypto.groupEpoch('conv_discovery'), isNull);
     expect(api.bundles, isEmpty);
 
@@ -1503,8 +1503,49 @@ void main() {
       memberAccountIds: ['acct_bob'],
     );
     expect(refused, isNull);
-    expect(state.error, englishL10n.errorDeviceListBehind);
+    expect(state.error, englishL10n.errorDeviceListBehind('acct_bob'));
     expect(await crypto.groupEpoch('conv_discovery'), isNull);
+  }, skip: skip);
+
+  test('check N4: a refused group names the member it is about', () async {
+    final api = _DiscoveryApi(bindings);
+    final crypto = NativeCryptoService(
+      bindings: bindings,
+      localStore: MemoryLocalStore(),
+    );
+    final state = _state(api, crypto);
+    addTearDown(state.dispose);
+    await state.createOwner(_origin, 'owner', 'password', 'setup');
+    final fork = bobFork();
+    api.others['acct_bob'] = [fork.genesis, fork.left];
+    await DeviceListPins(
+      store: crypto.localStore,
+      source: _ApiLists(api),
+      verifier: crypto,
+    ).refresh('acct_bob', force: true);
+    Future<String?> refusal() async {
+      final refused = await state.startConversation(
+        kind: 'group',
+        title: 'Trip',
+        memberAccountIds: ['acct_ana', 'acct_bob'],
+        memberNames: {'acct_ana': '@ana', 'acct_bob': 'Bob (@bob)'},
+      );
+      expect(refused, isNull);
+      return state.error;
+    }
+
+    // The server was restored from a backup that has only version 1.
+    api.others['acct_bob'] = [fork.genesis];
+    final behind = await refusal();
+    expect(behind, contains('older list'));
+    expect(behind, contains('Bob (@bob)'));
+    expect(behind, isNot(contains('@ana')));
+
+    api.listRead = 'unavailable';
+    final unchecked = await refusal();
+    expect(unchecked, contains('Check your connection'));
+    expect(unchecked, contains('Bob (@bob)'));
+    expect(unchecked, isNot(contains('@ana')));
   }, skip: skip);
 
   /// An owner signed in against a server that shows a list only to someone

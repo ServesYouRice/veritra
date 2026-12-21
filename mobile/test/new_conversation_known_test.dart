@@ -59,6 +59,33 @@ Conversation _dm(String id, String peer, {String? createdBy}) => Conversation(
       createdAt: DateTime.utc(2026, 6, 1),
     );
 
+/// Notes the names a start was given, and starts nothing.
+class _NamesState extends AppState {
+  _NamesState(_Api api)
+      : super(
+          apiClientFactory: ((_) => api),
+          cryptoService: TestOnlyCryptoService(),
+          localStore: MemoryLocalStore(),
+          syncServiceFactory: ((_, __) => _NoSync()),
+        );
+
+  Map<String, String>? names;
+
+  @override
+  Future<Conversation?> startConversation({
+    required String kind,
+    String? title,
+    String? communityId,
+    String? channelId,
+    List<String> memberAccountIds = const <String>[],
+    Map<String, String> memberNames = const <String, String>{},
+    int? retentionSeconds,
+  }) async {
+    names = memberNames;
+    return null;
+  }
+}
+
 Future<(AppState, _Api)> _state(
   WidgetTester tester, {
   List<Conversation>? list,
@@ -270,6 +297,37 @@ void main() {
     expect(find.byType(InputChip), findsOneWidget);
     expect(find.text(englishL10n.newConversationTitle), findsOneWidget);
     expect(result, isNull);
+  });
+
+  testWidgets('check N4: a group is started with the names picked', (
+    tester,
+  ) async {
+    final state = _NamesState(_Api(const <Conversation>[]))
+      ..session = const Session(
+        baseUrl: 'https://localhost:8080',
+        token: 'token',
+        accountId: 'acct_me',
+        deviceId: 'dev_me',
+      )
+      ..conversations = <Conversation>[
+        _dm('d_ana', 'acct_ana'),
+        _dm('d_bo', 'acct_bo'),
+      ];
+    addTearDown(state.dispose);
+    await tester.pumpWidget(_opener(state));
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Group'));
+    await tester.pumpAndSettle();
+    for (final id in ['acct_ana', 'acct_bo']) {
+      await tester.tap(find.byKey(ValueKey<String>('known-$id')));
+      await tester.pumpAndSettle();
+    }
+    await tester.enterText(find.byType(TextField).first, 'Trip');
+    await tester.pump();
+    await tester.tap(find.byType(FilledButton).last);
+    await tester.pumpAndSettle();
+    expect(state.names, {'acct_ana': '@ana', 'acct_bo': '@bo'});
   });
 
   testWidgets('a plain AccountPicker offers no list', (tester) async {

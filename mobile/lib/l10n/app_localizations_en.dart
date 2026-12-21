@@ -2896,12 +2896,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'That device isn\'t on its owner\'s approved list yet. It will be added once it is.';
 
   @override
-  String get errorDeviceListsUnchecked =>
-      'Couldn\'t check everyone\'s devices. Check your connection and try again.';
+  String errorDeviceListsUnchecked(String name) {
+    return 'Couldn\'t check $name\'s devices. Check your connection and try again.';
+  }
 
   @override
-  String get errorDeviceListBehind =>
-      'Can\'t add them yet. The server has an older list of their devices than this app has seen, usually after a server restore. Try again later.';
+  String errorDeviceListBehind(String name) {
+    return 'Can\'t add $name yet. The server has an older list of their devices than this app has seen, usually after a server restore. Try again later.';
+  }
 
   @override
   String get errorDeviceListConflict =>

@@ -3040,12 +3040,15 @@ class AppState extends ChangeNotifier
       .firstOrNull;
 
   /// Creates a DM, group, or community channel conversation and selects it.
+  /// [memberNames] are the members as the person sees them, by account ID,
+  /// so a message about one of them can say who it means.
   Future<Conversation?> startConversation({
     required String kind,
     String? title,
     String? communityId,
     String? channelId,
     List<String> memberAccountIds = const <String>[],
+    Map<String, String> memberNames = const <String, String>{},
     int? retentionSeconds,
   }) async {
     // One canonical DM per pair. The server enforces this too, but reusing
@@ -3076,7 +3079,7 @@ class AppState extends ChangeNotifier
       final groupName =
           kind == 'group' && profiles != null ? title?.trim() : null;
       final encryptedName = groupName != null && groupName.isNotEmpty;
-      await _requireCheckedLists(memberAccountIds);
+      await _requireCheckedLists(memberAccountIds, names: memberNames);
       created = await client.createConversationDetailed(
         current.token,
         kind: kind,

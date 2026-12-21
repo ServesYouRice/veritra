@@ -174,7 +174,11 @@ extension AppStateL1Joins on AppState {
   /// with any more: only the new conversation makes it readable. The chat of
   /// one that passes and cannot be added is held and shown
   /// ([_setUpNewConversation]).
-  Future<void> _requireCheckedLists(Iterable<String> accountIds) async {
+  /// The refusal names the account it is about, as in [names].
+  Future<void> _requireCheckedLists(
+    Iterable<String> accountIds, {
+    Map<String, String> names = const <String, String>{},
+  }) async {
     final pins = _deviceListPins;
     final self = session?.accountId;
     if (pins == null) return;
@@ -189,10 +193,11 @@ extension AppStateL1Joins on AppState {
       }
       if (status.state != DeviceListState.ok || status.fresh) continue;
       if (pins.isNotShown(accountId)) continue;
+      final name = names[accountId] ?? accountId;
       throw UserFacingException(
         pins.isBehind(accountId)
-            ? l10n.errorDeviceListBehind
-            : l10n.errorDeviceListsUnchecked,
+            ? l10n.errorDeviceListBehind(name)
+            : l10n.errorDeviceListsUnchecked(name),
       );
     }
   }
