@@ -99,8 +99,9 @@ services:
   # a daily cron entry: `docker compose --profile backup run --rm backup`.
   # Without PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH the backup stays on this
   # host, and the run says so. Set it to a host directory where separately
-  # controlled storage is mounted, and create an empty file named
-  # veritra-off-host on that storage once. The job refuses a directory
+  # controlled storage is mounted (NFS or SMB, never an rclone or restic mount;
+  # see "Scheduled backups" in docs/operations.md), and create an empty file
+  # named veritra-off-host on that storage once. The job refuses a directory
   # without that file or on the disk that holds the live data. The storage's
   # credentials belong to its mount, never to this service.
   backup:

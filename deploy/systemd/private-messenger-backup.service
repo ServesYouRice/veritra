@@ -10,10 +10,11 @@ Group=private-messenger
 Environment=PRIVATE_MESSENGER_DATA_DIR=%S/private-messenger
 Environment=PRIVATE_MESSENGER_ENV=production
 # PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR names a directory the host mounts from
-# separately controlled storage (NFS, SMB, an rclone or restic mount). Its
-# credentials stay in the mount's own configuration, not here. Create an empty
-# file named veritra-off-host on that storage once: the job refuses a
-# directory without it, so an unmounted path is never taken for the storage.
+# separately controlled storage (NFS or SMB, never an rclone or restic mount;
+# see "Scheduled backups" in docs/operations.md). Its credentials stay in the
+# mount's own configuration, not here. Create an empty file named
+# veritra-off-host on that storage once: the job refuses a directory without
+# it, so an unmounted path is never taken for the storage.
 # Once set, removing it fails the job; PRIVATE_MESSENGER_BACKUP_OFFSITE=off
 # (with no off-host directory) stops the off-host copy on purpose.
 # PRIVATE_MESSENGER_BACKUP_KEEP sets how many backups each place keeps (7).

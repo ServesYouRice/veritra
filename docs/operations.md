@@ -1416,9 +1416,9 @@ How a provider's refusal is treated:
    nor removed, and every run fails at the prune step and names it, with its
    own backup kept, until you move or delete it.
 
-The off-host directory is a mount from separately controlled storage (NFS,
-SMB, an rclone or restic mount). Its credentials live in that mount's own
-configuration, so none pass through the server's environment or logs. Create
+The off-host directory is a mount from separately controlled storage: NFS or
+SMB, never an rclone or restic mount (see below). Its credentials live in that
+mount's own configuration, so none pass through the server's environment or logs. Create
 an empty file named `veritra-off-host` on that storage once. Before it copies
 or prunes anything there, the job refuses a directory that is absent, lacks
 that file (the storage is not mounted) or is on the same file system as the
@@ -1436,6 +1436,30 @@ fails the run at the off-host step, after its local backup. Compose sets the var
 `PRIVATE_MESSENGER_BACKUP_OFFSITE` on. Run the
 job daily with `deploy/systemd/private-messenger-backup.timer`, or with
 `docker compose --profile backup run --rm backup` from the host scheduler.
+
+**Object storage (S3, R2 and the like) gets a second step, not a mount.** The
+job proves the off-host copy by reading it back. An rclone mount can answer
+from a write cache on this host, so a copy the storage refused counts as
+verified, and pruning then removes the older good ones; a restic mount is
+read-only. Leave `PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR` unset (a job that once
+had it also needs `PRIVATE_MESSENGER_BACKUP_OFFSITE=off`) and run this after
+every backup job, from its own service, because the backup service has no
+network:
+
+```sh
+rclone copy --checksum --immutable --include '/veritra-*/**' <data dir>/backups offsite:backups &&
+  rclone check --one-way --include '/veritra-*/**' <data dir>/backups offsite:backups
+```
+
+`rclone check` compares the size and checksum of every file with what the
+storage reports (`rclone cryptcheck` for an encrypted remote). The server's
+off-host metrics and alert do not see this copy, so alert on a failure of this
+step, and once a month download a copy and run `verify-backup` on it. rclone
+deletes nothing there; let the bucket's rules expire old copies, as in
+[Off-host backups in R2](#off-host-backups-in-r2), but later than the job
+prunes the local ones, or the check fails on copies that expired. Under
+Compose the backups are in `/data/backups` on the `messenger-data` volume: run
+rclone in a container of its own with that volume mounted read-only.
 
 Recovery objectives: with the daily timer the recovery point is at most 24
 hours (plus the timer's 15-minute jitter); the recovery time is the restore

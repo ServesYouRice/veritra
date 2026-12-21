@@ -6,11 +6,13 @@ package main
 // counts as a success in the status file the server reports from, which also
 // records the local backup and the off-host copy apart.
 //
-// The off-host destination is a directory that the host mounts (NFS, SMB,
-// an rclone or restic mount, ...), so no storage credential passes through
-// this process, its environment or its logs. A mount that is missing looks
-// like an ordinary folder on the server's own disk, so requireOffsiteMount
-// checks it before anything is copied or pruned there.
+// The off-host destination is a directory that the host mounts (NFS or SMB),
+// so no storage credential passes through this process, its environment or its
+// logs. A mount that is missing looks like an ordinary folder on the server's
+// own disk, so requireOffsiteMount checks it before anything is copied or
+// pruned there. The copy is verified by reading it back, which proves nothing
+// on a mount that answers from a write cache on this host, as an rclone mount
+// can: docs/operations.md sends object storage through a separate copy.
 
 import (
 	"context"

@@ -188,3 +188,52 @@ func TestComposeInstallStepsNameThePublicOrigin(t *testing.T) {
 		}
 	}
 }
+
+func readDoc(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// docSection returns the text between two markers, with line breaks and the
+// comment signs that follow them folded, so a phrase is found however it wraps.
+func docSection(t *testing.T, text, from, to string) string {
+	t.Helper()
+	_, rest, found := strings.Cut(text, from)
+	if !found {
+		t.Fatalf("the text has no %q", from)
+	}
+	section, _, found := strings.Cut(rest, to)
+	if !found {
+		t.Fatalf("nothing ends %q", from)
+	}
+	return regexp.MustCompile(`\s*\n[\s#]*`).ReplaceAllString(section, " ")
+}
+
+// The job verifies the off-host copy by reading it back through the mount. A
+// mount with a write cache on this host (rclone) answers from that cache, so
+// a copy the storage refused counts as verified. No file may offer such a
+// mount, and the docs show the copy and the check that ask the storage.
+func TestOffsiteStorageIsNeverACachedMount(t *testing.T) {
+	backups := docSection(t, readDoc(t, "operations.md"), "\n## Scheduled backups\n", "\n## ")
+	for name, text := range map[string]string{
+		"operations.md":                            backups,
+		"docker-compose.yml":                       docSection(t, readDeployFile(t, "docker-compose.yml"), "# Scheduled backup (card I45)", "\n  backup:\n"),
+		"systemd/private-messenger-backup.service": docSection(t, readDeployFile(t, "systemd/private-messenger-backup.service"), "# PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", "\nEnvironmentFile="),
+	} {
+		if offer := regexp.MustCompile(`SMB, an? (rclone|restic)[^.]*`).FindString(text); offer != "" {
+			t.Errorf("%s offers an rclone or restic mount as off-host storage: %q", name, offer)
+		}
+		if !strings.Contains(text, "never an rclone or restic mount") {
+			t.Errorf("%s does not rule out rclone and restic mounts", name)
+		}
+	}
+	for _, want := range []string{"rclone copy ", "rclone check ", "--one-way"} {
+		if !strings.Contains(backups, want) {
+			t.Errorf("the backup docs do not show %q", want)
+		}
+	}
+}
