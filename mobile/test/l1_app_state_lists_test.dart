@@ -1932,8 +1932,7 @@ void main() {
     );
     final again = NativeCryptoService(bindings: bindings, localStore: store);
     addTearDown(again.dispose);
-    await _until(() => state.localStore == store && api.claims.isNotEmpty);
-    await Future<void>.delayed(const Duration(milliseconds: 200));
+    await _until(() => api.commitWaiting);
     // The app starts again from what it had stored.
     await again.activateSession((await store.loadSession())!);
     expect(await again.groupEpoch('conv_1'), isNotNull);
@@ -1967,6 +1966,60 @@ void main() {
       [bobMissing(ApprovalHoldReason.checking)],
     );
     expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+  }, skip: skip);
+
+  test(
+      'check N2: a DM request answered with a stopped group still waits for '
+      'everyone the group was made with', () async {
+    final (:api, :state, crypto: _, fork: _) = await newChatSetup();
+    api
+      ..listDown.add('acct_carol')
+      ..membersUnavailable = true;
+    await state.startConversation(
+      kind: 'group',
+      memberAccountIds: ['acct_bob', 'acct_carol'],
+    );
+    api
+      ..membersUnavailable = false
+      ..answerId = 'conv_1';
+    await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(
+        state.approvalHoldAccounts('conv_1'),
+        contains(
+          const ApprovalHoldAccount(
+            accountId: 'acct_carol',
+            reason: ApprovalHoldReason.checking,
+            own: false,
+            absent: true,
+          ),
+        ));
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+  }, skip: skip);
+
+  test(
+      'check N2: a stop right after the group was stored leaves nothing to '
+      'set up again', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    api.listDown.add('acct_bob');
+    await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    // As a stop before the set-up was noted as finished leaves it.
+    await crypto.beginNewConversation('conv_1', {'acct_bob'}, dm: true);
+    final setting = NativeCryptoService.newConversationSetting('conv_1');
+    expect(
+      await crypto.localStore.loadSetting(setting),
+      contains('"setting_up":true'),
+    );
+    expect(await crypto.refreshApprovalHold('conv_1'), isTrue);
+    expect(
+      await crypto.localStore.loadSetting(setting),
+      allOf(contains('acct_bob'), contains('"setting_up":false')),
+    );
   }, skip: skip);
 
   test('check N2: a deleted chat leaves no record of who it waited for',
@@ -2542,8 +2595,12 @@ class _SharedChatApi extends _DiscoveryApi {
   /// What a new conversation is answered as, when not as asked.
   String? answerKind;
 
+  /// The conversation a new one is answered with instead.
+  String? answerId;
+
   /// Every commit waits here once set, as if the app stopped while sending.
   Completer<void>? commitGate;
+  bool commitWaiting = false;
 
   /// Accounts whose list cannot be read now (503).
   final Set<String> listDown = <String>{};
@@ -2599,6 +2656,7 @@ class _SharedChatApi extends _DiscoveryApi {
         }
       }
     }
+    if (answerId case final String id) return _chat(id);
     final id = 'conv_${chats.length + 1}';
     chats[id] = List<String>.of(memberAccountIds);
     kinds[id] = answerKind ?? kind;
@@ -2645,7 +2703,10 @@ class _SharedChatApi extends _DiscoveryApi {
     required String idempotencyKey,
     required MlsCommitBundle bundle,
   }) async {
-    await commitGate?.future;
+    if (commitGate case final Completer<void> gate) {
+      commitWaiting = true;
+      await gate.future;
+    }
     final epoch = await super.sendMlsCommitBundle(
       token,
       id,

@@ -3108,10 +3108,11 @@ class AppState extends ChangeNotifier
                   conversation.createdBy != current.accountId) ||
               (mls != null && await mls.groupEpoch(conversation.id) != null));
       if (!existingDm) {
+        // Whoever it was made with before a stop is still waited for.
         await _setUpNewConversation(
           conversation,
-          memberAccountIds,
-          dm: kind == 'dm',
+          <String>{...?unfinished?.accounts, ...memberAccountIds},
+          dm: kind == 'dm' || (unfinished?.dm ?? false),
         );
       }
       conversations = <Conversation>[
