@@ -169,7 +169,10 @@ extension AppStateL1Joins on AppState {
   /// devices would be held and the chat would open without them. An account
   /// whose list the server shows older than the pin (a server restored from
   /// an older backup, owner 2026-12-21) gets its own words. Accounts this
-  /// app never saw a list for, or with a conflict (held and shown), pass.
+  /// app never saw a list for, or with a conflict (held and shown), pass. So
+  /// does a list the server does not show (404), which is every contact no
+  /// chat is shared with any more: only the new conversation makes it
+  /// readable, so [_setUpNewConversation] checks it then.
   Future<void> _requireCheckedLists(Iterable<String> accountIds) async {
     final pins = _deviceListPins;
     final self = session?.accountId;
@@ -184,12 +187,42 @@ extension AppStateL1Joins on AppState {
         status = await pins.refresh(accountId, force: true);
       }
       if (status.state != DeviceListState.ok || status.fresh) continue;
+      if (pins.isNotShown(accountId)) continue;
       throw UserFacingException(
         pins.isBehind(accountId)
             ? l10n.errorDeviceListBehind
             : l10n.errorDeviceListsUnchecked,
       );
     }
+  }
+
+  NewConversationCryptoService? get _newConversations =>
+      switch (cryptoService) {
+        final NewConversationCryptoService service => service,
+        _ => null,
+      };
+
+  /// Sets up the group of [conversation], just made with
+  /// [memberAccountIds]. The lists that were not confirmed before it existed
+  /// are checked again now that the server shows them, before any device is
+  /// added. A stop before the group is there stays on record, so the next
+  /// try sets it up rather than opening a chat without a group.
+  Future<void> _setUpNewConversation(
+    Conversation conversation,
+    Iterable<String> memberAccountIds,
+  ) async {
+    final asked = memberAccountIds.toSet()..remove(session?.accountId);
+    final record =
+        conversation.isDm || conversation.isGroup ? _newConversations : null;
+    await record?.beginNewConversation(conversation.id, asked);
+    for (final accountId in asked) {
+      // Forgets the one-minute limit; the setup below reads the list.
+      if (!(_deviceListPins?.isFresh(accountId) ?? true)) {
+        _deviceListPins?.invalidate(accountId);
+      }
+    }
+    await _setUpConversationGroup(conversation.id, kind: conversation.kind);
+    await record?.finishNewConversation(conversation.id);
   }
 
   /// The accounts [discovered] names.

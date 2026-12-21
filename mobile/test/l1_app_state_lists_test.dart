@@ -1344,13 +1344,13 @@ void main() {
   /// fork, which takes a key the list holds), and a chain from another
   /// genesis a server could make up alone.
   ({Uint8List genesis, Uint8List left, Uint8List right, Uint8List madeUp})
-      bobFork() {
-    final bob = bindings.createDevice('acct_bob', 'dev_bob');
+      bobFork({NativeCryptoDevice? device}) {
+    final bob = device ?? bindings.createDevice('acct_bob', 'dev_bob');
     final two = bindings.createDevice('acct_bob', 'dev_two');
     final three = bindings.createDevice('acct_bob', 'dev_three');
     final server = bindings.createDevice('acct_bob', 'dev_server');
-    for (final device in [bob, two, three, server]) {
-      addTearDown(device.close);
+    for (final made in [if (device == null) bob, two, three, server]) {
+      addTearDown(made.close);
     }
     Uint8List genesisBy(NativeCryptoDevice device, String id) =>
         device.signDeviceList(
@@ -1502,6 +1502,122 @@ void main() {
     expect(refused, isNull);
     expect(state.error, englishL10n.errorDeviceListBehind);
     expect(await crypto.groupEpoch('conv_discovery'), isNull);
+  }, skip: skip);
+
+  /// An owner signed in against a server that shows a list only to someone
+  /// who shares a chat, as the real one does, and Bob with a real device,
+  /// its list and its key package.
+  Future<
+      ({
+        _SharedChatApi api,
+        AppState state,
+        NativeCryptoService crypto,
+        ({
+          Uint8List genesis,
+          Uint8List left,
+          Uint8List right,
+          Uint8List madeUp
+        }) fork,
+      })> newChatSetup({LocalStore? store}) async {
+    final api = _SharedChatApi(bindings);
+    final crypto = NativeCryptoService(
+      bindings: bindings,
+      localStore: store ?? MemoryLocalStore(),
+    );
+    final state = _state(api, crypto);
+    addTearDown(state.dispose);
+    await state.createOwner(_origin, 'owner', 'password', 'setup');
+    final bob = bindings.createDevice('acct_bob', 'dev_bob');
+    addTearDown(bob.close);
+    final fork = bobFork(device: bob);
+    api.others['acct_bob'] = [fork.genesis];
+    api.packages['dev_bob'] = _packageOf(bob, 'acct_bob', 'dev_bob');
+    return (api: api, state: state, crypto: crypto, fork: fork);
+  }
+
+  /// Pins Bob's list as it is now, from a chat shared earlier.
+  Future<void> pinBob(_SharedChatApi api, NativeCryptoService crypto) async {
+    api.sharedBefore.add('acct_bob');
+    await DeviceListPins(
+      store: crypto.localStore,
+      source: _ApiLists(api),
+      verifier: crypto,
+    ).refresh('acct_bob', force: true);
+    api.sharedBefore.remove('acct_bob');
+    expect(await crypto.localStore.loadDeviceListPin('acct_bob'), isNotNull);
+  }
+
+  test(
+      'check N1: a known contact this account shares no chat with any more '
+      'can be messaged', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await pinBob(api, crypto);
+    // The shared group is gone: the server answers 404 for Bob's list.
+    expect(await api.fetchDeviceList('tok', 'acct_bob', after: 0), isNull);
+
+    final created = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(state.error, isNull);
+    expect(created?.id, 'conv_1');
+    // Checked again once the chat made the list readable, and only then
+    // added: Bob's device is in the group from the first commit.
+    expect(api.leaves['conv_1'], {'dev_bob'});
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  test(
+      'check N1: a chat stopped after it was created is set up by the next '
+      'try', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await pinBob(api, crypto);
+    api.membersUnavailable = true;
+    final stopped = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(stopped, isNull);
+    expect(state.error, isNotNull);
+    expect(api.chats, hasLength(1), reason: 'the server made it');
+    expect(await crypto.groupEpoch('conv_1'), isNull);
+
+    // Before the next try the app lists it, as after any refresh.
+    await state.refreshConversations();
+    expect(state.existingDmWith('acct_bob')?.id, 'conv_1');
+    api.membersUnavailable = false;
+    final created = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(state.error, isNull);
+    expect(created?.id, 'conv_1');
+    expect(api.leaves['conv_1'], {'dev_bob'});
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+
+    // Set up once: a later try only opens it.
+    final bundles = api.bundles.length;
+    await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(api.bundles, hasLength(bundles));
+  }, skip: skip);
+
+  test(
+      'check N1: a DM another device of this account made is never set up '
+      'again here', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await pinBob(api, crypto);
+    api.chats['conv_1'] = ['acct_bob'];
+    api.kinds['conv_1'] = 'dm';
+    final opened = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(opened?.id, 'conv_1');
+    expect(await crypto.groupEpoch('conv_1'), isNull);
+    expect(api.bundles, isEmpty);
   }, skip: skip);
 
   test(
@@ -1945,6 +2061,160 @@ class _DiscoveryApi extends _ListApi {
               if (removing) (accountId: _account, deviceId: 'dev_phone')
             ],
           ),
+      ];
+}
+
+/// [device]'s key package as the server hands it out.
+DeviceKeyPackage _packageOf(
+  NativeCryptoDevice device,
+  String accountId,
+  String deviceId,
+) =>
+    DeviceKeyPackage(
+      id: 'kp_$deviceId',
+      accountId: accountId,
+      deviceId: deviceId,
+      keyPackage: device.createKeyPackage(),
+      ciphersuite: 'MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87',
+      expiresAt: DateTime.now().add(const Duration(days: 1)),
+    );
+
+/// A server that keeps chats and their members, and answers for them as the
+/// real one does: another account's list is readable only while a chat is
+/// shared with it (404 otherwise), a pair has one DM, and a member device
+/// that is not in a group yet is reported as a pending change.
+class _SharedChatApi extends _DiscoveryApi {
+  _SharedChatApi(super.bindings);
+
+  /// Conversation -> its members other than this account.
+  final Map<String, List<String>> chats = <String, List<String>>{};
+  final Map<String, String> kinds = <String, String>{};
+
+  /// Accounts a chat outside [chats] is shared with.
+  final Set<String> sharedBefore = <String>{};
+
+  /// Accounts whose list cannot be read now (503).
+  final Set<String> listDown = <String>{};
+  final Map<String, DeviceKeyPackage> packages = <String, DeviceKeyPackage>{};
+
+  /// Conversation -> the devices its commits added.
+  final Map<String, Set<String>> leaves = <String, Set<String>>{};
+  final Map<String, int> epochs = <String, int>{};
+
+  bool _shares(String accountId) =>
+      sharedBefore.contains(accountId) ||
+      chats.values.any((members) => members.contains(accountId));
+
+  @override
+  Future<DeviceListPage?> fetchDeviceList(
+    String token,
+    String accountId, {
+    required int after,
+  }) async {
+    if (accountId != _account) {
+      if (listDown.contains(accountId)) throw ApiException(503, '');
+      if (!_shares(accountId)) return null;
+    }
+    return super.fetchDeviceList(token, accountId, after: after);
+  }
+
+  Conversation _chat(String id, {bool existed = false}) => Conversation(
+        id: id,
+        kind: kinds[id]!,
+        createdBy: _account,
+        peerAccountId: kinds[id] == 'dm' ? chats[id]!.single : null,
+        existedOnServer: existed,
+      );
+
+  @override
+  Future<Conversation> createConversationDetailed(
+    String token, {
+    required String kind,
+    String? title,
+    String? communityId,
+    String? channelId,
+    List<String> memberAccountIds = const [],
+    int? retentionSeconds,
+  }) async {
+    if (kind == 'dm') {
+      for (final id in chats.keys) {
+        if (kinds[id] == 'dm' && chats[id]!.single == memberAccountIds.single) {
+          return _chat(id, existed: true);
+        }
+      }
+    }
+    final id = 'conv_${chats.length + 1}';
+    chats[id] = List<String>.of(memberAccountIds);
+    kinds[id] = kind;
+    return _chat(id);
+  }
+
+  @override
+  Future<List<Conversation>> conversations(String token) async =>
+      [for (final id in chats.keys) _chat(id)];
+
+  @override
+  Future<List<ConversationMember>> conversationMembers(
+    String token,
+    String id,
+  ) async {
+    if (membersUnavailable) throw ApiException(503, '');
+    return [
+      ConversationMember(accountId: _account, role: 'owner'),
+      for (final member in chats[id]!)
+        ConversationMember(accountId: member, role: 'member'),
+    ];
+  }
+
+  @override
+  Future<List<DeviceKeyPackage>> claimDeviceKeyPackages(
+    String token,
+    String id,
+    List<String> deviceIds,
+  ) async {
+    claims.add(deviceIds);
+    return [
+      for (final device in deviceIds)
+        if (packages[device] case final DeviceKeyPackage package) package,
+    ];
+  }
+
+  @override
+  Future<int> sendMlsCommitBundle(
+    String token,
+    String id, {
+    required String idempotencyKey,
+    required MlsCommitBundle bundle,
+  }) async {
+    final epoch = await super.sendMlsCommitBundle(
+      token,
+      id,
+      idempotencyKey: idempotencyKey,
+      bundle: bundle,
+    );
+    epochs[id] = epoch;
+    leaves
+        .putIfAbsent(id, () => <String>{})
+        .addAll([for (final ref in bundle.added) ref.deviceId]);
+    return epoch;
+  }
+
+  @override
+  Future<List<MlsPendingChange>> mlsPendingChanges(String token) async => [
+        for (final id in epochs.keys)
+          if ([
+            for (final package in packages.values)
+              if (chats[id]!.contains(package.accountId) &&
+                  !leaves[id]!.contains(package.deviceId))
+                (accountId: package.accountId, deviceId: package.deviceId),
+          ]
+              case final add when add.isNotEmpty)
+            MlsPendingChange(
+              conversationId: id,
+              epoch: epochs[id]!,
+              add: add,
+              remove: const [],
+            ),
       ];
 }
 

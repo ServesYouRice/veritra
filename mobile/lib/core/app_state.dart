@@ -3053,7 +3053,11 @@ class AppState extends ChangeNotifier
     // out of a second, indistinguishable thread with the same person.
     if (kind == 'dm' && memberAccountIds.length == 1) {
       final existing = existingDmWith(memberAccountIds.single);
-      if (existing != null) {
+      // One this device made but could not set up is no chat yet: go on and
+      // set it up (the server answers with the same conversation).
+      if (existing != null &&
+          !(await _newConversations?.newConversationUnfinished(existing.id) ??
+              false)) {
         // Starting a conversation with the peer accepts them.
         await _acceptConversation(existing);
         selectConversation(existing.id);
@@ -3090,14 +3094,19 @@ class AppState extends ChangeNotifier
       // group this device already holds needs nothing either. Only a new
       // conversation gets a group here. The creator and local-group checks
       // stay for a server that answers 201 either way.
+      // One this device made and stopped before setting up is not existing.
       final mls = _mlsCrypto;
+      final unfinished =
+          await _newConversations?.newConversationUnfinished(conversation.id) ??
+              false;
       final existingDm = conversation.isDm &&
+          !unfinished &&
           (conversation.existedOnServer ||
               (conversation.createdBy != null &&
                   conversation.createdBy != current.accountId) ||
               (mls != null && await mls.groupEpoch(conversation.id) != null));
       if (!existingDm) {
-        await _setUpConversationGroup(conversation.id, kind: conversation.kind);
+        await _setUpNewConversation(conversation, memberAccountIds);
       }
       conversations = <Conversation>[
         conversation,

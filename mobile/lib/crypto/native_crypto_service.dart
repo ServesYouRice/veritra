@@ -88,6 +88,7 @@ class NativeCryptoService
         SealedSendingCryptoService,
         SealedReportCryptoService,
         ApprovedDeviceDiscoveryCryptoService,
+        NewConversationCryptoService,
         OwnDeviceAlertCryptoService,
         DeviceSigningKeyCryptoService,
         EnrollmentPromotionCryptoService,
@@ -1612,6 +1613,77 @@ class NativeCryptoService
     return change.leaves.any((row) => row.verdict != LeafVerdict.approved);
   }
 
+  /// The setting holding what this device still owes a conversation it made
+  /// ([NewConversationCryptoService]): the device that made it (a relinked
+  /// one owes nothing), the accounts it was made with, and whether its group
+  /// is still to be set up. Ids only; empty once nothing is owed.
+  static String newConversationSetting(String conversationId) =>
+      'l1.new_conversation.$conversationId';
+
+  Future<({Set<String> accounts, bool settingUp})?> _newConversation(
+    String conversationId,
+  ) async {
+    final raw = await localStore.loadSetting(
+      newConversationSetting(conversationId),
+    );
+    if (raw == null || raw.isEmpty) return null;
+    final value = jsonDecode(raw) as Map<String, Object?>;
+    if (value['account'] != _accountId || value['device'] != _deviceId) {
+      return null;
+    }
+    return (
+      accounts: {...(value['accounts']! as List<Object?>).cast<String>()},
+      settingUp: value['setting_up'] == true,
+    );
+  }
+
+  Future<void> _saveNewConversation(
+    String conversationId,
+    Set<String> accounts, {
+    required bool settingUp,
+  }) =>
+      localStore.saveSetting(
+        newConversationSetting(conversationId),
+        !settingUp
+            ? ''
+            : jsonEncode(<String, Object?>{
+                'account': _accountId,
+                'device': _deviceId,
+                'accounts': accounts.toList(),
+                'setting_up': settingUp,
+              }),
+      );
+
+  @override
+  Future<void> beginNewConversation(
+    String conversationId,
+    Set<String> accountIds,
+  ) =>
+      _serial(
+        () => _saveNewConversation(conversationId, accountIds, settingUp: true),
+      );
+
+  @override
+  Future<bool> newConversationUnfinished(String conversationId) =>
+      _serial(() async {
+        final made = await _newConversation(conversationId);
+        return made != null &&
+            made.settingUp &&
+            !await _hasGroup(conversationId);
+      });
+
+  @override
+  Future<void> finishNewConversation(String conversationId) =>
+      _serial(() async {
+        final made = await _newConversation(conversationId);
+        if (made == null || !await _hasGroup(conversationId)) return;
+        await _saveNewConversation(
+          conversationId,
+          made.accounts,
+          settingUp: false,
+        );
+      });
+
   Future<bool> _hasGroup(String conversationId) async {
     try {
       _requiredDevice().groupEpoch(conversationId);
@@ -2363,6 +2435,11 @@ class NativeCryptoService
             await localStore.removePendingMlsMessage(queued.idempotencyKey);
           }
         }
+        // A conversation this device left is never set up again.
+        await localStore.saveSetting(
+          newConversationSetting(conversationId),
+          '',
+        );
         return deleted;
       });
 

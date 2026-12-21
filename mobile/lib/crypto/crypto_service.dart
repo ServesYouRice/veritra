@@ -236,6 +236,28 @@ abstract interface class ApprovedDeviceDiscoveryCryptoService {
   });
 }
 
+/// What this device still owes a conversation it made. The server creates a
+/// conversation before its MLS group exists, so a stop in between leaves a
+/// conversation only this device can set up. Kept apart from
+/// [MlsConversationCryptoService] so a service that cannot store it is
+/// simply never asked.
+abstract interface class NewConversationCryptoService {
+  /// Records durably, before the group is made, that this device made
+  /// [conversationId] with [accountIds] and sets its group up now.
+  Future<void> beginNewConversation(
+    String conversationId,
+    Set<String> accountIds,
+  );
+
+  /// Whether this device made [conversationId] and stopped before its group
+  /// was there. False for one another device of the account made.
+  Future<bool> newConversationUnfinished(String conversationId);
+
+  /// The group of [conversationId] is set up. Nothing changes while this
+  /// device has no such group.
+  Future<void> finishNewConversation(String conversationId);
+}
+
 /// A membership change named only devices that are not on their accounts'
 /// approved-device lists now (L1, D94). Nothing was staged; the change stays
 /// pending and is offered again.

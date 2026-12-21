@@ -135,14 +135,20 @@ class DeviceListResetPlan {
   final List<Uint8List> _statements;
 }
 
-/// Why a conflict reset ([DeviceListPins.trustServedBranch]) changed
-/// nothing. The conflict stays as it was.
 /// The server's head for an account is older than this app's pin, as after
 /// a server restored from an older backup ([DeviceListPins.isBehind]).
 class _DeviceListBehind implements Exception {
   const _DeviceListBehind();
 }
 
+/// The server does not show a pinned account's list to this account
+/// ([DeviceListPins.isNotShown]).
+class _DeviceListNotShown implements Exception {
+  const _DeviceListNotShown();
+}
+
+/// Why a conflict reset ([DeviceListPins.trustServedBranch]) changed
+/// nothing. The conflict stays as it was.
 class DeviceListResetRefused implements Exception {
   const DeviceListResetRefused(this.reason);
   final String reason;
@@ -205,6 +211,18 @@ class DeviceListPins {
   /// the one this app pinned.
   bool isBehind(String accountId) => _behind.contains(accountId);
 
+  /// Accounts whose newest check got the server's 404 for a pinned list.
+  final Set<String> _notShown = <String>{};
+
+  /// Whether [accountId]'s newest check was answered "unknown or not
+  /// readable" (404): an honest server says so for every account this one
+  /// shares no conversation with. It approves nothing: the pin is not fresh,
+  /// so no device is added until a later check succeeds.
+  bool isNotShown(String accountId) => _notShown.contains(accountId);
+
+  /// Whether [accountId]'s newest check succeeded ([DeviceListStatus.fresh]).
+  bool isFresh(String accountId) => _fresh.contains(accountId);
+
   /// Bumped by each check and [invalidate]: only the newest check of an
   /// account may set or clear [_fresh], so an older one that lands late
   /// counts for nothing.
@@ -264,6 +282,9 @@ class DeviceListPins {
         err is _DeviceListBehind
             ? _behind.add(accountId)
             : _behind.remove(accountId);
+        err is _DeviceListNotShown
+            ? _notShown.add(accountId)
+            : _notShown.remove(accountId);
       }
       return DeviceListStatus(state, pin);
     }
@@ -271,6 +292,7 @@ class DeviceListPins {
     if (_checks[accountId] == check) {
       status.fresh ? _fresh.add(accountId) : _fresh.remove(accountId);
       _behind.remove(accountId);
+      _notShown.remove(accountId);
     }
     return status;
   }
@@ -557,12 +579,10 @@ class DeviceListPins {
     // pinned head itself again: a different statement there is a fork.
     final after = pin.version - 1;
     final statements = await _fetchFrom(accountId, after);
-    if (statements == null || statements.isEmpty) {
-      // A lower head, or the account vanished: nothing changes, and the pin
-      // is not fresh.
-      if (statements != null) throw const _DeviceListBehind();
-      return DeviceListStatus(DeviceListState.ok, pin);
-    }
+    // A list not shown to this account, or a lower head: nothing changes,
+    // and the pin is not fresh.
+    if (statements == null) throw const _DeviceListNotShown();
+    if (statements.isEmpty) throw const _DeviceListBehind();
     if (!_same(statements.first.statement, pin.headStatement)) {
       return _maybeConflict(accountId, pin, statements.first.statement);
     }
