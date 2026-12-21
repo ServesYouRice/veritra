@@ -11,6 +11,9 @@ import 'package:private_messenger/core/app_state.dart';
 import 'package:private_messenger/core/device_lists.dart';
 import 'package:private_messenger/core/models.dart';
 import 'package:private_messenger/features/chat/approval_hold_banners.dart';
+import 'package:private_messenger/crypto/app_payload.dart';
+import 'package:private_messenger/crypto/crypto_service.dart'
+    show ConversationApprovalHeldException;
 import 'package:private_messenger/crypto/mls_limits.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:private_messenger/crypto/native_crypto_service.dart';
@@ -1620,6 +1623,249 @@ void main() {
     expect(api.bundles, isEmpty);
   }, skip: skip);
 
+  /// The one hold shown for Bob in [conversation], who has no device there.
+  ApprovalHoldAccount bobMissing(ApprovalHoldReason reason) =>
+      ApprovalHoldAccount(
+        accountId: 'acct_bob',
+        reason: reason,
+        own: false,
+        absent: true,
+      );
+
+  test(
+      'check N2: a contact whose list is in conflict gets a chat with '
+      'sending held and a warning; trusting the list lets them in', () async {
+    final (:api, :state, :crypto, :fork) = await newChatSetup();
+    api.others['acct_bob'] = [fork.genesis, fork.left];
+    await pinBob(api, crypto);
+    api.others['acct_bob'] = [fork.genesis, fork.right];
+    api.sharedBefore.add('acct_bob');
+    await DeviceListPins(
+      store: crypto.localStore,
+      source: _ApiLists(api),
+      verifier: crypto,
+    ).refresh('acct_bob', force: true);
+    expect(
+      (await crypto.localStore.loadDeviceListPin('acct_bob'))?.conflict,
+      isTrue,
+    );
+
+    final created = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(created?.id, 'conv_1');
+    expect(api.leaves['conv_1'], isEmpty, reason: 'no device is approved');
+    // Shown as the chat opens, before anything is sent.
+    expect(
+      state.approvalHoldAccounts('conv_1'),
+      [bobMissing(ApprovalHoldReason.conflict)],
+    );
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+    expect(
+      state.errorFor(Ops.send),
+      englishL10n.errorConversationApprovalHeld,
+    );
+    expect(state.pendingOutbox, isEmpty);
+    // Check again changes nothing: a conflict is the person's decision.
+    await state.recheckApprovalHold('conv_1');
+    await _catchUp(state);
+    expect(api.leaves['conv_1'], isEmpty);
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+
+    final plan = (await state.prepareContactDeviceListTrust('acct_bob'))!;
+    expect(await state.trustContactDeviceList(plan), isTrue);
+    await _until(() => api.leaves['conv_1']!.contains('dev_bob'), ticks: 600);
+    await _until(() => state.approvalHoldAccounts('conv_1').isEmpty);
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  test(
+      'check N2: a first-time contact whose list cannot be read gets a chat '
+      'with sending held; Check again lets them in', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    api.listDown.add('acct_bob');
+    final created = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(created?.id, 'conv_1');
+    expect(api.leaves['conv_1'], isEmpty);
+    expect(
+      state.approvalHoldAccounts('conv_1'),
+      [bobMissing(ApprovalHoldReason.checking)],
+    );
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+    expect(state.pendingOutbox, isEmpty);
+    // Every other way to encrypt to the chat is held as well.
+    await expectLater(
+      crypto.encryptCallSignal('conv_1', const {'type': 'offer'}),
+      throwsA(isA<ConversationApprovalHeldException>()),
+    );
+    await expectLater(
+      crypto.stageSelfUpdate('conv_1'),
+      throwsA(isA<ConversationApprovalHeldException>()),
+    );
+
+    api.listDown.clear();
+    await state.recheckApprovalHold('conv_1');
+    await _until(() => api.leaves['conv_1']!.contains('dev_bob'), ticks: 600);
+    await _until(() => state.approvalHoldAccounts('conv_1').isEmpty);
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  test('check N2: the hold survives a restart', () async {
+    final store = MemoryLocalStore();
+    final (:api, :state, crypto: _, fork: _) = await newChatSetup(store: store);
+    api.listDown.add('acct_bob');
+    await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    final again = NativeCryptoService(bindings: bindings, localStore: store);
+    addTearDown(again.dispose);
+    await again.activateSession((await store.loadSession())!);
+    await expectLater(
+      again.encryptPayload(
+        'conv_1',
+        AppPayloadType.text,
+        const {'text': 'hello'},
+      ),
+      throwsA(isA<ConversationApprovalHeldException>()),
+    );
+  }, skip: skip);
+
+  test(
+      'check N2: a contact with an older list after a server restore is '
+      'held, and the chat says why', () async {
+    final (:api, :state, :crypto, :fork) = await newChatSetup();
+    api.others['acct_bob'] = [fork.genesis, fork.left];
+    await pinBob(api, crypto);
+    api.others['acct_bob'] = [fork.genesis];
+    final created = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(created?.id, 'conv_1');
+    expect(api.leaves['conv_1'], isEmpty);
+    expect(
+      state.approvalHoldAccounts('conv_1'),
+      [bobMissing(ApprovalHoldReason.behind)],
+    );
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+  }, skip: skip);
+
+  test(
+      'check N2: a contact with no key package to join with is held in a '
+      'DM until a device joins', () async {
+    final (:api, :state, crypto: _, fork: _) = await newChatSetup();
+    api.usedUp.add('dev_bob');
+    await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(
+      state.approvalHoldAccounts('conv_1'),
+      [bobMissing(ApprovalHoldReason.joining)],
+    );
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+    api.usedUp.remove('dev_bob');
+    await _catchUp(state);
+    expect(api.leaves['conv_1'], {'dev_bob'});
+    expect(state.approvalHoldAccounts('conv_1'), isEmpty);
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  test(
+      'check N2: a new group waits for a member with no confirmed device, '
+      'not for one that is confirmed and joins later', () async {
+    final (:api, :state, crypto: _, fork: _) = await newChatSetup();
+    final carol = bindings.createDevice('acct_carol', 'dev_carol');
+    addTearDown(carol.close);
+    api.others['acct_carol'] = [
+      carol.signDeviceList(
+        DeviceListBody(
+          accountId: idBytes('acct_carol'),
+          version: 1,
+          prevHash: DeviceListBody.zeroHash,
+          createdAtMs: 1,
+          change: DeviceListChange.genesis,
+          entries: [
+            DeviceListPair(idBytes('dev_carol'), carol.signingPublicKey()),
+          ],
+        ),
+        idBytes('dev_carol'),
+      ),
+    ];
+    // Carol's list is good, but the server has no key package of hers.
+    api.packages['dev_carol'] = _packageOf(carol, 'acct_carol', 'dev_carol');
+    api.usedUp.add('dev_carol');
+    api.listDown.add('acct_bob');
+    await state.startConversation(
+      kind: 'group',
+      memberAccountIds: ['acct_bob', 'acct_carol'],
+    );
+    expect(
+      state.approvalHoldAccounts('conv_1'),
+      [bobMissing(ApprovalHoldReason.checking)],
+    );
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+
+    // Without Bob in the group there is no one left to wait for.
+    await state.loadConversationMembers('conv_1');
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+    api.chats['conv_1'] = ['acct_carol'];
+    await state.loadConversationMembers('conv_1');
+    await state.refreshApprovalHoldSummary('conv_1');
+    expect(state.approvalHoldAccounts('conv_1'), isEmpty);
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  test(
+      'check N2: a server that hides the contact of a DM does not release '
+      'the hold', () async {
+    final (:api, :state, crypto: _, fork: _) = await newChatSetup();
+    api.listDown.add('acct_bob');
+    await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    api.hiddenMembers.add('acct_bob');
+    await state.loadConversationMembers('conv_1');
+    expect(state.memberAccounts('conv_1'), {_account});
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+  }, skip: skip);
+
+  test(
+      'check N1: a group stopped after it was created is held, and Check '
+      'again sets it up', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    api.membersUnavailable = true;
+    final stopped = await state.startConversation(
+      kind: 'group',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(stopped, isNull);
+    await state.refreshConversations();
+    await state.refreshApprovalHoldSummary('conv_1');
+    expect(
+      state.approvalHoldAccounts('conv_1'),
+      [bobMissing(ApprovalHoldReason.checking)],
+    );
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+    expect(
+      state.errorFor(Ops.send),
+      englishL10n.errorConversationApprovalHeld,
+    );
+
+    api.membersUnavailable = false;
+    await state.recheckApprovalHold('conv_1');
+    expect(await crypto.groupEpoch('conv_1'), isNotNull);
+    expect(api.leaves['conv_1'], {'dev_bob'});
+    expect(state.approvalHoldAccounts('conv_1'), isEmpty);
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
   test(
       'hold banner: one reason per account, the own account apart, a list '
       'not made yet is waiting; Check again reads the lists', () async {
@@ -1891,6 +2137,43 @@ void main() {
     expect(find.text(englishL10n.chatHoldTrusted('Bob')), findsOneWidget);
     expect(find.text(englishL10n.chatHoldUnapproved('Bob')), findsOneWidget);
   }, skip: skip != false);
+
+  testWidgets(
+      'check N2: the banner of a contact who has no device in the chat names '
+      'them, and offers no safety number to compare', (tester) async {
+    late AppState state;
+    await tester.runAsync(() async {
+      final setup = await newChatSetup();
+      state = setup.state;
+      setup.api.others['acct_bob'] = [setup.fork.genesis, setup.fork.left];
+      await pinBob(setup.api, setup.crypto);
+      setup.api
+        ..others['acct_bob'] = [setup.fork.genesis, setup.fork.right]
+        ..sharedBefore.add('acct_bob');
+      await state.startConversation(
+        kind: 'dm',
+        memberAccountIds: ['acct_bob'],
+      );
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ApprovalHoldBanners(
+            state: state,
+            conversationId: 'conv_1',
+            memberName: (_) => 'Bob',
+          ),
+        ),
+      ),
+    );
+    expect(find.text(englishL10n.chatHoldConflict('Bob')), findsOneWidget);
+    expect(find.text(englishL10n.chatHoldTrust), findsOneWidget);
+    // The number would cover this device alone.
+    expect(find.text(englishL10n.chatHoldCompare), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: skip != false);
 }
 
 Future<void> _addSignedPhone(
@@ -2093,9 +2376,16 @@ class _SharedChatApi extends _DiscoveryApi {
   /// Accounts a chat outside [chats] is shared with.
   final Set<String> sharedBefore = <String>{};
 
+  /// Members the member list leaves out.
+  final Set<String> hiddenMembers = <String>{};
+
   /// Accounts whose list cannot be read now (503).
   final Set<String> listDown = <String>{};
   final Map<String, DeviceKeyPackage> packages = <String, DeviceKeyPackage>{};
+
+  /// Devices with no key package left: claiming skips them, and like on the
+  /// real server they stay listed as pending.
+  final Set<String> usedUp = <String>{};
 
   /// Conversation -> the devices its commits added.
   final Map<String, Set<String>> leaves = <String, Set<String>>{};
@@ -2162,7 +2452,8 @@ class _SharedChatApi extends _DiscoveryApi {
     return [
       ConversationMember(accountId: _account, role: 'owner'),
       for (final member in chats[id]!)
-        ConversationMember(accountId: member, role: 'member'),
+        if (!hiddenMembers.contains(member))
+          ConversationMember(accountId: member, role: 'member'),
     ];
   }
 
@@ -2175,7 +2466,9 @@ class _SharedChatApi extends _DiscoveryApi {
     claims.add(deviceIds);
     return [
       for (final device in deviceIds)
-        if (packages[device] case final DeviceKeyPackage package) package,
+        if (packages[device] case final DeviceKeyPackage package
+            when !usedUp.contains(device))
+          package,
     ];
   }
 

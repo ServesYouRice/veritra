@@ -2391,6 +2391,16 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String chatHoldJoining(String name) {
+    return '$name\'s devices haven\'t joined this chat yet. Sending in this chat is paused until one does.';
+  }
+
+  @override
+  String chatHoldBehind(String name) {
+    return 'The server has an older list of $name\'s devices than this app has seen, usually after a server restore. Sending in this chat is paused until the list catches up.';
+  }
+
+  @override
   String chatHoldRemoved(String name) {
     return 'A device $name removed is still in this chat. Sending is paused until it leaves.';
   }
@@ -2879,7 +2889,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get errorConversationApprovalHeld =>
-      'Sending is paused: a device in this chat isn\'t on its owner\'s approved list, or the list couldn\'t be checked yet.';
+      'Sending is paused until everyone\'s devices in this chat are confirmed. The notice in the chat says who it\'s about.';
 
   @override
   String get errorDeviceListNotApproved =>

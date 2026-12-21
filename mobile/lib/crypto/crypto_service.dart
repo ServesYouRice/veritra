@@ -238,12 +238,15 @@ abstract interface class ApprovedDeviceDiscoveryCryptoService {
 
 /// What this device still owes a conversation it made. The server creates a
 /// conversation before its MLS group exists, so a stop in between leaves a
-/// conversation only this device can set up. Kept apart from
-/// [MlsConversationCryptoService] so a service that cannot store it is
-/// simply never asked.
+/// conversation only this device can set up. And an account it was made with
+/// may have no device that can be added yet: what is sent then, that person
+/// could never read, so the conversation is held until one of its devices
+/// is in the group. Kept apart from [MlsConversationCryptoService] so a
+/// service that cannot store it is simply never asked.
 abstract interface class NewConversationCryptoService {
   /// Records durably, before the group is made, that this device made
-  /// [conversationId] with [accountIds] and sets its group up now.
+  /// [conversationId] with [accountIds] and sets its group up now. Until
+  /// [finishNewConversation] it waits for every one of them.
   Future<void> beginNewConversation(
     String conversationId,
     Set<String> accountIds,
@@ -253,9 +256,19 @@ abstract interface class NewConversationCryptoService {
   /// was there. False for one another device of the account made.
   Future<bool> newConversationUnfinished(String conversationId);
 
-  /// The group of [conversationId] is set up. Nothing changes while this
-  /// device has no such group.
-  Future<void> finishNewConversation(String conversationId);
+  /// The group of [conversationId] is set up, and only the accounts of
+  /// [waitFor] still hold it. Nothing changes while this device has no such
+  /// group.
+  Future<void> finishNewConversation(
+    String conversationId, {
+    required Set<String> waitFor,
+  });
+
+  /// The accounts [conversationId] was made with that hold it because none
+  /// of their approved devices is in the group (local state only). While any
+  /// is left, nothing is encrypted to it, as in
+  /// [DeviceListCryptoService.refreshApprovalHold].
+  Future<Set<String>> waitingAccounts(String conversationId);
 }
 
 /// A membership change named only devices that are not on their accounts'

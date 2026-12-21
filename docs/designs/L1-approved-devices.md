@@ -242,6 +242,27 @@ chat, each fetch bounded at 10 seconds) and judges the group again. A
 banner never approves anything: only a verified pin or an MLS removal
 releases the hold, as before.
 
+A chat this device just made is held too while someone it was made with
+has no device in it (check N2, 2026-12-21): what is sent then, that person
+could never read, and the send looked like a success. This device records
+the accounts it waits for (ids only, in its local settings, so a restart
+keeps the hold), and the same gate refuses every message, call signal and
+self-update.
+
+| New chat | Waits for |
+| --- | --- |
+| DM | its peer, whatever the reason |
+| Group | a member with no confirmed device; one that is confirmed and only lacks a key package does not stop the others |
+
+The banner adds two reasons for this: joining (the list is confirmed, no
+device is in the chat yet; least serious) and behind (the server shows an
+older list than the pin; between waiting and removed). A conflict offers
+the reset below, but no safety number, which would not cover the contact.
+The hold ends when one of the account's approved devices is a leaf. A
+group also stops waiting for someone its member list no longer names; in a
+DM the server's member list releases nothing. "Check again" also finishes
+setting up a group that stopped halfway, and adds what can be added now.
+
 A contact's conflict is sticky, and until now nothing could clear it. The
 design says the person clears it after comparing safety numbers, and the
 app "re-pins from that branch's version 1". Done naively (drop the pin,

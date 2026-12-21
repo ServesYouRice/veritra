@@ -1602,21 +1602,27 @@ class NativeCryptoService
   /// before L1, or whose rows a crash lost) is judged now; all leaves are
   /// judged again, so a list that now removes or approves them, or a
   /// commit that removed them, releases the hold from local evidence only.
+  /// Held as well: a conversation this device made that still waits for an
+  /// account it was made with ([waitingAccounts]).
   @override
   Future<bool> refreshApprovalHold(String conversationId) =>
       _serial(() => _refreshApprovalHold(conversationId));
 
   Future<bool> _refreshApprovalHold(String conversationId) async {
-    if (!await _hasGroup(conversationId)) return false;
+    if (!await _hasGroup(conversationId)) {
+      return (await _waitingAccounts(conversationId, const [])).isNotEmpty;
+    }
     final change = await _judgeGroup(conversationId);
     await _saveApprovalLeaves(change);
-    return change.leaves.any((row) => row.verdict != LeafVerdict.approved);
+    final waiting = await _waitingAccounts(conversationId, change.leaves);
+    return waiting.isNotEmpty ||
+        change.leaves.any((row) => row.verdict != LeafVerdict.approved);
   }
 
   /// The setting holding what this device still owes a conversation it made
   /// ([NewConversationCryptoService]): the device that made it (a relinked
-  /// one owes nothing), the accounts it was made with, and whether its group
-  /// is still to be set up. Ids only; empty once nothing is owed.
+  /// one owes nothing), the accounts it waits for, and whether its group is
+  /// still to be set up. Ids only; empty once nothing is owed.
   static String newConversationSetting(String conversationId) =>
       'l1.new_conversation.$conversationId';
 
@@ -1644,7 +1650,7 @@ class NativeCryptoService
   }) =>
       localStore.saveSetting(
         newConversationSetting(conversationId),
-        !settingUp
+        !settingUp && accounts.isEmpty
             ? ''
             : jsonEncode(<String, Object?>{
                 'account': _accountId,
@@ -1673,16 +1679,57 @@ class NativeCryptoService
       });
 
   @override
-  Future<void> finishNewConversation(String conversationId) =>
+  Future<void> finishNewConversation(
+    String conversationId, {
+    required Set<String> waitFor,
+  }) =>
       _serial(() async {
         final made = await _newConversation(conversationId);
         if (made == null || !await _hasGroup(conversationId)) return;
         await _saveNewConversation(
           conversationId,
-          made.accounts,
+          made.accounts.intersection(waitFor),
           settingUp: false,
         );
       });
+
+  @override
+  Future<Set<String>> waitingAccounts(String conversationId) => _serial(
+        () async => _waitingAccounts(
+          conversationId,
+          await _hasGroup(conversationId)
+              ? await localStore.loadApprovalLeaves(conversationId)
+              : const [],
+        ),
+      );
+
+  /// The recorded accounts with no approved leaf among [leaves]. One that has
+  /// one is dropped from the record for good: the usual rules cover it from
+  /// then on. A group no longer waits for someone its member list leaves out.
+  /// A DM always has its peer, so there the server's list releases nothing.
+  Future<Set<String>> _waitingAccounts(
+    String conversationId,
+    List<ApprovalLeaf> leaves,
+  ) async {
+    final made = await _newConversation(conversationId);
+    if (made == null || made.accounts.isEmpty) return const <String>{};
+    final joined = <String>{
+      for (final row in leaves)
+        if (row.verdict == LeafVerdict.approved)
+          utf8.decode(row.accountId, allowMalformed: true),
+    };
+    final waiting = made.accounts.difference(joined);
+    if (waiting.length != made.accounts.length) {
+      await _saveNewConversation(
+        conversationId,
+        waiting,
+        settingUp: made.settingUp,
+      );
+    }
+    if (_authority?.conversationKind(conversationId) != 'group') return waiting;
+    final members = _participantsOf(conversationId);
+    return members == null ? waiting : waiting.intersection(members);
+  }
 
   Future<bool> _hasGroup(String conversationId) async {
     try {

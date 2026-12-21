@@ -3963,6 +3963,18 @@ abstract class AppLocalizations {
   /// **'Waiting for {name} to open the app and approve their devices. Sending in this chat is paused.'**
   String chatHoldWaiting(String name);
 
+  /// No description provided for @chatHoldJoining.
+  ///
+  /// In en, this message translates to:
+  /// **'{name}\'s devices haven\'t joined this chat yet. Sending in this chat is paused until one does.'**
+  String chatHoldJoining(String name);
+
+  /// No description provided for @chatHoldBehind.
+  ///
+  /// In en, this message translates to:
+  /// **'The server has an older list of {name}\'s devices than this app has seen, usually after a server restore. Sending in this chat is paused until the list catches up.'**
+  String chatHoldBehind(String name);
+
   /// No description provided for @chatHoldRemoved.
   ///
   /// In en, this message translates to:
@@ -4686,7 +4698,7 @@ abstract class AppLocalizations {
   /// No description provided for @errorConversationApprovalHeld.
   ///
   /// In en, this message translates to:
-  /// **'Sending is paused: a device in this chat isn\'t on its owner\'s approved list, or the list couldn\'t be checked yet.'**
+  /// **'Sending is paused until everyone\'s devices in this chat are confirmed. The notice in the chat says who it\'s about.'**
   String get errorConversationApprovalHeld;
 
   /// No description provided for @errorDeviceListNotApproved.

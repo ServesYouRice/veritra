@@ -47,7 +47,9 @@ class ApprovalHoldBanners extends StatelessWidget {
             content: Text(_text(context, hold)),
             actions: <Widget>[
               if (hold.reason == ApprovalHoldReason.conflict && !hold.own) ...[
-                if (state.safetyNumbersAvailable)
+                // With none of their devices in the chat, its number says
+                // nothing about them.
+                if (state.safetyNumbersAvailable && !hold.absent)
                   TextButton(
                     onPressed: () => _compare(context),
                     child: Text(l10n.chatHoldCompare),
@@ -75,6 +77,8 @@ class ApprovalHoldBanners extends StatelessWidget {
     final l10n = context.l10n;
     final name = memberName(hold.accountId);
     return switch (hold.reason) {
+      ApprovalHoldReason.joining => l10n.chatHoldJoining(name),
+      ApprovalHoldReason.behind => l10n.chatHoldBehind(name),
       ApprovalHoldReason.checking => l10n.chatHoldChecking(name),
       ApprovalHoldReason.waiting => l10n.chatHoldWaiting(name),
       ApprovalHoldReason.removed =>

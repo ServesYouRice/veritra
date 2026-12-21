@@ -223,6 +223,15 @@ class DeviceListPins {
   /// Whether [accountId]'s newest check succeeded ([DeviceListStatus.fresh]).
   bool isFresh(String accountId) => _fresh.contains(accountId);
 
+  /// Whether [accountId]'s newest check confirmed a list that names a
+  /// device, so its devices may be added now ([approvedKey]). No network.
+  Future<bool> isConfirmed(String accountId) async {
+    final status = await _stored(accountId);
+    return status.state == DeviceListState.ok &&
+        status.fresh &&
+        (status.pin?.listed.isNotEmpty ?? false);
+  }
+
   /// Bumped by each check and [invalidate]: only the newest check of an
   /// account may set or clear [_fresh], so an older one that lands late
   /// counts for nothing.

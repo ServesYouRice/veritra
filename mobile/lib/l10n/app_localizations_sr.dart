@@ -2408,6 +2408,16 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String chatHoldJoining(String name) {
+    return 'Уређаји корисника $name још нису у овом ћаскању. Слање у овом ћаскању је паузирано док се бар један не придружи.';
+  }
+
+  @override
+  String chatHoldBehind(String name) {
+    return 'Сервер има старији списак уређаја корисника $name него што га је ова апликација видела, обично после враћања сервера из резервне копије. Слање у овом ћаскању је паузирано док се списак не ажурира.';
+  }
+
+  @override
   String chatHoldRemoved(String name) {
     return 'Уређај уклоњен са налога корисника $name још је у овом ћаскању. Слање је паузирано док не изађе.';
   }
@@ -2898,7 +2908,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get errorConversationApprovalHeld =>
-      'Слање је паузирано: уређај у овом ћаскању није на одобреној листи свог власника или листа још није могла да се провери.';
+      'Слање је паузирано док уређаји свих у овом ћаскању не буду потврђени. Обавештење у ћаскању каже о коме је реч.';
 
   @override
   String get errorDeviceListNotApproved =>
@@ -8229,6 +8239,16 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   }
 
   @override
+  String chatHoldJoining(String name) {
+    return 'Uređaji korisnika $name još nisu u ovom ćaskanju. Slanje u ovom ćaskanju je pauzirano dok se bar jedan ne pridruži.';
+  }
+
+  @override
+  String chatHoldBehind(String name) {
+    return 'Server ima stariji spisak uređaja korisnika $name nego što ga je ova aplikacija videla, obično posle vraćanja servera iz rezervne kopije. Slanje u ovom ćaskanju je pauzirano dok se spisak ne ažurira.';
+  }
+
+  @override
   String chatHoldRemoved(String name) {
     return 'Uređaj uklonjen sa naloga korisnika $name još je u ovom ćaskanju. Slanje je pauzirano dok ne izađe.';
   }
@@ -8722,7 +8742,7 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get errorConversationApprovalHeld =>
-      'Slanje je pauzirano: uređaj u ovom ćaskanju nije na odobrenoj listi svog vlasnika ili lista još nije mogla da se proveri.';
+      'Slanje je pauzirano dok uređaji svih u ovom ćaskanju ne budu potvrđeni. Obaveštenje u ćaskanju kaže o kome je reč.';
 
   @override
   String get errorDeviceListNotApproved =>

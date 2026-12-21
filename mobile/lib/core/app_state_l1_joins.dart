@@ -169,10 +169,11 @@ extension AppStateL1Joins on AppState {
   /// devices would be held and the chat would open without them. An account
   /// whose list the server shows older than the pin (a server restored from
   /// an older backup, owner 2026-12-21) gets its own words. Accounts this
-  /// app never saw a list for, or with a conflict (held and shown), pass. So
-  /// does a list the server does not show (404), which is every contact no
-  /// chat is shared with any more: only the new conversation makes it
-  /// readable, so [_setUpNewConversation] checks it then.
+  /// app never saw a list for, or with a conflict, pass. So does a list the
+  /// server does not show (404), which is every contact no chat is shared
+  /// with any more: only the new conversation makes it readable. The chat of
+  /// one that passes and cannot be added is held and shown
+  /// ([_setUpNewConversation]).
   Future<void> _requireCheckedLists(Iterable<String> accountIds) async {
     final pins = _deviceListPins;
     final self = session?.accountId;
@@ -207,6 +208,12 @@ extension AppStateL1Joins on AppState {
   /// are checked again now that the server shows them, before any device is
   /// added. A stop before the group is there stays on record, so the next
   /// try sets it up rather than opening a chat without a group.
+  ///
+  /// An account that could not be added holds the conversation: nothing is
+  /// sent that it could never read, and the chat says why. A DM waits for
+  /// its peer whatever the reason. A group waits only for an account with no
+  /// confirmed device; one whose confirmed device joins later is the usual
+  /// "haven't joined yet", which does not stop the others.
   Future<void> _setUpNewConversation(
     Conversation conversation,
     Iterable<String> memberAccountIds,
@@ -222,7 +229,34 @@ extension AppStateL1Joins on AppState {
       }
     }
     await _setUpConversationGroup(conversation.id, kind: conversation.kind);
-    await record?.finishNewConversation(conversation.id);
+    if (record == null) return;
+    await record.finishNewConversation(
+      conversation.id,
+      waitFor: <String>{
+        for (final accountId in asked)
+          if (conversation.isDm ||
+              !(await _deviceListPins?.isConfirmed(accountId) ?? false))
+            accountId,
+      },
+    );
+    // The next catch-up tries again to add whoever is still missing.
+    if ((await record.waitingAccounts(conversation.id)).isNotEmpty) {
+      _mlsReconcileRequested = true;
+    }
+    await refreshApprovalHoldSummary(conversation.id);
+  }
+
+  /// Adds the devices [conversationIds] wait for as soon as they can be: a
+  /// person asked (a check again, a list trusted), so no backoff is waited
+  /// out. The reconcile pass judges every add as usual.
+  void _requestWaitingJoins(Iterable<String> conversationIds) {
+    if (conversationIds.isEmpty) return;
+    for (final id in conversationIds) {
+      _mlsReconcileNow.add(id);
+      _mlsChangeRetries.remove(id);
+    }
+    _mlsReconcileRequested = true;
+    unawaited(_catchUpSyncEvents());
   }
 
   /// The accounts [discovered] names.
