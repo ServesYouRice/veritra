@@ -524,12 +524,23 @@ every category row once. The mobile client writes the bounded pages to a local
 
 ## Upgrade and rollback
 
-**Upgrading a Compose install from a release before these changes.** Compose
-now refuses to start until `PRIVATE_MESSENGER_PUBLIC_ORIGIN` is set (an empty
-value runs without account recovery and history backups). With an off-host
-copy, create the empty `veritra-off-host` file on that storage before the
-next backup run, or the run fails at the off-host step (its local backup is
-kept). Nothing else changes for existing data.
+**Upgrading a Compose install from a release before these changes.** Nothing
+changes for existing data, but check three settings. Put them in a `.env` file
+next to `docker-compose.yml`, so that the scheduled backup gets them too.
+
+- **Public origin.** Compose now refuses every command, the backup job
+  included, until `PRIVATE_MESSENGER_PUBLIC_ORIGIN` is set (an empty value
+  runs without account recovery and history backups).
+- **Off-host copy.** The backup job no longer copies to `./offsite-backups`
+  by itself. If storage is mounted there, set
+  `PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH=./offsite-backups`. Without it the
+  job makes local backups only, and no alert says so.
+- **Marker file.** Create the empty `veritra-off-host` file on the off-host
+  storage before the next backup run, or the run fails at the off-host step
+  (its local backup is kept). An rclone mount is no longer supported there:
+  see [Scheduled backups](#scheduled-backups).
+
+Then, as for every upgrade:
 
 1. Run a completed backup and copy its whole directory off-host.
 2. Stop the service and verify the server process exited.

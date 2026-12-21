@@ -237,3 +237,18 @@ func TestOffsiteStorageIsNeverACachedMount(t *testing.T) {
 		}
 	}
 }
+
+// The upgrade note is the only place that tells an existing Compose install
+// what stops working: the backup job needs the public origin as well, and
+// storage mounted at the old default ./offsite-backups is not used any more.
+func TestUpgradeNoteCoversTheComposeBackupJob(t *testing.T) {
+	note := docSection(t, readDoc(t, "operations.md"), "**Upgrading a Compose install", "\n1. Run a completed backup")
+	for _, want := range []string{
+		"PRIVATE_MESSENGER_PUBLIC_ORIGIN", "the backup job included",
+		"./offsite-backups", "PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH", offsiteMarkerName,
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the upgrade note does not name %q", want)
+		}
+	}
+}
