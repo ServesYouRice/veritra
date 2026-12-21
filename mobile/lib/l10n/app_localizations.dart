@@ -4041,6 +4041,12 @@ abstract class AppLocalizations {
   /// **'One of {name}\'s devices, or their recovery key, signed two different versions of their device list. Ask {name} to check their devices and remove any they don\'t recognise. Matching safety numbers show that you both see the same devices in this chat, but not which version is real. Trust the list only after {name} confirms the devices in this chat are theirs.'**
   String chatHoldTrustBody(String name);
 
+  /// No description provided for @chatHoldTrustBodyAbsent.
+  ///
+  /// In en, this message translates to:
+  /// **'One of {name}\'s devices, or their recovery key, signed two different versions of their device list, and the app can\'t tell which one is real. Ask {name} to check their devices and remove any they don\'t recognise. Trust the list only after {name} confirms the devices on it are theirs.'**
+  String chatHoldTrustBodyAbsent(String name);
+
   /// No description provided for @chatHoldTrustNewDevices.
   ///
   /// In en, this message translates to:
@@ -4698,7 +4704,7 @@ abstract class AppLocalizations {
   /// No description provided for @errorConversationApprovalHeld.
   ///
   /// In en, this message translates to:
-  /// **'Sending is paused until everyone\'s devices in this chat are confirmed. The notice in the chat says who it\'s about.'**
+  /// **'Sending in this chat is paused because of someone\'s devices. The notice in the chat says whose and why.'**
   String get errorConversationApprovalHeld;
 
   /// No description provided for @errorDeviceListNotApproved.

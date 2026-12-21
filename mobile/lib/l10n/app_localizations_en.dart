@@ -2447,6 +2447,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String chatHoldTrustBodyAbsent(String name) {
+    return 'One of $name\'s devices, or their recovery key, signed two different versions of their device list, and the app can\'t tell which one is real. Ask $name to check their devices and remove any they don\'t recognise. Trust the list only after $name confirms the devices on it are theirs.';
+  }
+
+  @override
   String chatHoldTrustNewDevices(String name, int count) {
     final intl.NumberFormat countNumberFormat =
         intl.NumberFormat.decimalPattern(localeName);
@@ -2889,7 +2894,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get errorConversationApprovalHeld =>
-      'Sending is paused until everyone\'s devices in this chat are confirmed. The notice in the chat says who it\'s about.';
+      'Sending in this chat is paused because of someone\'s devices. The notice in the chat says whose and why.';
 
   @override
   String get errorDeviceListNotApproved =>

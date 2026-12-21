@@ -218,32 +218,37 @@ extension AppStateL1Joins on AppState {
   /// sent that it could never read, and the chat says why. A DM waits for
   /// its peer whatever the reason. A group waits only for an account with no
   /// confirmed device; one whose confirmed device joins later is the usual
-  /// "haven't joined yet", which does not stop the others.
+  /// "haven't joined yet", which does not stop the others. [dm] is what the
+  /// person asked for: the server's word for it changes nothing here.
   Future<void> _setUpNewConversation(
     Conversation conversation,
-    Iterable<String> memberAccountIds,
-  ) async {
+    Iterable<String> memberAccountIds, {
+    required bool dm,
+  }) async {
     final asked = memberAccountIds.toSet()..remove(session?.accountId);
-    final record =
-        conversation.isDm || conversation.isGroup ? _newConversations : null;
-    await record?.beginNewConversation(conversation.id, asked);
+    final record = dm || conversation.isDm || conversation.isGroup
+        ? _newConversations
+        : null;
+    await record?.beginNewConversation(conversation.id, asked, dm: dm);
     for (final accountId in asked) {
       // Forgets the one-minute limit; the setup below reads the list.
       if (!(_deviceListPins?.isFresh(accountId) ?? true)) {
         _deviceListPins?.invalidate(accountId);
       }
     }
-    await _setUpConversationGroup(conversation.id, kind: conversation.kind);
-    if (record == null) return;
-    await record.finishNewConversation(
+    await _setUpConversationGroup(
       conversation.id,
-      waitFor: <String>{
-        for (final accountId in asked)
-          if (conversation.isDm ||
-              !(await _deviceListPins?.isConfirmed(accountId) ?? false))
-            accountId,
-      },
+      kind: conversation.kind,
+      made: () async => record?.finishNewConversation(
+        conversation.id,
+        waitFor: <String>{
+          for (final accountId in asked)
+            if (dm || !(await _deviceListPins?.isConfirmed(accountId) ?? false))
+              accountId,
+        },
+      ),
     );
+    if (record == null) return;
     // The next catch-up tries again to add whoever is still missing.
     if ((await record.waitingAccounts(conversation.id)).isNotEmpty) {
       _mlsReconcileRequested = true;

@@ -1610,7 +1610,7 @@ class NativeCryptoService
 
   Future<bool> _refreshApprovalHold(String conversationId) async {
     if (!await _hasGroup(conversationId)) {
-      return (await _waitingAccounts(conversationId, const [])).isNotEmpty;
+      return (await _waitingAccounts(conversationId, null)).isNotEmpty;
     }
     final change = await _judgeGroup(conversationId);
     await _saveApprovalLeaves(change);
@@ -1621,12 +1621,13 @@ class NativeCryptoService
 
   /// The setting holding what this device still owes a conversation it made
   /// ([NewConversationCryptoService]): the device that made it (a relinked
-  /// one owes nothing), the accounts it waits for, and whether its group is
-  /// still to be set up. Ids only; empty once nothing is owed.
+  /// one owes nothing), the accounts it waits for, whether it was asked for
+  /// as a DM, and whether its group is still to be set up. Ids only; empty
+  /// once nothing is owed.
   static String newConversationSetting(String conversationId) =>
       'l1.new_conversation.$conversationId';
 
-  Future<({Set<String> accounts, bool settingUp})?> _newConversation(
+  Future<({Set<String> accounts, bool dm, bool settingUp})?> _newConversation(
     String conversationId,
   ) async {
     final raw = await localStore.loadSetting(
@@ -1639,6 +1640,7 @@ class NativeCryptoService
     }
     return (
       accounts: {...(value['accounts']! as List<Object?>).cast<String>()},
+      dm: value['dm'] == true,
       settingUp: value['setting_up'] == true,
     );
   }
@@ -1646,6 +1648,7 @@ class NativeCryptoService
   Future<void> _saveNewConversation(
     String conversationId,
     Set<String> accounts, {
+    required bool dm,
     required bool settingUp,
   }) =>
       localStore.saveSetting(
@@ -1656,6 +1659,7 @@ class NativeCryptoService
                 'account': _accountId,
                 'device': _deviceId,
                 'accounts': accounts.toList(),
+                'dm': dm,
                 'setting_up': settingUp,
               }),
       );
@@ -1663,19 +1667,30 @@ class NativeCryptoService
   @override
   Future<void> beginNewConversation(
     String conversationId,
-    Set<String> accountIds,
-  ) =>
+    Set<String> accountIds, {
+    required bool dm,
+  }) =>
       _serial(
-        () => _saveNewConversation(conversationId, accountIds, settingUp: true),
+        () => _saveNewConversation(
+          conversationId,
+          accountIds,
+          dm: dm,
+          settingUp: true,
+        ),
       );
 
   @override
-  Future<bool> newConversationUnfinished(String conversationId) =>
+  Future<UnfinishedConversation?> unfinishedNewConversation(
+    String conversationId,
+  ) =>
       _serial(() async {
         final made = await _newConversation(conversationId);
-        return made != null &&
-            made.settingUp &&
-            !await _hasGroup(conversationId);
+        if (made == null ||
+            !made.settingUp ||
+            await _hasGroup(conversationId)) {
+          return null;
+        }
+        return (accounts: made.accounts, dm: made.dm);
       });
 
   @override
@@ -1689,6 +1704,7 @@ class NativeCryptoService
         await _saveNewConversation(
           conversationId,
           made.accounts.intersection(waitFor),
+          dm: made.dm,
           settingUp: false,
         );
       });
@@ -1699,34 +1715,39 @@ class NativeCryptoService
           conversationId,
           await _hasGroup(conversationId)
               ? await localStore.loadApprovalLeaves(conversationId)
-              : const [],
+              : null,
         ),
       );
 
-  /// The recorded accounts with no approved leaf among [leaves]. One that has
-  /// one is dropped from the record for good: the usual rules cover it from
-  /// then on. A group no longer waits for someone its member list leaves out.
-  /// A DM always has its peer, so there the server's list releases nothing.
+  /// The recorded accounts with no approved leaf among [leaves] (null while
+  /// there is no group). One that has one is dropped from the record for
+  /// good: the usual rules cover it from then on. So is the note that the
+  /// group is still to be set up once there is one: a group lost later is
+  /// never made again here. A group no longer waits for someone its member
+  /// list leaves out. A DM always has its peer, so there nothing the server
+  /// says releases the hold, also not calling the DM a group.
   Future<Set<String>> _waitingAccounts(
     String conversationId,
-    List<ApprovalLeaf> leaves,
+    List<ApprovalLeaf>? leaves,
   ) async {
     final made = await _newConversation(conversationId);
-    if (made == null || made.accounts.isEmpty) return const <String>{};
+    if (made == null) return const <String>{};
     final joined = <String>{
-      for (final row in leaves)
+      for (final row in leaves ?? const <ApprovalLeaf>[])
         if (row.verdict == LeafVerdict.approved)
           utf8.decode(row.accountId, allowMalformed: true),
     };
     final waiting = made.accounts.difference(joined);
-    if (waiting.length != made.accounts.length) {
+    final settingUp = made.settingUp && leaves == null;
+    if (waiting.length != made.accounts.length || settingUp != made.settingUp) {
       await _saveNewConversation(
         conversationId,
         waiting,
-        settingUp: made.settingUp,
+        dm: made.dm,
+        settingUp: settingUp,
       );
     }
-    if (_authority?.conversationKind(conversationId) != 'group') return waiting;
+    if (made.dm) return waiting;
     final members = _participantsOf(conversationId);
     return members == null ? waiting : waiting.intersection(members);
   }

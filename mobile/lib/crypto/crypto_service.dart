@@ -236,6 +236,10 @@ abstract interface class ApprovedDeviceDiscoveryCryptoService {
   });
 }
 
+/// A conversation this device made and has not set up: the accounts it was
+/// made with, and whether it was asked for as a DM.
+typedef UnfinishedConversation = ({Set<String> accounts, bool dm});
+
 /// What this device still owes a conversation it made. The server creates a
 /// conversation before its MLS group exists, so a stop in between leaves a
 /// conversation only this device can set up. And an account it was made with
@@ -246,15 +250,20 @@ abstract interface class ApprovedDeviceDiscoveryCryptoService {
 abstract interface class NewConversationCryptoService {
   /// Records durably, before the group is made, that this device made
   /// [conversationId] with [accountIds] and sets its group up now. Until
-  /// [finishNewConversation] it waits for every one of them.
+  /// [finishNewConversation] it waits for every one of them. [dm] is what
+  /// the person asked for, never what the server calls it.
   Future<void> beginNewConversation(
     String conversationId,
-    Set<String> accountIds,
-  );
+    Set<String> accountIds, {
+    required bool dm,
+  });
 
-  /// Whether this device made [conversationId] and stopped before its group
-  /// was there. False for one another device of the account made.
-  Future<bool> newConversationUnfinished(String conversationId);
+  /// What [conversationId] was made with, when this device made it and
+  /// stopped before its group was there. Null for any other, also one
+  /// another device of the account made.
+  Future<UnfinishedConversation?> unfinishedNewConversation(
+    String conversationId,
+  );
 
   /// The group of [conversationId] is set up, and only the accounts of
   /// [waitFor] still hold it. Nothing changes while this device has no such

@@ -1878,6 +1878,112 @@ void main() {
   }, skip: skip);
 
   test(
+      'check N2: a server that calls the DM a group and hides the contact '
+      'does not release the hold', () async {
+    for (final fromTheStart in [false, true]) {
+      final (:api, :state, crypto: _, fork: _) = await newChatSetup();
+      api.listDown.add('acct_bob');
+      if (fromTheStart) api.answerKind = 'group';
+      await state.startConversation(
+        kind: 'dm',
+        memberAccountIds: ['acct_bob'],
+      );
+      expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+      api.kinds['conv_1'] = 'group';
+      api.hiddenMembers.add('acct_bob');
+      await state.refreshConversations();
+      await state.loadConversationMembers('conv_1');
+      expect(state.conversations.single.isGroup, isTrue);
+      expect(state.memberAccounts('conv_1'), {_account});
+      expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+      expect(api.leaves['conv_1'], isEmpty);
+    }
+  }, skip: skip);
+
+  test(
+      'check N2: a known contact whose list the server still denies having '
+      'once the chat exists is held', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await pinBob(api, crypto);
+    api.listHidden.add('acct_bob');
+    final created = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(created?.id, 'conv_1');
+    expect(api.leaves['conv_1'], isEmpty);
+    expect(
+      state.approvalHoldAccounts('conv_1'),
+      [bobMissing(ApprovalHoldReason.checking)],
+    );
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+  }, skip: skip);
+
+  test(
+      'check N2: a stop while the new group is sent leaves nothing to set up '
+      'again, and no wait for a confirmed member', () async {
+    final store = MemoryLocalStore();
+    final (:api, :state, crypto: _, fork: _) = await newChatSetup(store: store);
+    // Bob's list is good, but the server has no key package of his.
+    api.usedUp.add('dev_bob');
+    api.commitGate = Completer<void>();
+    unawaited(
+      state.startConversation(kind: 'group', memberAccountIds: ['acct_bob']),
+    );
+    final again = NativeCryptoService(bindings: bindings, localStore: store);
+    addTearDown(again.dispose);
+    await _until(() => state.localStore == store && api.claims.isNotEmpty);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    // The app starts again from what it had stored.
+    await again.activateSession((await store.loadSession())!);
+    expect(await again.groupEpoch('conv_1'), isNotNull);
+    final setting = NativeCryptoService.newConversationSetting('conv_1');
+    expect(await store.loadSetting(setting), isEmpty);
+    expect(await again.refreshApprovalHold('conv_1'), isFalse);
+    api.commitGate!.complete();
+  }, skip: skip);
+
+  test(
+      'check N2: setting up a stopped group again keeps waiting for a member '
+      'the server hid meanwhile', () async {
+    final (:api, :state, crypto: _, fork: _) = await newChatSetup();
+    api.listDown.add('acct_bob');
+    api.membersUnavailable = true;
+    await state.startConversation(
+      kind: 'group',
+      memberAccountIds: ['acct_bob'],
+    );
+    api
+      ..membersUnavailable = false
+      ..hiddenMembers.add('acct_bob');
+    await state.refreshConversations();
+    await state.loadConversationMembers('conv_1');
+    await state.recheckApprovalHold('conv_1');
+    api.hiddenMembers.remove('acct_bob');
+    await state.loadConversationMembers('conv_1');
+    await state.refreshApprovalHoldSummary('conv_1');
+    expect(
+      state.approvalHoldAccounts('conv_1'),
+      [bobMissing(ApprovalHoldReason.checking)],
+    );
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+  }, skip: skip);
+
+  test('check N2: a deleted chat leaves no record of who it waited for',
+      () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    api.listDown.add('acct_bob');
+    await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    final setting = NativeCryptoService.newConversationSetting('conv_1');
+    expect(await crypto.localStore.loadSetting(setting), contains('acct_bob'));
+    await crypto.deleteConversationState('conv_1');
+    expect(await crypto.localStore.loadSetting(setting), isEmpty);
+  }, skip: skip);
+
+  test(
       'check N1: a group stopped after it was created is held, and Check '
       'again sets it up', () async {
     final (:api, :state, :crypto, fork: _) = await newChatSetup();
@@ -2213,6 +2319,16 @@ void main() {
     expect(find.text(englishL10n.chatHoldTrust), findsOneWidget);
     // The number would cover this device alone.
     expect(find.text(englishL10n.chatHoldCompare), findsNothing);
+    // Nor does the warning speak of numbers or of devices in the chat.
+    await tester.tap(find.text(englishL10n.chatHoldTrust));
+    await pumpUntil(
+      tester,
+      () => find.text(englishL10n.chatHoldTrustConfirm).evaluate().isNotEmpty,
+    );
+    expect(find.textContaining('safety numbers'), findsNothing);
+    expect(find.textContaining('devices in this chat'), findsNothing);
+    await tester.tap(find.text(englishL10n.commonCancel));
+    await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());
   }, skip: skip != false);
 }
@@ -2420,6 +2536,15 @@ class _SharedChatApi extends _DiscoveryApi {
   /// Members the member list leaves out.
   final Set<String> hiddenMembers = <String>{};
 
+  /// Accounts whose list the server denies having (404), whoever asks.
+  final Set<String> listHidden = <String>{};
+
+  /// What a new conversation is answered as, when not as asked.
+  String? answerKind;
+
+  /// Every commit waits here once set, as if the app stopped while sending.
+  Completer<void>? commitGate;
+
   /// Accounts whose list cannot be read now (503).
   final Set<String> listDown = <String>{};
   final Map<String, DeviceKeyPackage> packages = <String, DeviceKeyPackage>{};
@@ -2444,7 +2569,7 @@ class _SharedChatApi extends _DiscoveryApi {
   }) async {
     if (accountId != _account) {
       if (listDown.contains(accountId)) throw ApiException(503, '');
-      if (!_shares(accountId)) return null;
+      if (!_shares(accountId) || listHidden.contains(accountId)) return null;
     }
     return super.fetchDeviceList(token, accountId, after: after);
   }
@@ -2476,7 +2601,7 @@ class _SharedChatApi extends _DiscoveryApi {
     }
     final id = 'conv_${chats.length + 1}';
     chats[id] = List<String>.of(memberAccountIds);
-    kinds[id] = kind;
+    kinds[id] = answerKind ?? kind;
     return _chat(id);
   }
 
@@ -2520,6 +2645,7 @@ class _SharedChatApi extends _DiscoveryApi {
     required String idempotencyKey,
     required MlsCommitBundle bundle,
   }) async {
+    await commitGate?.future;
     final epoch = await super.sendMlsCommitBundle(
       token,
       id,

@@ -55,7 +55,7 @@ class ApprovalHoldBanners extends StatelessWidget {
                     child: Text(l10n.chatHoldCompare),
                   ),
                 TextButton(
-                  onPressed: () => _trust(context, hold.accountId),
+                  onPressed: () => _trust(context, hold),
                   child: Text(l10n.chatHoldTrust),
                 ),
               ] else
@@ -105,9 +105,9 @@ class ApprovalHoldBanners extends StatelessWidget {
     ));
   }
 
-  Future<void> _trust(BuildContext context, String accountId) async {
+  Future<void> _trust(BuildContext context, ApprovalHoldAccount hold) async {
     final l10n = context.l10n;
-    final name = memberName(accountId);
+    final name = memberName(hold.accountId);
     final messenger = ScaffoldMessenger.maybeOf(context);
     void answer(String text) => messenger
       // A new answer replaces the last one rather than queueing behind it.
@@ -115,7 +115,7 @@ class ApprovalHoldBanners extends StatelessWidget {
       ..showSnackBar(SnackBar(content: Text(text)));
     // The branch is read and verified first, so the warning can say what
     // trusting it approves, and the confirmation pins exactly that branch.
-    final plan = await state.prepareContactDeviceListTrust(accountId);
+    final plan = await state.prepareContactDeviceListTrust(hold.accountId);
     if (plan == null) {
       answer(l10n.chatHoldTrustRefused);
       return;
@@ -130,7 +130,11 @@ class ApprovalHoldBanners extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(l10n.chatHoldTrustBody(name)),
+              Text(
+                hold.absent
+                    ? l10n.chatHoldTrustBodyAbsent(name)
+                    : l10n.chatHoldTrustBody(name),
+              ),
               const SizedBox(height: 12),
               Text(
                 l10n.chatHoldTrustNewDevices(name, plan.newDevices),

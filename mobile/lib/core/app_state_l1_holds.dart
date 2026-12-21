@@ -245,7 +245,7 @@ extension AppStateL1Holds on AppState {
             // Unreadable: the judgment below keeps it "checking".
           }
         }
-        await _finishNewConversationSetup(conversationId, waiting);
+        await _finishNewConversationSetup(conversationId);
         try {
           await crypto.refreshApprovalHold(conversationId);
         } on Object {
@@ -266,25 +266,22 @@ extension AppStateL1Holds on AppState {
   }
 
   /// Sets up the group of a conversation this device made and stopped before
-  /// it had one. Does nothing for any other.
-  Future<void> _finishNewConversationSetup(
-    String conversationId,
-    Set<String> accountIds,
-  ) async {
+  /// it had one, with everyone it was made with. Does nothing for any other.
+  Future<void> _finishNewConversationSetup(String conversationId) async {
     final record = _newConversations;
-    if (record == null ||
-        !await record.newConversationUnfinished(conversationId)) {
-      return;
-    }
+    if (await record?.unfinishedNewConversation(conversationId) == null) return;
     await _runScoped(Ops.send, () async {
       final conversation =
           conversations.where((item) => item.id == conversationId).firstOrNull;
       // Read again in the queue: another try may have finished it.
-      if (conversation == null ||
-          !await record.newConversationUnfinished(conversationId)) {
-        return;
-      }
-      await _setUpNewConversation(conversation, accountIds);
+      final unfinished =
+          await record?.unfinishedNewConversation(conversationId);
+      if (conversation == null || unfinished == null) return;
+      await _setUpNewConversation(
+        conversation,
+        unfinished.accounts,
+        dm: unfinished.dm,
+      );
     });
   }
 

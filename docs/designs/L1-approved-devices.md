@@ -260,7 +260,8 @@ older list than the pin; between waiting and removed). A conflict offers
 the reset below, but no safety number, which would not cover the contact.
 The hold ends when one of the account's approved devices is a leaf. A
 group also stops waiting for someone its member list no longer names; in a
-DM the server's member list releases nothing. "Check again" also finishes
+DM the server's member list releases nothing, nor does calling the DM a
+group: the record says what the person asked for. "Check again" also finishes
 setting up a group that stopped halfway, and adds what can be added now.
 
 A contact's conflict is sticky, and until now nothing could clear it. The

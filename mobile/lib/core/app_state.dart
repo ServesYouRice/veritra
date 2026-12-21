@@ -3059,8 +3059,8 @@ class AppState extends ChangeNotifier
       // One this device made but could not set up is no chat yet: go on and
       // set it up (the server answers with the same conversation).
       if (existing != null &&
-          !(await _newConversations?.newConversationUnfinished(existing.id) ??
-              false)) {
+          await _newConversations?.unfinishedNewConversation(existing.id) ==
+              null) {
         // Starting a conversation with the peer accepts them.
         await _acceptConversation(existing);
         selectConversation(existing.id);
@@ -3100,16 +3100,19 @@ class AppState extends ChangeNotifier
       // One this device made and stopped before setting up is not existing.
       final mls = _mlsCrypto;
       final unfinished =
-          await _newConversations?.newConversationUnfinished(conversation.id) ??
-              false;
+          await _newConversations?.unfinishedNewConversation(conversation.id);
       final existingDm = conversation.isDm &&
-          !unfinished &&
+          unfinished == null &&
           (conversation.existedOnServer ||
               (conversation.createdBy != null &&
                   conversation.createdBy != current.accountId) ||
               (mls != null && await mls.groupEpoch(conversation.id) != null));
       if (!existingDm) {
-        await _setUpNewConversation(conversation, memberAccountIds);
+        await _setUpNewConversation(
+          conversation,
+          memberAccountIds,
+          dm: kind == 'dm',
+        );
       }
       conversations = <Conversation>[
         conversation,
@@ -11749,19 +11752,24 @@ class AppState extends ChangeNotifier
 
   /// Creates the MLS group for a new conversation and sends each member's
   /// Welcome, so the composer works as soon as the conversation opens.
+  /// [made] runs once the group is stored here, before anything is sent.
   Future<void> _setUpConversationGroup(
     String conversationId, {
     String? kind,
+    Future<void> Function()? made,
   }) async {
     if (kind != null) _creatingKinds[conversationId] = kind;
     try {
-      await _setUpConversationGroupOnce(conversationId);
+      await _setUpConversationGroupOnce(conversationId, made);
     } finally {
       _creatingKinds.remove(conversationId);
     }
   }
 
-  Future<void> _setUpConversationGroupOnce(String conversationId) async {
+  Future<void> _setUpConversationGroupOnce(
+    String conversationId,
+    Future<void> Function()? made,
+  ) async {
     final current = session;
     final client = api;
     final mls = _mlsCrypto;
@@ -11789,6 +11797,7 @@ class AppState extends ChangeNotifier
     }
     if (!_syncOwnerActive(current, ownerGeneration)) return;
     await mls.initializeConversation(conversationId, packages);
+    await made?.call();
     // The creator's leaf key was made with the group.
     await _noteSelfUpdate(
       current,

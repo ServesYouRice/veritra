@@ -2464,6 +2464,11 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String chatHoldTrustBodyAbsent(String name) {
+    return 'Уређај или кључ за опоравак корисника $name потписао је две различите верзије листе уређаја, а апликација не може да зна која је права. Замолите корисника $name да провери своје уређаје и уклони оне које не препознаје. Верујте листи тек када $name потврди уређаје на њој.';
+  }
+
+  @override
   String chatHoldTrustNewDevices(String name, int count) {
     final intl.NumberFormat countNumberFormat =
         intl.NumberFormat.decimalPattern(localeName);
@@ -2908,7 +2913,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get errorConversationApprovalHeld =>
-      'Слање је паузирано док уређаји свих у овом ћаскању не буду потврђени. Обавештење у ћаскању каже о коме је реч.';
+      'Слање у овом ћаскању је паузирано због нечијих уређаја. Обавештење у ћаскању каже чијих и зашто.';
 
   @override
   String get errorDeviceListNotApproved =>
@@ -8297,6 +8302,11 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   }
 
   @override
+  String chatHoldTrustBodyAbsent(String name) {
+    return 'Uređaj ili ključ za oporavak korisnika $name potpisao je dve različite verzije liste uređaja, a aplikacija ne može da zna koja je prava. Zamolite korisnika $name da proveri svoje uređaje i ukloni one koje ne prepoznaje. Verujte listi tek kada $name potvrdi uređaje na njoj.';
+  }
+
+  @override
   String chatHoldTrustNewDevices(String name, int count) {
     final intl.NumberFormat countNumberFormat =
         intl.NumberFormat.decimalPattern(localeName);
@@ -8744,7 +8754,7 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get errorConversationApprovalHeld =>
-      'Slanje je pauzirano dok uređaji svih u ovom ćaskanju ne budu potvrđeni. Obaveštenje u ćaskanju kaže o kome je reč.';
+      'Slanje u ovom ćaskanju je pauzirano zbog nečijih uređaja. Obaveštenje u ćaskanju kaže čijih i zašto.';
 
   @override
   String get errorDeviceListNotApproved =>

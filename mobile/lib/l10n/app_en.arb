@@ -882,6 +882,8 @@
   "@chatHoldTrustTitle": {"placeholders": {"name": {"type": "String", "example": "Ana"}}},
   "chatHoldTrustBody": "One of {name}'s devices, or their recovery key, signed two different versions of their device list. Ask {name} to check their devices and remove any they don't recognise. Matching safety numbers show that you both see the same devices in this chat, but not which version is real. Trust the list only after {name} confirms the devices in this chat are theirs.",
   "@chatHoldTrustBody": {"placeholders": {"name": {"type": "String", "example": "Ana"}}},
+  "chatHoldTrustBodyAbsent": "One of {name}'s devices, or their recovery key, signed two different versions of their device list, and the app can't tell which one is real. Ask {name} to check their devices and remove any they don't recognise. Trust the list only after {name} confirms the devices on it are theirs.",
+  "@chatHoldTrustBodyAbsent": {"placeholders": {"name": {"type": "String", "example": "Ana"}}},
   "chatHoldTrustNewDevices": "Devices that weren't on {name}'s list before it changed: {count}. Trusting the list approves them, and they can be added to your chats.",
   "@chatHoldTrustNewDevices": {"placeholders": {"name": {"type": "String", "example": "Ana"}, "count": {"type": "int", "format": "decimalPattern"}}},
   "chatHoldTrustRecoveryKey": "This version also changes {name}'s recovery key. Whoever holds that key can replace all of {name}'s devices.",
@@ -1016,7 +1018,7 @@
   "errorUnexpectedResponse": "The server returned an unexpected response.",
 
   "errorConversationPaused": "Sending is paused in this conversation.",
-  "errorConversationApprovalHeld": "Sending is paused until everyone's devices in this chat are confirmed. The notice in the chat says who it's about.",
+  "errorConversationApprovalHeld": "Sending in this chat is paused because of someone's devices. The notice in the chat says whose and why.",
   "errorDeviceListNotApproved": "That device isn't on its owner's approved list yet. It will be added once it is.",
   "errorDeviceListsUnchecked": "Couldn't check {name}'s devices. Check your connection and try again.",
   "@errorDeviceListsUnchecked": {"placeholders": {"name": {"type": "String", "example": "Ana"}}},
