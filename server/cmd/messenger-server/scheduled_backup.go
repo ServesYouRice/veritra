@@ -80,6 +80,9 @@ type scheduledBackupOptions struct {
 	// (PRIVATE_MESSENGER_BACKUP_OFFSITE=off). Without it, a run with no
 	// off-host directory after an off-host copy once succeeded fails.
 	OffsiteOff bool
+	// OffsiteErr is a wrong off-host setting. It costs the run its off-host
+	// step, never the local backup that comes first.
+	OffsiteErr error
 	Keep       int
 	Now        func() time.Time
 }
@@ -95,11 +98,12 @@ func scheduledBackupOptionsFromEnv(cfg config.Config) (scheduledBackupOptions, e
 	case "":
 	case "off":
 		if options.OffsiteDir != "" {
-			return options, errors.New("PRIVATE_MESSENGER_BACKUP_OFFSITE=off and PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR are both set; choose one")
+			options.OffsiteErr = errors.New("PRIVATE_MESSENGER_BACKUP_OFFSITE=off and PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR are both set; choose one")
+		} else {
+			options.OffsiteOff = true
 		}
-		options.OffsiteOff = true
 	default:
-		return options, errors.New("PRIVATE_MESSENGER_BACKUP_OFFSITE takes only the value off")
+		options.OffsiteErr = errors.New("PRIVATE_MESSENGER_BACKUP_OFFSITE takes only the value off, in lower case")
 	}
 	if value := strings.TrimSpace(os.Getenv("PRIVATE_MESSENGER_BACKUP_KEEP")); value != "" {
 		keep, err := strconv.Atoi(value)
@@ -156,6 +160,9 @@ func scheduledBackup(ctx context.Context, cfg config.Config, options scheduledBa
 		(!options.OffsiteOff && (previous.OffsiteConfigured || previous.LastOffsiteSuccessAt != nil))
 	if err := backupstatus.RecordLocalSuccess(cfg.DataDir, expectOffsite, options.Now()); err != nil {
 		return failAfterBackup(backupstatus.StepVerify, err)
+	}
+	if options.OffsiteErr != nil {
+		return failAfterBackup(backupstatus.StepOffsite, options.OffsiteErr)
 	}
 	if expectOffsite && options.OffsiteDir == "" {
 		return failAfterBackup(backupstatus.StepOffsite, errors.New("earlier runs copied backups off-host, but PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR is not set; set it again, or set PRIVATE_MESSENGER_BACKUP_OFFSITE=off to stop the off-host copy"))

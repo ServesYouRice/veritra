@@ -310,16 +310,58 @@ func TestScheduledBackupOptionsReadTheOffSwitch(t *testing.T) {
 	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", "")
 	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE", "off")
 	options, err := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir()))
-	if err != nil || !options.OffsiteOff {
+	if err != nil || !options.OffsiteOff || options.OffsiteErr != nil {
 		t.Fatalf("options=%#v err=%v", options, err)
 	}
 	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", "/offsite")
-	if _, err := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir())); err == nil {
-		t.Fatal("an off-host directory together with the off switch was accepted")
+	if options, err := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir())); err != nil || options.OffsiteErr == nil || options.OffsiteOff {
+		t.Fatalf("an off-host directory together with the off switch was accepted: options=%#v err=%v", options, err)
 	}
 	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", "")
 	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE", "maybe")
-	if _, err := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir())); err == nil {
-		t.Fatal("an unknown off switch value was accepted")
+	if options, err := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir())); err != nil || options.OffsiteErr == nil || options.OffsiteOff {
+		t.Fatalf("an unknown off switch value was accepted: options=%#v err=%v", options, err)
+	}
+}
+
+// A wrong off-host setting costs the off-host copy, never the local backup:
+// the run makes and verifies that one, then fails at the off-host step where
+// the status and the alerts see it, and touches nothing off-host.
+func TestScheduledBackupWithAWrongOffSettingStillBacksUpLocally(t *testing.T) {
+	for name, tc := range map[string]struct {
+		value   string
+		withDir bool
+	}{
+		"off with the directory still set": {"off", true},
+		"capitals":                         {"OFF", false},
+		"capitals with the directory set":  {"OFF", true},
+		"unknown value":                    {"no", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := seedInstance(t, "live")
+			offsite := mountedOffsite(t)
+			t.Setenv("PRIVATE_MESSENGER_BACKUP_KEEP", "")
+			t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE", tc.value)
+			t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", "")
+			if tc.withDir {
+				t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", offsite)
+			}
+			var output bytes.Buffer
+			err := run([]string{"scheduled-backup", "-data-dir", source.DataDir}, &output, &output)
+			if err == nil || !strings.Contains(err.Error(), "PRIVATE_MESSENGER_BACKUP_OFFSITE") {
+				t.Fatalf("err=%v output=%q", err, output.String())
+			}
+			if local := scheduledBackups(t, filepath.Join(source.DataDir, "backups")); len(local) != 1 {
+				t.Fatalf("local backups=%v, want the one of this run", local)
+			}
+			status, _ := backupstatus.Read(source.DataDir)
+			if status.LastLocalSuccessAt == nil || !status.LastDrillPassed || status.LastSuccessAt != nil ||
+				status.LastFailureStep != backupstatus.StepOffsite || status.ConsecutiveFailures != 1 || status.OffsiteConfigured != tc.withDir {
+				t.Fatalf("status=%#v", status)
+			}
+			if left := offsiteEntries(t, offsite); len(left) != 0 {
+				t.Fatalf("off-host directory holds %v", left)
+			}
+		})
 	}
 }

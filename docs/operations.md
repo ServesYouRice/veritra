@@ -1427,7 +1427,8 @@ run has had the variable, a run without it fails at the off-host step and the
 off-host alert stays on, so a cron entry or manual run that lost the setting
 is not mistaken for a choice. To stop copying off-host on purpose, unset the
 variable and set `PRIVATE_MESSENGER_BACKUP_OFFSITE=off`; the run then prints
-`off-host copy: OFF`. Compose sets the variable when
+`off-host copy: OFF`. `off` with the directory still set, or any other value,
+fails the run at the off-host step, after its local backup. Compose sets the variable when
 `PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH` names the host directory, and passes
 `PRIVATE_MESSENGER_BACKUP_OFFSITE` on. Run the
 job daily with `deploy/systemd/private-messenger-backup.timer`, or with
