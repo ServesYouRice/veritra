@@ -132,7 +132,7 @@ func scheduledBackup(ctx context.Context, cfg config.Config, options scheduledBa
 	// failure keeps its own step; a prune error is joined to it. The
 	// off-host directory is left alone when the copy there failed.
 	failAfterBackup := func(step string, err error) error {
-		if pruneErr := pruneBackups(options.LocalDir, options.Keep); pruneErr != nil {
+		if pruneErr := pruneBackups(options.LocalDir, options.Keep, name, options.Now()); pruneErr != nil {
 			err = errors.Join(err, fmt.Errorf("prune local backups: %w", pruneErr))
 		}
 		return fail(step, err)
@@ -178,17 +178,19 @@ func scheduledBackup(ctx context.Context, cfg config.Config, options scheduledBa
 			return failAfterBackup(backupstatus.StepOffsite, err)
 		}
 	}
-	if err := pruneBackups(options.LocalDir, options.Keep); err != nil {
-		return fail(backupstatus.StepPrune, err)
-	}
+	// A place that cannot be pruned does not stop the other one, which would
+	// otherwise grow with every run until the first is settled.
+	pruneErr := pruneBackups(options.LocalDir, options.Keep, name, options.Now())
 	if options.OffsiteDir != "" {
 		// The storage may have gone away since the copy.
-		if err := requireOffsiteMount(cfg, options.OffsiteDir); err != nil {
-			return fail(backupstatus.StepPrune, err)
+		err := requireOffsiteMount(cfg, options.OffsiteDir)
+		if err == nil {
+			err = pruneBackups(options.OffsiteDir, options.Keep, name, options.Now())
 		}
-		if err := pruneBackups(options.OffsiteDir, options.Keep); err != nil {
-			return fail(backupstatus.StepPrune, err)
-		}
+		pruneErr = errors.Join(pruneErr, err)
+	}
+	if pruneErr != nil {
+		return fail(backupstatus.StepPrune, pruneErr)
 	}
 	if err := backupstatus.RecordSuccess(cfg.DataDir, options.Now()); err != nil {
 		return err
@@ -342,7 +344,13 @@ func copyBackupOffsite(source, destination string) error {
 // pruneBackups keeps the newest keep backups in dir. Only directories named
 // like a scheduled backup that hold a valid manifest are candidates; nothing
 // else in dir is ever removed.
-func pruneBackups(dir string, keep int) error {
+//
+// own is the name of the calling run's backup. Only older ones are removed,
+// so a run never deletes its own backup or one that finished after it. Any
+// other backup dated after now comes from a wrong clock, and its name does not
+// say how old it is: it is neither counted nor removed, and the prune reports
+// it after it is done with the rest.
+func pruneBackups(dir string, keep int, own string, now time.Time) error {
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
 		return nil
@@ -350,26 +358,35 @@ func pruneBackups(dir string, keep int) error {
 	if err != nil {
 		return err
 	}
-	var names []string
+	var names, future []string
 	for _, entry := range entries {
 		name := entry.Name()
 		if !entry.IsDir() || !strings.HasPrefix(name, backupNamePrefix) {
 			continue
 		}
-		if _, err := time.Parse("20060102T150405Z", strings.TrimPrefix(name, backupNamePrefix)); err != nil {
+		dated, err := time.Parse("20060102T150405Z", strings.TrimPrefix(name, backupNamePrefix))
+		if err != nil {
 			continue
 		}
 		if _, err := readAndValidateBackupManifest(filepath.Join(dir, name)); err != nil {
 			continue
 		}
-		names = append(names, name)
+		if dated.After(now) && name != own {
+			future = append(future, name)
+		} else {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
-	for len(names) > keep {
+	sort.Strings(future)
+	for len(names) > keep && names[0] < own {
 		if err := os.RemoveAll(filepath.Join(dir, names[0])); err != nil {
 			return err
 		}
 		names = names[1:]
+	}
+	if len(future) > 0 {
+		return fmt.Errorf("backups in %s are dated in the future (%s), so this host's clock was wrong when they were made or is wrong now; check the clock, then move or delete them", dir, strings.Join(future, ", "))
 	}
 	return nil
 }

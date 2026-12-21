@@ -1411,7 +1411,10 @@ How a provider's refusal is treated:
    storage is mounted there, copies the backup to it, verifies every file
    there against the manifest, and only then publishes it under its name;
 4. keeps the newest `PRIVATE_MESSENGER_BACKUP_KEEP` (default 7) scheduled
-   backups in each place. Nothing else in those directories is removed.
+   backups in each place. Nothing else in those directories is removed. A
+   backup dated in the future comes from a wrong clock: it is neither counted
+   nor removed, and every run fails at the prune step and names it, with its
+   own backup kept, until you move or delete it.
 
 The off-host directory is a mount from separately controlled storage (NFS,
 SMB, an rclone or restic mount). Its credentials live in that mount's own
