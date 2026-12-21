@@ -267,9 +267,10 @@ func TestDoctorReportsBackupsByPlace(t *testing.T) {
 // (second review A2). Only PRIVATE_MESSENGER_BACKUP_OFFSITE=off turns it off.
 func TestScheduledBackupWithoutItsOffsiteDirectoryKeepsTheAlertOn(t *testing.T) {
 	source := seedInstance(t, "live")
+	offsite := mountedOffsite(t)
 	clock := time.Date(2026, 12, 20, 3, 15, 0, 0, time.UTC)
 	options := scheduledBackupOptions{
-		LocalDir: filepath.Join(source.DataDir, "backups"), OffsiteDir: mountedOffsite(t), Keep: 2,
+		LocalDir: filepath.Join(source.DataDir, "backups"), OffsiteDir: offsite, Keep: 2,
 		Now: func() time.Time { return clock },
 	}
 	if err := scheduledBackup(context.Background(), source, options, &bytes.Buffer{}); err != nil {
@@ -303,6 +304,31 @@ func TestScheduledBackupWithoutItsOffsiteDirectoryKeepsTheAlertOn(t *testing.T) 
 	}
 	if !strings.Contains(output.String(), "off-host copy: OFF") {
 		t.Fatalf("output=%q", output.String())
+	}
+
+	// "off" is gone again but the directory is not back: a copy once reached
+	// the off-host storage, so this is a lost setting and the alert returns.
+	off := clock
+	clock = clock.Add(time.Hour)
+	options.OffsiteOff = false
+	if err := scheduledBackup(context.Background(), source, options, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR is not set") {
+		t.Fatalf("a run after the off switch was removed: err=%v", err)
+	}
+	status, _ = backupstatus.Read(source.DataDir)
+	if !status.OffsiteConfigured || status.ConsecutiveFailures != 1 || status.LastFailureStep != backupstatus.StepOffsite ||
+		!status.LastSuccessAt.Equal(off) || !status.LastOffsiteSuccessAt.Equal(copied) || !status.LastLocalSuccessAt.Equal(clock) {
+		t.Fatalf("status after the off switch was removed: %#v", status)
+	}
+
+	// The directory is back too: the copy is made and the failures end.
+	clock = clock.Add(time.Hour)
+	options.OffsiteDir = offsite
+	if err := scheduledBackup(context.Background(), source, options, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	status, _ = backupstatus.Read(source.DataDir)
+	if !status.OffsiteConfigured || status.ConsecutiveFailures != 0 || !status.LastOffsiteSuccessAt.Equal(clock) {
+		t.Fatalf("status after the off-host directory came back: %#v", status)
 	}
 }
 
