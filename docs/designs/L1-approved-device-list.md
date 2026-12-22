@@ -588,6 +588,60 @@ Two devices of one account may sign version n+1 at once. The server keeps
 one row per `(account, version)`, so the second gets 409, refreshes, applies
 its change to the new head if it still makes sense, and re-signs.
 
+### After a server restore
+
+A server restored from an older backup serves an older list than the one the
+account's devices and contacts pinned. Pins never go back, so contacts add
+none of the account's devices to a new chat, and the server takes no new
+version the devices sign. The account's own devices bring the server up to
+date again (owner, 2026-12-22).
+
+**What a device keeps.** The newest 64 versions of its own account's list, as
+they were signed, in its encrypted store. Each was served by the server and
+is verified against the pin before it is kept.
+
+**When it sends.** At each foreground sync pass, device refresh and password
+entry, a device compares the server's head with its pin. It sends the
+versions after that head only when all of this holds:
+
+- the server's head is older than the pin;
+- the first version sent follows the server's head by `prev_hash`, and every
+  one passes the chain rules up to the pinned head, with no gap;
+- the device is on the pinned head itself.
+
+If the two histories disagree, it sends nothing and the conflict stays as it
+is. It signs nothing here: a server that pretends to have lost its lists only
+gets back statements it served before.
+
+**What the server takes.** `POST /account/device-list/history` with up to 64
+consecutive versions. It cannot tell an old version from one signed just now,
+so it takes nothing here that another route asks more for:
+
+| Version in the upload | The server |
+|---|---|
+| One it has | Must be the same one, else 409 `device_list_conflict`; skipped. A repeat or a second device changes nothing |
+| A gap, another past, another account's, a broken rule or signature | Refuses the whole upload |
+| Franking key (7) | Takes it |
+| Removal (3) | Takes it. A device that is signed in here again is signed out in the same transaction, which needs recent auth |
+| Addition (2) | Takes it only when the same upload removes that device again. The server has lost that device's row and its session, and only a device link makes them |
+| Recovery key (5), recovery (4), genesis (1, 6) | Stops there: the records beside the list (`rk_auth_pub`, `rk_id`, the recovery) went back too |
+
+It stores the longest run whose newest version it can stand behind: every
+listed device exists, is live and has that key, and the sending device is
+listed. With none, it answers 403 `recent_auth_required` when only the
+password was missing, else 409 `device_list_history_refused`. A device does
+not repeat a refused upload in the background until it gets a new session
+token, or a person types the password or changes the list. A 403 never makes
+the app ask for the password.
+
+**What stays open.** The server's list stays behind when a device was linked
+or the recovery key was set after the backup. The account is then closed to
+new chats and can link no device. The owner has still to decide on those.
+Meanwhile a lost device can be removed: with a list still behind, `DELETE /devices/{id}` is sent with no
+version, and the list is repaired once it is current. A device that was
+offline since before the lost versions and signs one of its own on the
+restored head makes a real fork; nothing is sent then either.
+
 ## Server
 
 **Migration** (next free at landing):
@@ -605,6 +659,7 @@ its change to the new head if it still makes sense, and re-signs.
 | `GET /api/v1/accounts/{id}/device-list?after=N` | `withAuth` | Statements after version N, at most 64, with `head_version` and `more`. Readers: the account itself, or an account that shares a conversation with it. Any other request gets the same 404 as an unknown account |
 | `POST /api/v1/device-lists/query` | `withAuth` | The same, for up to 100 `{account_id, after}` items, at most 256 statements per answer, `more` per item |
 | `POST /api/v1/account/device-list` | `withAuth` | Change 6 (with recent auth), change 3 repair, change 4 recovery, under the rules above |
+| `POST /api/v1/account/device-list/history` | `withAuth` | Versions a restored server lost ([After a server restore](#after-a-server-restore)) |
 | Setup, register, both link approvals, device revoke, RK `PUT` | as today | Gain a required `device_list` field, inserted in the route's own transaction |
 
 **Checks on every upload:**

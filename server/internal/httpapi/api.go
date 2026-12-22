@@ -615,6 +615,10 @@ func handleStorageError(w http.ResponseWriter, err error) {
 	case errors.Is(err, storage.ErrDeviceListConflict):
 		head, _ := storage.DeviceListConflictHead(err)
 		writeJSON(w, http.StatusConflict, map[string]interface{}{"error": "device_list_conflict", "head_version": head})
+	case errors.Is(err, storage.ErrDeviceListHistoryNeedsAuth):
+		writeError(w, http.StatusForbidden, "recent_auth_required")
+	case errors.Is(err, storage.ErrDeviceListHistoryRefused):
+		writeError(w, http.StatusConflict, "device_list_history_refused")
 	case storage.IsServiceAccountNotAllowed(err):
 		writeError(w, http.StatusForbidden, "service_account_not_allowed")
 	case errors.Is(err, storage.ErrNotMember), errors.Is(err, storage.ErrForbidden):

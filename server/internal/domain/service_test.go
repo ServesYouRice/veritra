@@ -65,6 +65,7 @@ func TestAuthorizeRouteIsDenyByDefaultForServicePrincipals(t *testing.T) {
 		{"DELETE", "/api/v1/conversations/conv_1/members/me", false, false},
 		{"POST", "/api/v1/invites", false, false},
 		{"DELETE", "/api/v1/devices/dev_1", false, false},
+		{"POST", "/api/v1/account/device-list/history", false, false},
 		{"GET", "/api/v1/admin/accounts", false, false},
 		{"POST", "/api/v1/attachments", false, false},
 		{"POST", "/api/v1/auth/reauth", false, false},

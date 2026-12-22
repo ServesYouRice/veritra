@@ -15,6 +15,7 @@ import (
 
 	"private-messenger/server/internal/app"
 	"private-messenger/server/internal/auth"
+	"private-messenger/server/internal/devicesig"
 	"private-messenger/server/internal/mlswire/mlswiretest"
 	"private-messenger/server/internal/storage"
 )
@@ -38,6 +39,7 @@ type v3APIFixture struct {
 	claimToken, deviceSecret, sessionToken string
 	claimResponse                          []byte
 	recipientDeviceID                      string
+	recipientKey                           devicesig.Signer
 }
 
 func newV3APIFixture(t *testing.T) *v3APIFixture {
@@ -86,7 +88,7 @@ func newV3APIFixtureOn(t *testing.T, application *app.App, handler http.Handler,
 	}
 	private := newTestDeviceSigner(t)
 	public := private.PublicKey()
-	f.recipientDeviceID = reservation.DeviceID
+	f.recipientDeviceID, f.recipientKey = reservation.DeviceID, private
 	f.claimToken, _, err = auth.NewToken()
 	if err != nil {
 		t.Fatal(err)

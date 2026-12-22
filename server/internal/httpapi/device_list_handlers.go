@@ -24,6 +24,7 @@ func (a *API) registerDeviceListRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/accounts/{id}/device-list", a.withAuth(a.getDeviceList))
 	mux.HandleFunc("POST /api/v1/device-lists/query", a.withAuth(a.queryDeviceLists))
 	mux.HandleFunc("POST /api/v1/account/device-list", a.withAuth(a.publishDeviceList))
+	mux.HandleFunc("POST /api/v1/account/device-list/history", a.withAuth(a.restoreDeviceListHistory))
 }
 
 // checkDeviceListField screens a statement a route accepts before the store
@@ -218,5 +219,34 @@ func (a *API) publishDeviceList(w http.ResponseWriter, r *http.Request, principa
 	// Change 4: the recovered device is now on the head, so peers' group
 	// coordinators can add it (D96, as for a link approval).
 	a.publishMemberLinkNotices(r.Context(), notices)
+	writeJSON(w, http.StatusOK, map[string]uint64{"version": result.Version})
+}
+
+// restoreDeviceListHistory takes versions of the caller's own list that this
+// server lost when it was restored from an older backup: at most 64,
+// consecutive, oldest first, as they were signed. The answer names the head
+// after the upload, which is older than the last version sent when the server
+// could keep only the first part. Without recent auth, a version that takes a
+// device off the list which is still signed in here is not stored.
+func (a *API) restoreDeviceListHistory(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
+	var req struct {
+		DeviceLists [][]byte `json:"device_lists"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if len(req.DeviceLists) == 0 {
+		writeError(w, http.StatusBadRequest, "device_list_required")
+		return
+	}
+	result, err := a.Store.RestoreDeviceListHistory(r.Context(), principal.AccountID, principal.DeviceID, req.DeviceLists, recentlyAuthenticated(principal))
+	if err != nil {
+		handleStorageError(w, err)
+		return
+	}
+	for _, revoked := range result.Revoked {
+		a.announceDeviceRevoked(r, principal.AccountID, revoked.DeviceID, revoked.DeviceRevocation)
+	}
+	a.publishDeviceListEvent(r, principal.AccountID, result.List, result.Change)
 	writeJSON(w, http.StatusOK, map[string]uint64{"version": result.Version})
 }

@@ -1061,11 +1061,18 @@ func (a *API) revokeDevice(w http.ResponseWriter, r *http.Request, principal dom
 		handleStorageError(w, err)
 		return
 	}
-	payload := map[string]string{"device_id": deviceID}
-	a.publishCommittedEvent(r.Context(), []string{principal.AccountID}, realtime.Event{Version: "v1", Type: "device.revoked", ID: revoked.EventID, Payload: payload, CreatedAt: time.Now().UTC()})
-	a.publishDeviceListEvent(r, principal.AccountID, revoked.DeviceList, devicelist.ChangeRemove)
-	a.publishRevocationsPending(r.Context(), principal.AccountID, deviceID, revoked.MLSRevocations)
-	a.Hub.DisconnectDevice(principal.AccountID, deviceID)
-	a.recordAuditEvent(r.Context(), &principal.AccountID, "device.revoked", map[string]string{"device_id": deviceID})
+	a.announceDeviceRevoked(r, principal.AccountID, deviceID, revoked)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// announceDeviceRevoked publishes live what a committed revocation of one of
+// the account's own devices wrote, ends the device's connections and records
+// it.
+func (a *API) announceDeviceRevoked(r *http.Request, accountID, deviceID string, revoked storage.DeviceRevocation) {
+	payload := map[string]string{"device_id": deviceID}
+	a.publishCommittedEvent(r.Context(), []string{accountID}, realtime.Event{Version: "v1", Type: "device.revoked", ID: revoked.EventID, Payload: payload, CreatedAt: time.Now().UTC()})
+	a.publishDeviceListEvent(r, accountID, revoked.DeviceList, devicelist.ChangeRemove)
+	a.publishRevocationsPending(r.Context(), accountID, deviceID, revoked.MLSRevocations)
+	a.Hub.DisconnectDevice(accountID, deviceID)
+	a.recordAuditEvent(r.Context(), &accountID, "device.revoked", map[string]string{"device_id": deviceID})
 }

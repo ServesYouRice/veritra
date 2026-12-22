@@ -157,7 +157,9 @@ gates below). No setting, no new dependency.
   (up to 100 `{account_id, after}` items, at most 256 statements in the
   answer, `more` and `found` per item) and `POST /api/v1/account/device-list`
   (migration genesis with recent auth, repair removal of already revoked
-  devices, recovery version). Readers are the account itself and accounts that
+  devices, recovery version). `POST /api/v1/account/device-list/history`
+  takes versions a restored server lost from the account's own devices (at
+  most 64; see [Restore safety](#restore-safety)). Readers are the account itself and accounts that
   share a conversation with it; any other request, and an unknown account,
   get the same 404 (`found: false` in a batch).
 - **New field.** Setup, register, both device-link approvals, device revoke
@@ -1425,6 +1427,18 @@ restore of one blocks recovery of the other until it is settled. A migration app
 transaction; a failing migration leaves the database as it was. Rolling back
 across an incompatible migration means restoring the matching backup, never a
 hand-written down migration.
+
+**Device lists after a restore.** The restored server holds the approved-device
+lists of the backup. Accounts whose list changed since are closed to new chats
+until the server has their newest list again. Their apps send it by
+themselves at the next start or sync; you do nothing. Two cases need a person:
+
+| Changed after the backup | What happens |
+|---|---|
+| A device was removed | It is signed in again. The removal comes back once the person signs in or types the password on another device. Ask people to check their device list after a restore |
+| A device was linked, or the recovery key was set | The server cannot take the newer list. The account stays closed to new chats and can link no device; there is no repair for this yet. Its existing chats go on, and removing a lost device still works |
+
+`device_list_history_refused` (409) in an app's answer is the second case.
 
 ## Off-host restore drill
 

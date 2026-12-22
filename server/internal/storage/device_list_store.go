@@ -201,10 +201,11 @@ func insertDeviceListTx(ctx context.Context, tx *sql.Tx, accountID string, raw [
 	if err != nil {
 		return DeviceListResult{}, err
 	}
-	history, err := deviceListHistoryTx(ctx, tx, accountID)
+	seen, err := deviceListHistoryTx(ctx, tx, accountID)
 	if err != nil {
 		return DeviceListResult{}, err
 	}
+	history := seen.history(nil)
 	if head != nil {
 		history.Head = &head.statement
 	}
@@ -240,21 +241,10 @@ func insertDeviceListTx(ctx context.Context, tx *sql.Tx, accountID string, raw [
 	if rule.Removed != nil && !sameIDSet(removed, rule.Removed) {
 		return DeviceListResult{}, ErrInvalidDeviceList
 	}
-	// Every listed device exists in the account, is not revoked and has the
-	// same signing key.
-	for _, entry := range body.Entries {
-		var key []byte
-		var live bool
-		err := tx.QueryRowContext(ctx, `SELECT signing_key, revoked_at IS NULL FROM devices WHERE id = ? AND account_id = ?`, entry.DeviceID, accountID).Scan(&key, &live)
-		if errors.Is(err, sql.ErrNoRows) {
-			return DeviceListResult{}, ErrInvalidDeviceList
-		}
-		if err != nil {
-			return DeviceListResult{}, err
-		}
-		if !live || !bytes.Equal(key, entry.SigningKey) {
-			return DeviceListResult{}, ErrInvalidDeviceList
-		}
+	if live, err := listedDevicesLiveTx(ctx, tx, accountID, body.Entries); err != nil {
+		return DeviceListResult{}, err
+	} else if !live {
+		return DeviceListResult{}, ErrInvalidDeviceList
 	}
 	if rule.RemovedRevoked {
 		for _, deviceID := range removed {
@@ -272,27 +262,8 @@ func insertDeviceListTx(ctx context.Context, tx *sql.Tx, accountID string, raw [
 			}
 		}
 	}
-	var signer interface{}
-	if next.SignerKind == devicelist.SignerDevice {
-		signer = next.SignerDeviceID
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO device_list_versions(account_id, version, list_hash, statement, change, signer_device_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)`,
-		accountID, int64(body.Version), next.Hash(), next.Raw, int(body.Change), signer, now); err != nil {
-		if strings.Contains(err.Error(), "constraint failed") {
-			// Lost a race for this version: the head moved.
-			return DeviceListResult{}, DeviceListConflictError{HeadVersion: body.Version}
-		}
+	if err := writeDeviceListVersionTx(ctx, tx, accountID, prevBody, next, now); err != nil {
 		return DeviceListResult{}, err
-	}
-	for _, deviceID := range removed {
-		if _, err := tx.ExecContext(ctx, `UPDATE device_list_devices SET removed_version = ? WHERE account_id = ? AND device_id = ? AND removed_version IS NULL`, int64(body.Version), accountID, deviceID); err != nil {
-			return DeviceListResult{}, err
-		}
-	}
-	for _, entry := range added {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO device_list_devices(account_id, device_id, signing_key, added_version) VALUES(?, ?, ?, ?)`, accountID, entry.DeviceID, entry.SigningKey, int64(body.Version)); err != nil {
-			return DeviceListResult{}, err
-		}
 	}
 	eventID, err := insertSyncEvent(ctx, tx, DeviceListEventType, &accountID, "", map[string]uint64{"version": body.Version}, now)
 	if err != nil {
@@ -301,14 +272,95 @@ func insertDeviceListTx(ctx context.Context, tx *sql.Tx, accountID string, raw [
 	return DeviceListResult{Version: body.Version, EventID: eventID}, nil
 }
 
+// listedDevicesLiveTx reports whether every listed device exists in the
+// account, is not revoked and has the same signing key.
+func listedDevicesLiveTx(ctx context.Context, tx *sql.Tx, accountID string, entries []devicelist.Entry) (bool, error) {
+	for _, entry := range entries {
+		var key []byte
+		var live bool
+		err := tx.QueryRowContext(ctx, `SELECT signing_key, revoked_at IS NULL FROM devices WHERE id = ? AND account_id = ?`, entry.DeviceID, accountID).Scan(&key, &live)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if !live || !bytes.Equal(key, entry.SigningKey) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// writeDeviceListVersionTx stores one checked version and the rows derived
+// from it. prevBody is the version before it, empty for the first.
+func writeDeviceListVersionTx(ctx context.Context, tx *sql.Tx, accountID string, prevBody devicelist.Body, next devicelist.Statement, now string) error {
+	body := next.Body
+	var signer interface{}
+	if next.SignerKind == devicelist.SignerDevice {
+		signer = next.SignerDeviceID
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO device_list_versions(account_id, version, list_hash, statement, change, signer_device_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		accountID, int64(body.Version), next.Hash(), next.Raw, int(body.Change), signer, now); err != nil {
+		if strings.Contains(err.Error(), "constraint failed") {
+			// Lost a race for this version: the head moved.
+			return DeviceListConflictError{HeadVersion: body.Version}
+		}
+		return err
+	}
+	for _, deviceID := range devicelist.Removed(prevBody, body) {
+		if _, err := tx.ExecContext(ctx, `UPDATE device_list_devices SET removed_version = ? WHERE account_id = ? AND device_id = ? AND removed_version IS NULL`, int64(body.Version), accountID, deviceID); err != nil {
+			return err
+		}
+	}
+	for _, entry := range devicelist.Added(prevBody, body) {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO device_list_devices(account_id, device_id, signing_key, added_version) VALUES(?, ?, ?, ?)`, accountID, entry.DeviceID, entry.SigningKey, int64(body.Version)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// deviceListSeen is every device id and signing key the chain ever listed, and
+// the device each franking key belongs to.
+type deviceListSeen struct {
+	devices     map[string]bool
+	keys        map[string]bool
+	frankOwners map[string]string
+}
+
+// history is what CheckStep compares the version after head with.
+func (s deviceListSeen) history(head *devicelist.Statement) devicelist.History {
+	return devicelist.History{
+		Head:       head,
+		SeenDevice: func(deviceID string) bool { return s.devices[deviceID] },
+		SeenKey:    func(key []byte) bool { return s.keys[string(key)] },
+		SeenFrankKeyElsewhere: func(key []byte, deviceID string) bool {
+			owner, seen := s.frankOwners[string(key)]
+			return seen && owner != deviceID
+		},
+	}
+}
+
+// add counts a checked version in.
+func (s deviceListSeen) add(body devicelist.Body) {
+	for _, entry := range body.Entries {
+		s.devices[entry.DeviceID] = true
+		s.keys[string(entry.SigningKey)] = true
+	}
+	for _, frank := range body.FrankKeys {
+		s.frankOwners[string(frank.Key)] = frank.DeviceID
+	}
+}
+
 // deviceListHistoryTx loads every pair the chain ever listed, for the
 // no-return and one-key-one-device rules.
 func deviceListHistoryTx(ctx context.Context, q interface {
 	QueryContext(context.Context, string, ...interface{}) (*sql.Rows, error)
-}, accountID string) (devicelist.History, error) {
+}, accountID string) (deviceListSeen, error) {
 	rows, err := q.QueryContext(ctx, `SELECT device_id, signing_key FROM device_list_devices WHERE account_id = ?`, accountID)
 	if err != nil {
-		return devicelist.History{}, err
+		return deviceListSeen{}, err
 	}
 	defer rows.Close()
 	devices := map[string]bool{}
@@ -317,13 +369,13 @@ func deviceListHistoryTx(ctx context.Context, q interface {
 		var deviceID string
 		var key []byte
 		if err := rows.Scan(&deviceID, &key); err != nil {
-			return devicelist.History{}, err
+			return deviceListSeen{}, err
 		}
 		devices[deviceID] = true
 		keys[string(key)] = true
 	}
 	if err := rows.Err(); err != nil {
-		return devicelist.History{}, err
+		return deviceListSeen{}, err
 	}
 	// Franking keys (L2-3) are not in device_list_devices: read them from the
 	// stored versions (at most the chain's statements, each parsed before it
@@ -331,33 +383,26 @@ func deviceListHistoryTx(ctx context.Context, q interface {
 	frankOwners := map[string]string{}
 	versions, err := q.QueryContext(ctx, `SELECT statement FROM device_list_versions WHERE account_id = ?`, accountID)
 	if err != nil {
-		return devicelist.History{}, err
+		return deviceListSeen{}, err
 	}
 	defer versions.Close()
 	for versions.Next() {
 		var raw []byte
 		if err := versions.Scan(&raw); err != nil {
-			return devicelist.History{}, err
+			return deviceListSeen{}, err
 		}
 		parsed, err := devicelist.Parse(raw)
 		if err != nil {
-			return devicelist.History{}, fmt.Errorf("stored device list for %s does not parse: %w", accountID, err)
+			return deviceListSeen{}, fmt.Errorf("stored device list for %s does not parse: %w", accountID, err)
 		}
 		for _, frank := range parsed.Body.FrankKeys {
 			frankOwners[string(frank.Key)] = frank.DeviceID
 		}
 	}
 	if err := versions.Err(); err != nil {
-		return devicelist.History{}, err
+		return deviceListSeen{}, err
 	}
-	return devicelist.History{
-		SeenDevice: func(deviceID string) bool { return devices[deviceID] },
-		SeenKey:    func(key []byte) bool { return keys[string(key)] },
-		SeenFrankKeyElsewhere: func(key []byte, deviceID string) bool {
-			owner, seen := frankOwners[string(key)]
-			return seen && owner != deviceID
-		},
-	}, nil
+	return deviceListSeen{devices: devices, keys: keys, frankOwners: frankOwners}, nil
 }
 
 func sameEntrySet(got, want []devicelist.Entry) bool {
