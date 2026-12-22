@@ -293,7 +293,7 @@ abstract interface class NewConversationCryptoService {
   /// Only a DM group still at its first epoch goes: nobody else was ever in
   /// it and nothing was sent in it. False, with nothing changed, for any
   /// other. [added] is whether the server said the other device added this
-  /// one.
+  /// one: a Welcome of it that this device kept is then joined at once.
   Future<bool> abandonNewConversation(
     PendingMlsMessage item, {
     required bool added,

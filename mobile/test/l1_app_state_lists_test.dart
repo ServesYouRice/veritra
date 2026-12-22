@@ -2300,13 +2300,18 @@ void main() {
     ('a device its list does not name', 'acct_bob', 'dev_server'),
     ('another person', 'acct_mallory', 'dev_mallory'),
   ]) {
-    for (final taken in [true, false]) {
+    for (final first in ['taken', 'refused', 'empty']) {
       test(
           'check A: an invitation by $who does not cost this device its own '
-          'group (${taken ? 'first commit under way' : 'nobody in it yet'})',
-          () async {
+          'group (${switch (first) {
+            'taken' => 'first commit under way',
+            'refused' => 'first commit refused later',
+            _ => 'nobody in it yet',
+          }})', () async {
         final (:api, :state, :crypto, fork: _) = await newChatSetup();
-        if (!taken) api.usedUp.add('dev_bob');
+        final underWay = first != 'empty';
+        if (!underWay) api.usedUp.add('dev_bob');
+        if (first == 'refused') api.beatenWithUs = true;
         final forger = bindings.createDevice(account, device);
         addTearDown(forger.close);
         if (account == 'acct_mallory') {
@@ -2328,12 +2333,12 @@ void main() {
           api.sharedBefore.add(account);
           api.extraMembers['conv_1'] = [account];
         }
-        if (taken) api.commitGate = Completer<void>();
+        if (underWay) api.commitGate = Completer<void>();
         final started = state.startConversation(
           kind: 'dm',
           memberAccountIds: ['acct_bob'],
         );
-        if (taken) {
+        if (underWay) {
           await _until(() => api.commitWaiting);
         } else {
           await started;
@@ -2360,7 +2365,9 @@ void main() {
         expect(await crypto.localStore.loadSyncCursor(), 10);
         expect(await devicesIn(crypto), {_own});
         expect(await crypto.waitingAccounts('conv_1'), {'acct_bob'});
-        if (!taken) return;
+        // The chat works, so nothing in it says to ask to be added again.
+        expect(await crypto.localStore.loadMessages('conv_1'), isEmpty);
+        if (!underWay) return;
         api.commitGate!.complete();
         await started;
         // A sync pass may be the one sending it, and is not waited for.
@@ -2370,12 +2377,133 @@ void main() {
             i++) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
         }
+        if (first == 'refused') {
+          // Never the other person's group. One of the contact's account is
+          // what the server could always offer: joined and held, as when
+          // the refusal comes first.
+          expect(
+            await devicesIn(crypto),
+            account == 'acct_bob' ? {_own, device} : isNull,
+          );
+          expect(await crypto.refreshApprovalHold('conv_1'), isTrue);
+          expect(await crypto.waitingAccounts('conv_1'), {'acct_bob'});
+          expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+          return;
+        }
         expect(api.bundles, hasLength(1));
         expect(await devicesIn(crypto), {_own, 'dev_bob'});
         expect(api.leaves['conv_1'], {'dev_bob'});
         expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+        // Nothing of the invitation is kept once its own set-up was taken.
+        await crypto.refreshApprovalHold('conv_1');
+        expect(
+          await crypto.localStore.loadSetting(
+            NativeCryptoService.newConversationSetting('conv_1'),
+          ),
+          isEmpty,
+        );
       }, skip: skip);
     }
+  }
+
+  for (final restarted in [false, true]) {
+    test(
+        'check A: the real invitation, to a group with a device of the '
+        'contact this one has not seen approved, is kept until the refusal '
+        'and then joined under the hold'
+        '${restarted ? ', also after a restart' : ''}', () async {
+      final (:api, :state, :crypto, :fork) = await newChatSetup();
+      await loseChat(api, state);
+      // Bob links a second device just after this one read his list.
+      final two = bindings.createDevice('acct_bob', 'dev_two');
+      addTearDown(two.close);
+      final linked = bobDevice.signDeviceList(
+        DeviceListBody(
+          accountId: idBytes('acct_bob'),
+          version: 2,
+          prevHash: bindings
+              .checkDeviceListStep(
+                expectedAccountId: idBytes('acct_bob'),
+                statement: fork.genesis,
+              )
+              .listHash,
+          createdAtMs: 2,
+          change: DeviceListChange.add,
+          entries: [
+            DeviceListPair(idBytes('dev_bob'), bobDevice.signingPublicKey()),
+            DeviceListPair(idBytes('dev_two'), two.signingPublicKey()),
+          ],
+        ),
+        idBytes('dev_bob'),
+      );
+      api
+        ..commitGate = Completer<void>()
+        ..beatenWithUs = true;
+      final asked = state.finishChatSetup('conv_1');
+      await _until(() => api.commitWaiting);
+      api.others['acct_bob'] = [fork.genesis, linked];
+      api.listDown.add('acct_bob');
+      final package =
+          (await crypto.createReplenishmentKeyPackages(count: 1)).single;
+      bobDevice
+        ..createGroup('conv_1')
+        ..addMember('conv_1', two.createKeyPackage(), 'acct_bob', 'dev_two');
+      await crypto.processMlsMessage(
+        MlsMessage(
+          id: 'mls_10',
+          conversationId: 'conv_1',
+          senderAccountId: 'acct_bob',
+          senderDeviceId: 'dev_bob',
+          kind: 'welcome',
+          payload:
+              bobDevice.addMember('conv_1', package, _account, _own).welcome,
+          idempotencyKey: 'bob:10',
+          syncEventId: 10,
+          createdAt: DateTime.now().toUtc(),
+          recipientDeviceId: _own,
+        ),
+      );
+      expect(await devicesIn(crypto), {_own});
+      expect(await crypto.localStore.loadMessages('conv_1'), isEmpty);
+
+      var app = state;
+      var service = crypto;
+      if (restarted) {
+        // The app stopped before the answer came: the next one asks again.
+        api.commitGate = null;
+        service = NativeCryptoService(
+          bindings: bindings,
+          localStore: crypto.localStore,
+        );
+        app = _state(api, service);
+        addTearDown(app.dispose);
+        await app.tryRestoreSession();
+        await app.refreshConversations();
+      } else {
+        api.commitGate!.complete();
+        await asked;
+      }
+      for (var i = 0;
+          i < 200 && (await crypto.localStore.pendingMlsMessages()).isNotEmpty;
+          i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      // Joined, and held: nothing goes to the device nobody approved yet.
+      expect(await crypto.localStore.pendingMlsMessages(), isEmpty);
+      expect(await devicesIn(service), {_own, 'dev_bob', 'dev_two'});
+      expect(await service.refreshApprovalHold('conv_1'), isTrue);
+      expect(await app.sendMessageTo('conv_1', 'hello'), isFalse);
+      await app.refreshApprovalHoldSummary('conv_1');
+      expect(
+        app.approvalHoldAccounts('conv_1').single.reason,
+        isNot(ApprovalHoldReason.elsewhere),
+      );
+
+      api.listDown.clear();
+      await app.recheckApprovalHold('conv_1');
+      expect(app.approvalHoldAccounts('conv_1'), isEmpty);
+      expect(await app.sendMessageTo('conv_1', 'hello'), isTrue);
+    }, skip: skip);
   }
 
   test(

@@ -289,10 +289,14 @@ leaf is given up: the hold kept anything from being encrypted in it.
 
 Until its first commit is answered, a device cannot know whether the server
 took it and the other person is already in its group. So a Welcome replaces
-that group only when the group it brings is judged first and found to be the
-same DM: someone else is in it, and every leaf is an approved device of the
-two people. Any other Welcome, and one that cannot be opened, is passed over;
-the device keeps its group, and the chat says an invitation did not work.
+that group only when the group it brings is judged first:
+
+| The group the Welcome brings | What happens |
+| --- | --- |
+| Only approved devices of the two people, and someone else is in it | Joined; the own group goes. |
+| Only the two people, but a device is not approved (as far as this device can tell now) | The own group stays and the Welcome is kept. Joined, under the hold, once the server says `mls_epoch_conflict`; forgotten once the own group is in use. |
+| Anyone else in it | Passed over; the own group stays. |
+| It cannot be opened | The own group stays, and the chat says so (D74). |
 
 After `mls_epoch_conflict` this device is in the other group, so asking again
 only looks for its Welcome. Another try would spend the other person's key
@@ -300,10 +304,11 @@ packages for nothing.
 
 What a dishonest server can do with this is keep messages from getting
 through: refuse, withhold the Welcome, offer the wrong chat, or take two first
-commits and swap their Welcomes. It could already do that by delivering
-nothing. It cannot have a chat made again on a device that was in it, replace
-a group with one that holds a device that is not approved or another person,
-or end a hold.
+commits and swap their Welcomes. It can do that anyway by delivering nothing,
+but a swap, or a refusal of a commit it took, leaves the two people in
+different groups for good, also once the server is honest again. It cannot
+have a chat made again on a device that was in it, replace a group with one
+that holds another person, or end a hold.
 
 Tests: `check A` in `mobile/test/l1_app_state_lists_test.dart`, and
 `mobile/test/dm_repair_live_e2e_test.dart` against the real server (in
