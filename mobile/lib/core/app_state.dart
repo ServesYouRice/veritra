@@ -3061,13 +3061,23 @@ class AppState extends ChangeNotifier
       if (existing != null &&
           await _newConversations?.unfinishedNewConversation(existing.id) ==
               null) {
+        // As for any other start: what an earlier try ended in is over.
+        error = null;
         // Starting a conversation with the peer accepts them.
         await _acceptConversation(existing);
+        // One nobody set up is set up now; any other is only opened.
+        final peer = memberAccountIds.single;
+        await _repairDirectChat(
+          existing.id,
+          asked: peer,
+          name: memberNames[peer],
+        );
         selectConversation(existing.id);
         return existing;
       }
     }
     Conversation? created;
+    var alreadyThere = false;
     await _run(() async {
       final current = session;
       final client = api;
@@ -3107,6 +3117,7 @@ class AppState extends ChangeNotifier
               (conversation.createdBy != null &&
                   conversation.createdBy != current.accountId) ||
               (mls != null && await mls.groupEpoch(conversation.id) != null));
+      alreadyThere = existingDm;
       if (!existingDm) {
         // Whoever it was made with before a stop is still waited for.
         await _setUpNewConversation(
@@ -3135,7 +3146,20 @@ class AppState extends ChangeNotifier
         () => <ReceivedMessageEnvelope>[],
       );
     });
-    return error == null ? created : null;
+    final opened = error == null ? created : null;
+    if (opened != null && alreadyThere && kind == 'dm') {
+      // The server had it and the app did not list it yet: the answer to an
+      // earlier "create" may have been lost before anything was set up.
+      final peer = memberAccountIds.single;
+      if (opened.peerAccountId == null) await refreshConversations();
+      await _repairDirectChat(
+        opened.id,
+        asked: peer,
+        name: memberNames[peer],
+      );
+      await refreshApprovalHoldSummary(opened.id);
+    }
+    return opened;
   }
 
   Future<void> registerWithInvite(
@@ -10788,7 +10812,18 @@ class AppState extends ChangeNotifier
             // leaves this device in step with the group (card I51). Catch
             // up, then reconcile again: at once on a new epoch, otherwise
             // after the change's backoff.
-            await _mlsCrypto?.abandonCommitBundle(message);
+            // One exception: a DM two devices set up at once. The server
+            // has the other one's group, so this device's half, which
+            // nobody else is in, goes too and its Welcome can be joined.
+            final otherFirst = (err.serverCode == 'mls_not_in_group' ||
+                    err.serverCode == 'mls_epoch_conflict') &&
+                (await _newConversations?.abandonNewConversation(message) ??
+                    false);
+            if (otherFirst) {
+              unawaited(refreshApprovalHoldSummary(message.conversationId));
+            } else {
+              await _mlsCrypto?.abandonCommitBundle(message);
+            }
             // The retry maps belong to this session; once it ended they
             // were cleared and must stay so.
             if (!_syncOwnerActive(current, ownerGeneration)) return;
@@ -11116,13 +11151,17 @@ class AppState extends ChangeNotifier
     ApprovedDeviceDiscoveryCryptoService discovery,
     String conversationId, {
     bool creating = false,
+    Set<String>? only,
     Set<String> removing = const <String>{},
   }) async {
     final members = await client.conversationMembers(
       current.token,
       conversationId,
     );
-    final memberIds = {for (final member in members) member.accountId};
+    final memberIds = {
+      for (final member in members)
+        if (only == null || only.contains(member.accountId)) member.accountId,
+    };
     // Accounts that already hold a leaf are examined as well (the native
     // call adds them), except one this change removes from the
     // conversation: a departing account never gains a device. A device
@@ -11754,14 +11793,16 @@ class AppState extends ChangeNotifier
   /// Creates the MLS group for a new conversation and sends each member's
   /// Welcome, so the composer works as soon as the conversation opens.
   /// [made] runs once the group is stored here, before anything is sent.
+  /// With [only], no account but those is added, whoever the server lists.
   Future<void> _setUpConversationGroup(
     String conversationId, {
     String? kind,
+    Set<String>? only,
     Future<void> Function()? made,
   }) async {
     if (kind != null) _creatingKinds[conversationId] = kind;
     try {
-      await _setUpConversationGroupOnce(conversationId, made);
+      await _setUpConversationGroupOnce(conversationId, made, only);
     } finally {
       _creatingKinds.remove(conversationId);
     }
@@ -11770,6 +11811,7 @@ class AppState extends ChangeNotifier
   Future<void> _setUpConversationGroupOnce(
     String conversationId,
     Future<void> Function()? made,
+    Set<String>? only,
   ) async {
     final current = session;
     final client = api;
@@ -11784,6 +11826,7 @@ class AppState extends ChangeNotifier
         mls as ApprovedDeviceDiscoveryCryptoService,
         conversationId,
         creating: true,
+        only: only,
       );
       if (!_syncOwnerActive(current, ownerGeneration)) return;
       packages = await _claimListedDevices(

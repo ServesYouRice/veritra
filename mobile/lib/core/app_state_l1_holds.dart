@@ -11,6 +11,14 @@ part of 'app_state.dart';
 
 /// Why a conversation is held for one account's devices, most serious last.
 enum ApprovalHoldReason {
+  /// A DM nobody has set up, as far as this device can tell: nothing can be
+  /// encrypted in it until a device does ([AppStateL1Joins.finishChatSetup]).
+  notSetUp,
+
+  /// The server says another device set this DM up; this one waits to be
+  /// added by it.
+  elsewhere,
+
   /// The account's list is confirmed, but none of its devices is in the
   /// group yet (no key package, or the server kept it out).
   joining,
@@ -96,6 +104,14 @@ extension AppStateL1Holds on AppState {
     } on ConversationApprovalHeldException {
       unawaited(refreshApprovalHoldSummary(conversationId));
       rethrow;
+    } on NativeCryptoException {
+      // No group to encrypt to: say so when that is why.
+      await refreshApprovalHoldSummary(conversationId);
+      if (approvalHoldAccounts(conversationId)
+          .any((hold) => hold.reason == ApprovalHoldReason.notSetUp)) {
+        throw UserFacingException(l10n.chatHoldNotSetUp);
+      }
+      rethrow;
     }
   }
 
@@ -170,6 +186,10 @@ extension AppStateL1Holds on AppState {
     // A chat made here that still waits for someone it was made with.
     final waiting = await _newConversations?.waitingAccounts(conversationId) ??
         const <String>{};
+    final elsewhere = waiting.isNotEmpty &&
+        ((await _newConversations?.unfinishedNewConversation(conversationId))
+                ?.elsewhere ??
+            false);
     for (final account in waiting) {
       if (verdicts.containsKey(account)) continue;
       final pin = await localStore.loadDeviceListPin(account);
@@ -177,14 +197,27 @@ extension AppStateL1Holds on AppState {
         accountId: account,
         reason: pin != null && pin.conflict
             ? ApprovalHoldReason.conflict
-            : pins.isBehind(account)
-                ? ApprovalHoldReason.behind
-                : await pins.isConfirmed(account)
-                    ? ApprovalHoldReason.joining
-                    : pin == null &&
-                            pins.lastState(account) == DeviceListState.empty
-                        ? ApprovalHoldReason.waiting
-                        : ApprovalHoldReason.checking,
+            : elsewhere
+                ? ApprovalHoldReason.elsewhere
+                : pins.isBehind(account)
+                    ? ApprovalHoldReason.behind
+                    : await pins.isConfirmed(account)
+                        ? ApprovalHoldReason.joining
+                        : pin == null &&
+                                pins.lastState(account) == DeviceListState.empty
+                            ? ApprovalHoldReason.waiting
+                            : ApprovalHoldReason.checking,
+        own: false,
+        absent: true,
+      ));
+    }
+    // A DM nobody set up holds itself: there is nothing to encrypt with.
+    final peer = out.isEmpty ? _repairPeer(conversationId) : null;
+    if (peer != null &&
+        (await _newConversations?.neverSetUp(conversationId) ?? false)) {
+      out.add(ApprovalHoldAccount(
+        accountId: peer,
+        reason: ApprovalHoldReason.notSetUp,
         own: false,
         absent: true,
       ));
@@ -196,13 +229,15 @@ extension AppStateL1Holds on AppState {
     return out;
   }
 
-  /// Refreshes the shown holds of every held conversation and of every one
-  /// shown before (a hold that cleared). Called at the end of a sync pass.
+  /// Refreshes the shown holds of every held conversation, of every one
+  /// shown before (a hold that cleared) and of the open one. Called at the
+  /// end of a sync pass.
   Future<void> _refreshApprovalHoldSummaries() async {
     if (_deviceListPins == null) return;
     final ids = <String>{
       ...await localStore.loadHeldConversations(),
       ..._l1Holds.shown.keys,
+      if (selectedConversationId case final String open) open,
     };
     for (final id in ids) {
       await refreshApprovalHoldSummary(id);

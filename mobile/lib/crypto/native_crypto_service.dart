@@ -1622,14 +1622,23 @@ class NativeCryptoService
   /// The setting holding what this device still owes a conversation it made
   /// ([NewConversationCryptoService]): the device that made it (a relinked
   /// one owes nothing), the accounts it waits for, whether it was asked for
-  /// as a DM, and whether its group is still to be set up. Ids only; empty
-  /// once nothing is owed.
+  /// as a DM, whether its group is still to be set up, and whether the server
+  /// said another device did that. Ids only; empty once nothing is owed.
   static String newConversationSetting(String conversationId) =>
       'l1.new_conversation.$conversationId';
 
-  Future<({Set<String> accounts, bool dm, bool settingUp})?> _newConversation(
-    String conversationId,
-  ) async {
+  /// Set for good when this device drops a conversation's group, so a DM it
+  /// was once in never looks like one nobody set up ([neverSetUp]).
+  static String droppedGroupSetting(String conversationId) =>
+      'l1.dropped_group.$conversationId';
+
+  Future<
+      ({
+        Set<String> accounts,
+        bool dm,
+        bool settingUp,
+        bool elsewhere,
+      })?> _newConversation(String conversationId) async {
     final raw = await localStore.loadSetting(
       newConversationSetting(conversationId),
     );
@@ -1642,6 +1651,7 @@ class NativeCryptoService
       accounts: {...(value['accounts']! as List<Object?>).cast<String>()},
       dm: value['dm'] == true,
       settingUp: value['setting_up'] == true,
+      elsewhere: value['elsewhere'] == true,
     );
   }
 
@@ -1650,19 +1660,35 @@ class NativeCryptoService
     Set<String> accounts, {
     required bool dm,
     required bool settingUp,
+    bool elsewhere = false,
   }) =>
       localStore.saveSetting(
         newConversationSetting(conversationId),
-        !settingUp && accounts.isEmpty
-            ? ''
-            : jsonEncode(<String, Object?>{
-                'account': _accountId,
-                'device': _deviceId,
-                'accounts': accounts.toList(),
-                'dm': dm,
-                'setting_up': settingUp,
-              }),
+        _newConversationRecord(
+          accounts,
+          dm: dm,
+          settingUp: settingUp,
+          elsewhere: elsewhere,
+        ),
       );
+
+  String _newConversationRecord(
+    Set<String> accounts, {
+    required bool dm,
+    required bool settingUp,
+    required bool elsewhere,
+  }) =>
+      !settingUp && accounts.isEmpty
+          ? ''
+          : jsonEncode(<String, Object?>{
+              'account': _accountId,
+              'device': _deviceId,
+              'accounts': accounts.toList(),
+              'dm': dm,
+              'setting_up': settingUp,
+              // Only while there is no group here: joining one ends it.
+              if (settingUp && elsewhere) 'elsewhere': true,
+            });
 
   @override
   Future<void> beginNewConversation(
@@ -1680,6 +1706,120 @@ class NativeCryptoService
       );
 
   @override
+  Future<bool> neverSetUp(String conversationId) =>
+      _serial(() => _neverSetUp(conversationId));
+
+  Future<bool> _neverSetUp(String conversationId) async {
+    // Cheapest first: almost every chat stops at its group.
+    if (await _hasGroup(conversationId) ||
+        await _newConversation(conversationId) != null ||
+        (await localStore.loadApprovalLeaves(conversationId)).isNotEmpty ||
+        ((await localStore.loadSetting(droppedGroupSetting(conversationId))) ??
+                '')
+            .isNotEmpty ||
+        (await localStore.loadNewestMessages(conversationId, limit: 1))
+            .isNotEmpty ||
+        await localStore.loadConversationPause(conversationId) != null) {
+      return false;
+    }
+    // A group that is stored but failed to load is not a missing one.
+    return _groupGone(await _requiredState(), conversationId);
+  }
+
+  @override
+  Future<bool> beginRepair(String conversationId, String accountId) =>
+      _serial(() async {
+        if (!await _neverSetUp(conversationId)) return false;
+        await _saveNewConversation(
+          conversationId,
+          <String>{accountId},
+          dm: true,
+          settingUp: true,
+        );
+        return true;
+      });
+
+  @override
+  Future<void> newConversationElsewhere(String conversationId) =>
+      _serial(() async {
+        final made = await _newConversation(conversationId);
+        if (made == null ||
+            !made.settingUp ||
+            await _hasGroup(conversationId)) {
+          return;
+        }
+        await _saveNewConversation(
+          conversationId,
+          made.accounts,
+          dm: made.dm,
+          settingUp: true,
+          elsewhere: true,
+        );
+      });
+
+  /// The record of [conversationId] while its group here is a half set-up: a
+  /// DM this device made or repaired, still at the group's first epoch and
+  /// with no leaf but this device's. Nobody else was ever in that group, and
+  /// nothing was encrypted in it (the hold waits for the peer), so giving it
+  /// up for another device's loses nothing. Null for every other group.
+  Future<({Set<String> accounts, bool dm, bool settingUp, bool elsewhere})?>
+      _halfSetUp(String conversationId) async {
+    final made = await _newConversation(conversationId);
+    if (made == null || !made.dm || made.accounts.isEmpty) return null;
+    final device = _requiredDevice();
+    try {
+      return device.groupEpoch(conversationId).epoch == 0 &&
+              device.groupMembers(conversationId).length == 1
+          ? made
+          : null;
+    } on NativeCryptoException {
+      return null;
+    }
+  }
+
+  @override
+  Future<bool> abandonNewConversation(PendingMlsMessage item) =>
+      _serial(() async {
+        final conversationId = item.conversationId;
+        await _requireNotPaused(conversationId);
+        if (!await _isQueuedBundle(item)) return false;
+        final made = await _halfSetUp(conversationId);
+        if (made == null) return false;
+        final previous = await _requiredState();
+        try {
+          _requiredDevice().deleteGroup(conversationId);
+          await localStore.commitLocalMlsState(
+            expectedCounter: previous.counter,
+            expectedCursor: await localStore.loadSyncCursor(),
+            state: _sealNext(previous),
+            resolvedMlsOutboxKey: item.idempotencyKey,
+            // In the same step, so a crash cannot leave the chat without
+            // both its group and the way to one.
+            c7Settings: <String, String?>{
+              newConversationSetting(conversationId): _newConversationRecord(
+                made.accounts,
+                dm: true,
+                settingUp: true,
+                elsewhere: true,
+              ),
+            },
+          );
+        } catch (_) {
+          await _restorePrevious(previous);
+          rethrow;
+        }
+        // The verdict on this device's own leaf, in a group that is gone.
+        await _saveApprovalLeaves(
+          ApprovalLeafChange(
+            conversationId: conversationId,
+            leaves: const [],
+            replaceAll: true,
+          ),
+        );
+        return true;
+      });
+
+  @override
   Future<UnfinishedConversation?> unfinishedNewConversation(
     String conversationId,
   ) =>
@@ -1690,7 +1830,11 @@ class NativeCryptoService
             await _hasGroup(conversationId)) {
           return null;
         }
-        return (accounts: made.accounts, dm: made.dm);
+        return (
+          accounts: made.accounts,
+          dm: made.dm,
+          elsewhere: made.elsewhere,
+        );
       });
 
   @override
@@ -1745,6 +1889,7 @@ class NativeCryptoService
         waiting,
         dm: made.dm,
         settingUp: settingUp,
+        elsewhere: made.elsewhere,
       );
     }
     if (made.dm) return waiting;
@@ -2489,6 +2634,12 @@ class NativeCryptoService
         final previous = await _requiredState();
         final bool deleted;
         try {
+          // Before the group goes: a crash in between only keeps a chat
+          // that still has its group from being set up again.
+          await localStore.saveSetting(
+            droppedGroupSetting(conversationId),
+            '1',
+          );
           deleted = _requiredDevice().deleteGroup(conversationId);
           if (deleted) await _commitLocalMutation(previous);
         } catch (_) {
@@ -3386,10 +3537,28 @@ class NativeCryptoService
           GovernanceObservationChange? commitObservation;
           var commitSettings = const <String, String?>{};
           var c7Settings = const <String, String?>{};
+          String? givenUpBundle;
           switch (message.kind) {
             case 'welcome':
               if (message.recipientDeviceId != _deviceId) {
                 throw StateError('MLS Welcome recipient mismatch');
+              }
+              // Two devices set this DM up at once and the other one's came
+              // first: this device's half, which nobody else is in, makes way
+              // ([abandonNewConversation] when the refusal arrives first).
+              // Joined or not, this is one step: whatever fails below
+              // restores the group. The hold for the peer stays.
+              final givenUp = await _halfSetUp(message.conversationId) != null;
+              if (givenUp) {
+                givenUpBundle = (await localStore.pendingMlsMessages())
+                    .where(
+                      (item) =>
+                          item.kind == MlsCommitBundle.kind &&
+                          item.conversationId == message.conversationId,
+                    )
+                    .firstOrNull
+                    ?.idempotencyKey;
+                device.deleteGroup(message.conversationId);
               }
               try {
                 device.joinGroup(message.conversationId, message.payload);
@@ -3441,6 +3610,8 @@ class NativeCryptoService
                     NativeCryptoError.welcomeKeyPackageUnavailable) {
                   rethrow;
                 }
+                // Nothing to join, so nothing is given up for it.
+                if (givenUp) await _restorePrevious(previous);
                 // The Welcome is for a key package this device no longer
                 // holds, or one that expired (D74). Nothing was consumed
                 // and nothing can be: sync moves on, and the chat says to
@@ -3557,6 +3728,7 @@ class NativeCryptoService
               expectedCursor: previousCursor,
               state: next,
               cursor: message.syncEventId,
+              resolvedMlsOutboxKey: givenUpBundle,
               approvalLeaves: approval,
               infoRemovalEpoch: infoRemovalEpoch,
               governanceObservation: commitObservation,

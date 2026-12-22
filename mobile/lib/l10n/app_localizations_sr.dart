@@ -2398,6 +2398,17 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String get chatHoldNotSetUp =>
+      'Ово ћаскање још није спремно на овом уређају, па ништа не може да се пошаље.';
+
+  @override
+  String get chatHoldFinishSetUp => 'Заврши подешавање';
+
+  @override
+  String get chatHoldElsewhere =>
+      'Ово ћаскање је подешено на другом уређају. Отвориће се овде када га тај уређај дода. До тада ништа не може да се пошаље.';
+
+  @override
   String chatHoldChecking(String name) {
     return 'Проверавају се уређаји корисника $name. Слање у овом ћаскању је паузирано док се не провере.';
   }
@@ -8234,6 +8245,17 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   String chatDevicesNotJoined(String name) {
     return 'Neki uređaji korisnika $name se još nisu pridružili.';
   }
+
+  @override
+  String get chatHoldNotSetUp =>
+      'Ovo ćaskanje još nije spremno na ovom uređaju, pa ništa ne može da se pošalje.';
+
+  @override
+  String get chatHoldFinishSetUp => 'Završi podešavanje';
+
+  @override
+  String get chatHoldElsewhere =>
+      'Ovo ćaskanje je podešeno na drugom uređaju. Otvoriće se ovde kada ga taj uređaj doda. Do tada ništa ne može da se pošalje.';
 
   @override
   String chatHoldChecking(String name) {

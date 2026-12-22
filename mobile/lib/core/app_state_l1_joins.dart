@@ -219,41 +219,141 @@ extension AppStateL1Joins on AppState {
   /// its peer whatever the reason. A group waits only for an account with no
   /// confirmed device; one whose confirmed device joins later is the usual
   /// "haven't joined yet", which does not stop the others. [dm] is what the
-  /// person asked for: the server's word for it changes nothing here.
+  /// person asked for: the server's word for it changes nothing here. Only
+  /// its peer and this account's own devices are added to a DM, whoever else
+  /// the server lists.
+  ///
+  /// With [repair] the DM existed before and nobody set it up; it is left
+  /// alone unless [NewConversationCryptoService.beginRepair] allows it. A DM
+  /// can be set up from several devices, and the server takes the first: one
+  /// that is too late waits for the other's Welcome.
   Future<void> _setUpNewConversation(
     Conversation conversation,
     Iterable<String> memberAccountIds, {
     required bool dm,
+    bool repair = false,
   }) async {
-    final asked = memberAccountIds.toSet()..remove(session?.accountId);
+    final self = session?.accountId;
+    final asked = memberAccountIds.toSet()..remove(self);
     final record = dm || conversation.isDm || conversation.isGroup
         ? _newConversations
         : null;
-    await record?.beginNewConversation(conversation.id, asked, dm: dm);
+    if (repair) {
+      if (record == null ||
+          !await record.beginRepair(conversation.id, asked.single)) {
+        return;
+      }
+    } else {
+      await record?.beginNewConversation(conversation.id, asked, dm: dm);
+    }
     for (final accountId in asked) {
       // Forgets the one-minute limit; the setup below reads the list.
       if (!(_deviceListPins?.isFresh(accountId) ?? true)) {
         _deviceListPins?.invalidate(accountId);
       }
     }
-    await _setUpConversationGroup(
-      conversation.id,
-      kind: conversation.kind,
-      made: () async => record?.finishNewConversation(
+    var made = false;
+    try {
+      await _setUpConversationGroup(
         conversation.id,
-        waitFor: <String>{
-          for (final accountId in asked)
-            if (dm || !(await _deviceListPins?.isConfirmed(accountId) ?? false))
-              accountId,
+        kind: conversation.kind,
+        only: dm && self != null ? <String>{self, ...asked} : null,
+        made: () async {
+          made = true;
+          await record?.finishNewConversation(
+            conversation.id,
+            waitFor: <String>{
+              for (final accountId in asked)
+                if (dm ||
+                    !(await _deviceListPins?.isConfirmed(accountId) ?? false))
+                  accountId,
+            },
+          );
         },
-      ),
-    );
+      );
+    } catch (err) {
+      if (!dm || record == null || made) rethrow;
+      if (err is ApiException && err.serverCode == 'mls_not_in_group') {
+        await record.newConversationElsewhere(conversation.id);
+      } else if (await _mlsCrypto?.groupEpoch(conversation.id) == null) {
+        rethrow;
+      }
+      // Else the other device's Welcome was joined meanwhile.
+    }
     if (record == null) return;
     // The next catch-up tries again to add whoever is still missing.
     if ((await record.waitingAccounts(conversation.id)).isNotEmpty) {
       _mlsReconcileRequested = true;
     }
     await refreshApprovalHoldSummary(conversation.id);
+  }
+
+  /// The other person of the DM [conversationId], when it is one this device
+  /// may set up if nobody did: an open chat (not a request, not blocked) that
+  /// is not paused.
+  String? _repairPeer(String conversationId) {
+    final conversation =
+        conversations.where((item) => item.id == conversationId).firstOrNull;
+    final peer = conversation?.peerAccountId;
+    if (conversation == null ||
+        !conversation.isDm ||
+        peer == null ||
+        peer == session?.accountId ||
+        requestBucket(conversation) != RequestBucket.chat ||
+        conversationSyncPaused(conversationId)) {
+      return null;
+    }
+    return peer;
+  }
+
+  /// Sets up the DM [conversationId] if nobody ever did (question A of
+  /// 2026-12-22: the answer to "create" was lost, so the server has the chat
+  /// and its group was never made). Runs only because the person asked, from
+  /// the chat's notice or by starting the chat again; never on a device that
+  /// is or was in it. [asked] is whom the person chose, when they did: a chat
+  /// the server shows as with someone else is left alone.
+  Future<void> _repairDirectChat(
+    String conversationId, {
+    String? asked,
+    String? name,
+  }) async {
+    final record = _newConversations;
+    if (record == null || !await record.neverSetUp(conversationId)) return;
+    await _runScoped(Ops.send, () async {
+      final peer = _repairPeer(conversationId);
+      final conversation =
+          conversations.where((item) => item.id == conversationId).firstOrNull;
+      if (conversation == null ||
+          peer == null ||
+          (asked != null && asked != peer) ||
+          !await record.neverSetUp(conversationId)) {
+        return;
+      }
+      await _requireCheckedLists(
+        <String>[peer],
+        names: <String, String>{if (name != null) peer: name},
+      );
+      await _setUpNewConversation(
+        conversation,
+        <String>[peer],
+        dm: true,
+        repair: true,
+      );
+    });
+  }
+
+  /// The person asked, inside the chat, to finish setting it up
+  /// ([ApprovalHoldReason.notSetUp]). [name] is the other person as shown.
+  Future<void> finishChatSetup(String conversationId, {String? name}) async {
+    if (!_l1Holds.rechecking.add(conversationId)) return;
+    notifyListeners();
+    try {
+      await _repairDirectChat(conversationId, name: name);
+      await refreshApprovalHoldSummary(conversationId);
+    } finally {
+      _l1Holds.rechecking.remove(conversationId);
+      notifyListeners();
+    }
   }
 
   /// Adds the devices [conversationIds] wait for as soon as they can be: a

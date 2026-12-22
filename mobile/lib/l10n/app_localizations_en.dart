@@ -2381,6 +2381,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get chatHoldNotSetUp =>
+      'This chat isn\'t ready on this device yet, so nothing can be sent.';
+
+  @override
+  String get chatHoldFinishSetUp => 'Finish setting up';
+
+  @override
+  String get chatHoldElsewhere =>
+      'This chat was set up on another device. It opens here once that device has added this one. Until then, nothing can be sent.';
+
+  @override
   String chatHoldChecking(String name) {
     return 'Checking $name\'s devices. Sending in this chat is paused until they\'re checked.';
   }

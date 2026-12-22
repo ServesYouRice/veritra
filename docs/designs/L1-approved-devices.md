@@ -264,6 +264,38 @@ DM the server's member list releases nothing, nor does calling the DM a
 group: the record says what the person asked for. "Check again" also finishes
 setting up a group that stopped halfway, and adds what can be added now.
 
+### A DM nobody set up (2026-12-22)
+
+The server makes a DM before any device sets up its group. When the answer
+to "create" was lost, no device knew it had to, and since a pair has one DM,
+the chat stayed unusable for both people. A device now offers to finish it.
+
+| | Rule |
+| --- | --- |
+| Which chats | DMs only. Groups, private channels and communities are unchanged. |
+| When | Only when a person asks: "Finish setting up" in the chat, or starting the chat again. Never by a sync, a restart or a server event. |
+| Who | Either person, on any device, in a chat they accepted. |
+| Never | On a device that is or was in the chat. That is judged from local evidence only (its group, leaf verdicts, a dropped group's mark, any message, an invitation it could not open, a pause, a record of making it), never from what the server says. |
+| Added | The approved devices of the two people. Other accounts the server lists are left out, also for a new DM. |
+| Hold | Starts before anything else, for the other person, and ends only as above: one of their approved devices is a leaf. |
+
+The server takes the first commit of a chat and refuses the others
+(`mls_not_in_group`, or `mls_epoch_conflict` when the first one already added
+this device). The device that was too late gives up its own group and joins
+the other's through its Welcome, whichever of the refusal and the Welcome
+arrives first. Only a DM group at its first epoch with this device as its one
+leaf is given up: nobody else was ever in it, and the hold kept anything from
+being encrypted in it. An invitation that cannot be opened gives nothing up.
+
+What a dishonest server can do with this: refuse, or offer the wrong chat, so
+that no message gets through. It could already do that. It cannot have a chat
+made again on a device that was in it, have a device or account added that is
+not approved and asked for, or end a hold.
+
+Tests: `check A` in `mobile/test/l1_app_state_lists_test.dart`, and
+`mobile/test/dm_repair_live_e2e_test.dart` against the real server (in
+`scripts/test-live-e2e.sh`), with the devices made to send at the same moment.
+
 A contact's conflict is sticky, and until now nothing could clear it. The
 design says the person clears it after comparing safety numbers, and the
 app "re-pins from that branch's version 1". Done naively (drop the pin,

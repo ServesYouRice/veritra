@@ -11,7 +11,8 @@ import 'safety_number_screen.dart';
 /// contact's list in conflict also offers the safety number and, after a
 /// warning that says how many devices it approves, trusting the list the
 /// server shows now (one of the two signed versions only;
-/// [AppState.prepareContactDeviceListTrust]).
+/// [AppState.prepareContactDeviceListTrust]). A DM nobody set up offers to
+/// finish that instead ([AppState.finishChatSetup]).
 class ApprovalHoldBanners extends StatelessWidget {
   const ApprovalHoldBanners({
     required this.state,
@@ -58,7 +59,19 @@ class ApprovalHoldBanners extends StatelessWidget {
                   onPressed: () => _trust(context, hold),
                   child: Text(l10n.chatHoldTrust),
                 ),
-              ] else
+              ] else if (hold.reason == ApprovalHoldReason.notSetUp)
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => unawaited(
+                            state.finishChatSetup(
+                              conversationId,
+                              name: memberName(hold.accountId),
+                            ),
+                          ),
+                  child: Text(l10n.chatHoldFinishSetUp),
+                )
+              else
                 TextButton(
                   onPressed: busy
                       ? null
@@ -77,6 +90,8 @@ class ApprovalHoldBanners extends StatelessWidget {
     final l10n = context.l10n;
     final name = memberName(hold.accountId);
     return switch (hold.reason) {
+      ApprovalHoldReason.notSetUp => l10n.chatHoldNotSetUp,
+      ApprovalHoldReason.elsewhere => l10n.chatHoldElsewhere,
       ApprovalHoldReason.joining => l10n.chatHoldJoining(name),
       ApprovalHoldReason.behind => l10n.chatHoldBehind(name),
       ApprovalHoldReason.checking => l10n.chatHoldChecking(name),

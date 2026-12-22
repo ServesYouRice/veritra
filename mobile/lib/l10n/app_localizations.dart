@@ -3951,6 +3951,24 @@ abstract class AppLocalizations {
   /// **'Some of {name}\'s devices haven\'t joined yet.'**
   String chatDevicesNotJoined(String name);
 
+  /// No description provided for @chatHoldNotSetUp.
+  ///
+  /// In en, this message translates to:
+  /// **'This chat isn\'t ready on this device yet, so nothing can be sent.'**
+  String get chatHoldNotSetUp;
+
+  /// No description provided for @chatHoldFinishSetUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Finish setting up'**
+  String get chatHoldFinishSetUp;
+
+  /// No description provided for @chatHoldElsewhere.
+  ///
+  /// In en, this message translates to:
+  /// **'This chat was set up on another device. It opens here once that device has added this one. Until then, nothing can be sent.'**
+  String get chatHoldElsewhere;
+
   /// No description provided for @chatHoldChecking.
   ///
   /// In en, this message translates to:

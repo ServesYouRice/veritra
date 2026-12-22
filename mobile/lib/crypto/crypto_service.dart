@@ -237,8 +237,13 @@ abstract interface class ApprovedDeviceDiscoveryCryptoService {
 }
 
 /// A conversation this device made and has not set up: the accounts it was
-/// made with, and whether it was asked for as a DM.
-typedef UnfinishedConversation = ({Set<String> accounts, bool dm});
+/// made with, whether it was asked for as a DM, and whether the server
+/// answered that another device set it up.
+typedef UnfinishedConversation = ({
+  Set<String> accounts,
+  bool dm,
+  bool elsewhere,
+});
 
 /// What this device still owes a conversation it made. The server creates a
 /// conversation before its MLS group exists, so a stop in between leaves a
@@ -257,6 +262,31 @@ abstract interface class NewConversationCryptoService {
     Set<String> accountIds, {
     required bool dm,
   });
+
+  /// Whether nothing here shows that [conversationId] was ever set up: this
+  /// device holds no group for it and never did, has no message of it, no
+  /// invitation it could not open, no pause and no record of making it. Local
+  /// evidence only. The server's word is not asked, and when unsure the
+  /// answer is no.
+  Future<bool> neverSetUp(String conversationId);
+
+  /// As [beginNewConversation] for a DM with [accountId] that exists and that
+  /// the person asked this device to set up now, because nobody did (the
+  /// answer to "create" was lost, say). Decided and recorded in one step;
+  /// false, with nothing recorded, unless [neverSetUp].
+  Future<bool> beginRepair(String conversationId, String accountId);
+
+  /// The server answered that another device set [conversationId] up, so this
+  /// one waits for that device's Welcome. The hold stays as it is.
+  Future<void> newConversationElsewhere(String conversationId);
+
+  /// The server refused [item], the first commit of a DM set up here, because
+  /// another device's came first. Gives up this device's group, so the other
+  /// device's Welcome can be joined, and settles [item]; the hold stays.
+  /// Only a DM group still at its first epoch goes: nobody else was ever in
+  /// it and nothing was sent in it. False, with nothing changed, for any
+  /// other.
+  Future<bool> abandonNewConversation(PendingMlsMessage item);
 
   /// What [conversationId] was made with, when this device made it and
   /// stopped before its group was there. Null for any other, also one

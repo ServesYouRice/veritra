@@ -1548,6 +1548,9 @@ void main() {
     expect(unchecked, isNot(contains('@ana')));
   }, skip: skip);
 
+  /// Bob's device in the last [newChatSetup].
+  late NativeCryptoDevice bobDevice;
+
   /// An owner signed in against a server that shows a list only to someone
   /// who shares a chat, as the real one does, and Bob with a real device,
   /// its list and its key package.
@@ -1573,10 +1576,62 @@ void main() {
     await state.createOwner(_origin, 'owner', 'password', 'setup');
     final bob = bindings.createDevice('acct_bob', 'dev_bob');
     addTearDown(bob.close);
+    bobDevice = bob;
     final fork = bobFork(device: bob);
     api.others['acct_bob'] = [fork.genesis];
     api.packages['dev_bob'] = _packageOf(bob, 'acct_bob', 'dev_bob');
     return (api: api, state: state, crypto: crypto, fork: fork);
+  }
+
+  /// The invitation of [from], Bob's device unless given, that set conv_1 up
+  /// with the owner's device in it: a real group and a real Welcome.
+  Future<MlsMessage> invitation(
+    NativeCryptoService crypto, {
+    NativeCryptoDevice? from,
+    String deviceId = 'dev_bob',
+    int event = 10,
+  }) async {
+    final device = from ?? bobDevice;
+    final package =
+        (await crypto.createReplenishmentKeyPackages(count: 1)).single;
+    device.createGroup('conv_1');
+    final added = device.addMember('conv_1', package, _account, _own);
+    return MlsMessage(
+      id: 'mls_$event',
+      conversationId: 'conv_1',
+      senderAccountId: 'acct_bob',
+      senderDeviceId: deviceId,
+      kind: 'welcome',
+      payload: added.welcome,
+      idempotencyKey: 'bob:$event',
+      syncEventId: event,
+      createdAt: DateTime.now().toUtc(),
+      recipientDeviceId: _own,
+    );
+  }
+
+  /// The devices of conv_1's group as this app holds it.
+  Future<Set<String>?> devicesIn(NativeCryptoService crypto) async =>
+      (await crypto.debugGroupLeaves('conv_1'))
+          ?.map((leaf) => leaf.deviceId)
+          .toSet();
+
+  /// A DM with Bob whose answer was lost: the server has it, nobody set it
+  /// up, and the app lists it as after any refresh.
+  Future<void> loseChat(_SharedChatApi api, AppState state) async {
+    api.loseCreate = true;
+    expect(
+      await state.startConversation(
+        kind: 'dm',
+        memberAccountIds: ['acct_bob'],
+      ),
+      isNull,
+    );
+    expect(api.chats, hasLength(1), reason: 'the server made it');
+    await state.refreshConversations();
+    expect(state.existingDmWith('acct_bob')?.id, 'conv_1');
+    expect(api.claims, isEmpty);
+    expect(api.bundles, isEmpty);
   }
 
   /// Pins Bob's list as it is now, from a chat shared earlier.
@@ -1655,6 +1710,7 @@ void main() {
     await pinBob(api, crypto);
     api.chats['conv_1'] = ['acct_bob'];
     api.kinds['conv_1'] = 'dm';
+    api.setUpElsewhere.add('conv_1');
     final opened = await state.startConversation(
       kind: 'dm',
       memberAccountIds: ['acct_bob'],
@@ -2022,6 +2078,490 @@ void main() {
     );
   }, skip: skip);
 
+  for (final known in [true, false]) {
+    test(
+        'check A: a lost answer to "create chat" is made good by the next '
+        'try (${known ? 'known' : 'first-time'} contact)', () async {
+      final (:api, :state, :crypto, fork: _) = await newChatSetup();
+      if (known) await pinBob(api, crypto);
+      await loseChat(api, state);
+      final again = await state.startConversation(
+        kind: 'dm',
+        memberAccountIds: ['acct_bob'],
+      );
+      expect(state.error, isNull);
+      expect(again?.id, 'conv_1');
+      expect(api.chats, hasLength(1));
+      expect(api.leaves['conv_1'], {'dev_bob'});
+      expect(state.approvalHoldAccounts('conv_1'), isEmpty);
+      expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+
+      // Set up once: a later try only opens it.
+      await state.startConversation(
+        kind: 'dm',
+        memberAccountIds: ['acct_bob'],
+      );
+      expect(api.bundles, hasLength(1));
+    }, skip: skip);
+  }
+
+  test('check A: a lost answer is made good before the app lists the chat',
+      () async {
+    final (:api, :state, crypto: _, fork: _) = await newChatSetup();
+    api.loseCreate = true;
+    for (final expected in [isNull, isNotNull]) {
+      expect(
+        await state.startConversation(
+          kind: 'dm',
+          memberAccountIds: ['acct_bob'],
+        ),
+        expected,
+      );
+    }
+    expect(api.leaves['conv_1'], {'dev_bob'});
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  test(
+      'check A: an already broken chat says so, does nothing by itself, and '
+      'is repaired from inside when asked', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await loseChat(api, state);
+    await state.refreshApprovalHoldSummary('conv_1');
+    expect(
+      state.approvalHoldAccounts('conv_1'),
+      [bobMissing(ApprovalHoldReason.notSetUp)],
+    );
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+    expect(state.errorFor(Ops.send), englishL10n.chatHoldNotSetUp);
+
+    // Opening it, a catch-up, "Check again": nobody asked for a repair.
+    state.handleAppLifecycleState(AppLifecycleState.resumed);
+    await state.recheckApprovalHold('conv_1');
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(api.claims, isEmpty);
+    expect(api.bundles, isEmpty);
+    expect(await crypto.groupEpoch('conv_1'), isNull);
+
+    await state.finishChatSetup('conv_1');
+    expect(state.errorFor(Ops.send), isNull);
+    expect(api.leaves['conv_1'], {'dev_bob'});
+    expect(state.approvalHoldAccounts('conv_1'), isEmpty);
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+    await state.finishChatSetup('conv_1');
+    expect(api.bundles, hasLength(1));
+  }, skip: skip);
+
+  test('check A: the contact may finish a chat the other person started',
+      () async {
+    final (:api, :state, crypto: _, fork: _) = await newChatSetup();
+    api
+      ..chats['conv_1'] = ['acct_bob']
+      ..kinds['conv_1'] = 'dm'
+      ..madeByPeer.add('conv_1');
+    await state.refreshConversations();
+    final conversation = state.existingDmWith('acct_bob')!;
+    // Not before the person has accepted the chat.
+    expect(state.requestBucket(conversation), RequestBucket.request);
+    await state.finishChatSetup('conv_1');
+    expect(api.claims, isEmpty);
+
+    expect(await state.acceptMessageRequest('conv_1'), isTrue);
+    await state.finishChatSetup('conv_1');
+    expect(api.leaves['conv_1'], {'dev_bob'});
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  test(
+      'check A: a chat set up on another device is left alone, held, and '
+      'joined through its invitation', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await loseChat(api, state);
+    api.setUpElsewhere.add('conv_1');
+    final opened = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(opened?.id, 'conv_1');
+    expect(state.error, isNull);
+    expect(state.errorFor(Ops.send), isNull);
+    expect(api.bundles, isEmpty);
+    expect(await crypto.groupEpoch('conv_1'), isNull);
+    expect(
+      state.approvalHoldAccounts('conv_1'),
+      [bobMissing(ApprovalHoldReason.elsewhere)],
+    );
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+    expect(
+      state.errorFor(Ops.send),
+      englishL10n.errorConversationApprovalHeld,
+    );
+    // Asked again: the server is asked again, and nothing else happens.
+    await state.recheckApprovalHold('conv_1');
+    expect(api.bundles, isEmpty);
+    expect(await crypto.groupEpoch('conv_1'), isNull);
+
+    await crypto.processMlsMessage(await invitation(crypto));
+    await state.refreshApprovalHoldSummary('conv_1');
+    expect(state.approvalHoldAccounts('conv_1'), isEmpty);
+    expect(await devicesIn(crypto), {_own, 'dev_bob'});
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  for (final (status, code) in [
+    (403, 'mls_not_in_group'),
+    (409, 'mls_epoch_conflict'),
+  ]) {
+    test(
+        'check A: the slower of two devices ($code) gives its half up and '
+        'joins the other', () async {
+      final (:api, :state, :crypto, fork: _) = await newChatSetup();
+      await loseChat(api, state);
+      api.tooLate = ApiException(status, '{"error":"$code"}');
+      await state.finishChatSetup('conv_1');
+      expect(await crypto.groupEpoch('conv_1'), isNull);
+      expect(await crypto.localStore.pendingMlsMessages(), isEmpty);
+      expect(await crypto.localStore.loadApprovalLeaves('conv_1'), isEmpty);
+      expect(api.bundles, isEmpty);
+      await state.refreshApprovalHoldSummary('conv_1');
+      expect(
+        state.approvalHoldAccounts('conv_1'),
+        [bobMissing(ApprovalHoldReason.elsewhere)],
+      );
+      expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+
+      await crypto.processMlsMessage(await invitation(crypto));
+      expect(await devicesIn(crypto), {_own, 'dev_bob'});
+      expect(await crypto.refreshApprovalHold('conv_1'), isFalse);
+      expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+    }, skip: skip);
+  }
+
+  test(
+      'check A: an invitation that arrives before the refusal is joined, and '
+      'the late refusal changes nothing', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await loseChat(api, state);
+    api
+      ..commitGate = Completer<void>()
+      ..tooLate = ApiException(409, '{"error":"mls_epoch_conflict"}');
+    final asked = state.finishChatSetup('conv_1');
+    await _until(() => api.commitWaiting);
+    expect((await crypto.groupEpoch('conv_1'))?.epoch, 0);
+
+    await crypto.processMlsMessage(await invitation(crypto));
+    expect(await devicesIn(crypto), {_own, 'dev_bob'});
+    expect(await crypto.localStore.pendingMlsMessages(), isEmpty);
+
+    api.commitGate!.complete();
+    await asked;
+    expect(await devicesIn(crypto), {_own, 'dev_bob'});
+    expect((await crypto.groupEpoch('conv_1'))?.pending, isFalse);
+    await state.refreshApprovalHoldSummary('conv_1');
+    expect(state.approvalHoldAccounts('conv_1'), isEmpty);
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  test(
+      'check A: a half set-up with nobody to add, which the server takes as '
+      'known, still makes way for the invitation', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await loseChat(api, state);
+    api.usedUp.add('dev_bob');
+    await state.finishChatSetup('conv_1');
+    expect(api.bundles.single.hasCommit, isFalse);
+    expect(await devicesIn(crypto), {_own});
+    expect(
+      state.approvalHoldAccounts('conv_1'),
+      [bobMissing(ApprovalHoldReason.joining)],
+    );
+    await crypto.processMlsMessage(await invitation(crypto));
+    expect(await devicesIn(crypto), {_own, 'dev_bob'});
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  test(
+      'check A: an invitation this device cannot open does not cost it its '
+      'own set-up', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await loseChat(api, state);
+    api.usedUp.add('dev_bob');
+    await state.finishChatSetup('conv_1');
+    final real = await invitation(crypto);
+    // Made for a key package this device never had.
+    final other = bindings.createDevice(_account, _own);
+    addTearDown(other.close);
+    final server = bindings.createDevice('acct_bob', 'dev_bob');
+    addTearDown(server.close);
+    server.createGroup('conv_1');
+    await crypto.processMlsMessage(
+      MlsMessage(
+        id: 'mls_9',
+        conversationId: 'conv_1',
+        senderAccountId: 'acct_bob',
+        senderDeviceId: 'dev_bob',
+        kind: 'welcome',
+        payload: server
+            .addMember('conv_1', other.createKeyPackage(), _account, _own)
+            .welcome,
+        idempotencyKey: 'bob:9',
+        syncEventId: 9,
+        createdAt: DateTime.now().toUtc(),
+        recipientDeviceId: _own,
+      ),
+    );
+    expect(await devicesIn(crypto), {_own});
+    expect(await crypto.waitingAccounts('conv_1'), {'acct_bob'});
+    await crypto.processMlsMessage(real);
+    expect(await devicesIn(crypto), {_own, 'dev_bob'});
+  }, skip: skip);
+
+  test(
+      'check A: a lying server cannot get a chat made again on a device that '
+      'is or was in it', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+    final bundles = api.bundles.length;
+    final claims = api.claims.length;
+    Future<void> askAll() async {
+      await state.refreshApprovalHoldSummary('conv_1');
+      await state.finishChatSetup('conv_1');
+      await state.recheckApprovalHold('conv_1');
+      await state.startConversation(
+        kind: 'dm',
+        memberAccountIds: ['acct_bob'],
+      );
+      expect(api.bundles, hasLength(bundles));
+      expect(api.claims, hasLength(claims));
+    }
+
+    // In it: the server says anything, the group stays.
+    await askAll();
+    expect(await devicesIn(crypto), {_own, 'dev_bob'});
+
+    // Left it: gone for good on this device, whatever else is forgotten.
+    await crypto.deleteConversationState('conv_1');
+    await crypto.localStore.saveApprovalLeaves(
+      const ApprovalLeafChange(
+        conversationId: 'conv_1',
+        leaves: [],
+        replaceAll: true,
+      ),
+    );
+    await askAll();
+    expect(await crypto.groupEpoch('conv_1'), isNull);
+    expect(state.approvalHoldAccounts('conv_1'), isEmpty);
+  }, skip: skip);
+
+  test(
+      'check A: a chat with any history here, or an invitation that could '
+      'not be opened, was set up once and is not made again', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await loseChat(api, state);
+    final other = bindings.createDevice(_account, _own);
+    addTearDown(other.close);
+    bobDevice.createGroup('conv_1');
+    await crypto.processMlsMessage(
+      MlsMessage(
+        id: 'mls_9',
+        conversationId: 'conv_1',
+        senderAccountId: 'acct_bob',
+        senderDeviceId: 'dev_bob',
+        kind: 'welcome',
+        payload: bobDevice
+            .addMember('conv_1', other.createKeyPackage(), _account, _own)
+            .welcome,
+        idempotencyKey: 'bob:9',
+        syncEventId: 9,
+        createdAt: DateTime.now().toUtc(),
+        recipientDeviceId: _own,
+      ),
+    );
+    expect(await crypto.localStore.loadMessages('conv_1'), hasLength(1));
+    await state.refreshApprovalHoldSummary('conv_1');
+    expect(state.approvalHoldAccounts('conv_1'), isEmpty);
+    await state.finishChatSetup('conv_1');
+    await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(api.claims, isEmpty);
+    expect(api.bundles, isEmpty);
+    expect(await crypto.groupEpoch('conv_1'), isNull);
+  }, skip: skip);
+
+  test(
+      'check A: a repaired chat stays held until the contact is in it, '
+      'whatever the server says', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await loseChat(api, state);
+    api
+      ..usedUp.add('dev_bob')
+      ..hiddenMembers.add('acct_bob');
+    await state.finishChatSetup('conv_1');
+    Future<void> held() async {
+      expect(await crypto.waitingAccounts('conv_1'), {'acct_bob'});
+      expect(await crypto.refreshApprovalHold('conv_1'), isTrue);
+      expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+    }
+
+    await held();
+    // Called a group, or its contact left out: still a DM with Bob.
+    api.kinds['conv_1'] = 'group';
+    await state.refreshConversations();
+    await held();
+    api
+      ..kinds['conv_1'] = 'dm'
+      ..hiddenMembers.clear()
+      ..usedUp.clear();
+    await state.refreshConversations();
+    await state.recheckApprovalHold('conv_1');
+    await _until(() => api.leaves['conv_1']?.contains('dev_bob') ?? false);
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  test(
+      'check A: a repair adds only the contact and this account, and only '
+      'approved devices', () async {
+    final (:api, :state, :crypto, :fork) = await newChatSetup();
+    // Mallory has a real, validly signed list and a key package.
+    final mallory = bindings.createDevice('acct_mallory', 'dev_mallory');
+    addTearDown(mallory.close);
+    api.others['acct_mallory'] = [
+      mallory.signDeviceList(
+        DeviceListBody(
+          accountId: idBytes('acct_mallory'),
+          version: 1,
+          prevHash: DeviceListBody.zeroHash,
+          createdAtMs: 1,
+          change: DeviceListChange.genesis,
+          entries: [
+            DeviceListPair(idBytes('dev_mallory'), mallory.signingPublicKey()),
+          ],
+        ),
+        idBytes('dev_mallory'),
+      ),
+    ];
+    api.sharedBefore.add('acct_mallory');
+    api.packages['dev_mallory'] =
+        _packageOf(mallory, 'acct_mallory', 'dev_mallory');
+    await loseChat(api, state);
+    api.extraMembers['conv_1'] = ['acct_mallory'];
+    // Bob's list forked since: none of his devices is approved.
+    api.others['acct_bob'] = [fork.genesis, fork.left];
+    await pinBob(api, crypto);
+    api.others['acct_bob'] = [fork.genesis, fork.right];
+    api.sharedBefore.add('acct_bob');
+    await state.finishChatSetup('conv_1');
+    expect(api.claims.expand((ids) => ids), isEmpty);
+    expect(await devicesIn(crypto), {_own});
+    expect(
+      state.approvalHoldAccounts('conv_1'),
+      [bobMissing(ApprovalHoldReason.conflict)],
+    );
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+  }, skip: skip);
+
+  test(
+      'check A: an invitation of a device that is not approved takes no hold '
+      'away', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await loseChat(api, state);
+    api.tooLate = ApiException(403, '{"error":"mls_not_in_group"}');
+    await state.finishChatSetup('conv_1');
+    final server = bindings.createDevice('acct_bob', 'dev_server');
+    addTearDown(server.close);
+    await crypto.processMlsMessage(
+      await invitation(crypto, from: server, deviceId: 'dev_server'),
+    );
+    expect(await crypto.refreshApprovalHold('conv_1'), isTrue);
+    expect(await crypto.waitingAccounts('conv_1'), {'acct_bob'});
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+  }, skip: skip);
+
+  test(
+      'check A: a server that denies a set-up it took gains nothing: the '
+      'next one, only when asked, is new and held', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await loseChat(api, state);
+    api.tooLate = ApiException(403, '{"error":"mls_not_in_group"}');
+    await state.finishChatSetup('conv_1');
+    api.setUpElsewhere.clear();
+    state.handleAppLifecycleState(AppLifecycleState.resumed);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(api.bundles, isEmpty, reason: 'nobody asked');
+    api.usedUp.add('dev_bob');
+    await state.recheckApprovalHold('conv_1');
+    expect(api.bundles, hasLength(1));
+    expect(await devicesIn(crypto), {_own});
+    expect(await crypto.waitingAccounts('conv_1'), {'acct_bob'});
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+  }, skip: skip);
+
+  test(
+      'check A: a request for Bob answered with a chat shown as with someone '
+      'else is not set up', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    api
+      ..chats['conv_1'] = ['acct_bob']
+      ..kinds['conv_1'] = 'dm'
+      ..peerShown['conv_1'] = 'acct_carol';
+    await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    expect(api.claims, isEmpty);
+    expect(api.bundles, isEmpty);
+    expect(await crypto.groupEpoch('conv_1'), isNull);
+  }, skip: skip);
+
+  test('check A: a repair that finds no connection can be tried again',
+      () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await loseChat(api, state);
+    api.membersUnavailable = true;
+    await state.finishChatSetup('conv_1');
+    expect(state.errorFor(Ops.send), isNotNull);
+    expect(await crypto.groupEpoch('conv_1'), isNull);
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+    api.membersUnavailable = false;
+    await state.recheckApprovalHold('conv_1');
+    expect(api.leaves['conv_1'], {'dev_bob'});
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  test('check A: asking twice at once makes one group', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await loseChat(api, state);
+    await Future.wait(<Future<void>>[
+      state.finishChatSetup('conv_1'),
+      state.startConversation(kind: 'dm', memberAccountIds: ['acct_bob']),
+      state.finishChatSetup('conv_1'),
+    ]);
+    expect(state.error, isNull);
+    expect(state.errorFor(Ops.send), isNull);
+    expect(api.bundles, hasLength(1));
+    expect(await devicesIn(crypto), {_own, 'dev_bob'});
+  }, skip: skip);
+
+  test('check A: a group nobody set up is left as it is', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    api
+      ..chats['conv_1'] = ['acct_bob']
+      ..kinds['conv_1'] = 'group';
+    await state.refreshConversations();
+    await state.refreshApprovalHoldSummary('conv_1');
+    expect(state.approvalHoldAccounts('conv_1'), isEmpty);
+    await state.finishChatSetup('conv_1');
+    expect(api.claims, isEmpty);
+    expect(api.bundles, isEmpty);
+    expect(await crypto.groupEpoch('conv_1'), isNull);
+  }, skip: skip);
+
   test('check N2: a deleted chat leaves no record of who it waited for',
       () async {
     final (:api, :state, :crypto, fork: _) = await newChatSetup();
@@ -2384,6 +2924,58 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox());
   }, skip: skip != false);
+
+  testWidgets('check A: the banner of a chat nobody set up offers to finish it',
+      (tester) async {
+    late AppState state;
+    late _SharedChatApi api;
+    await tester.runAsync(() async {
+      final setup = await newChatSetup();
+      state = setup.state;
+      api = setup.api;
+      await loseChat(api, state);
+      await state.refreshApprovalHoldSummary('conv_1');
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ListenableBuilder(
+            listenable: state,
+            builder: (_, __) => ApprovalHoldBanners(
+              state: state,
+              conversationId: 'conv_1',
+              memberName: (_) => 'Bob',
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text(englishL10n.chatHoldNotSetUp), findsOneWidget);
+    expect(find.text(englishL10n.chatHoldCheckAgain), findsNothing);
+    // Another device was first.
+    api.setUpElsewhere.add('conv_1');
+    await tester.tap(find.text(englishL10n.chatHoldFinishSetUp));
+    await pumpUntil(
+      tester,
+      () => find.text(englishL10n.chatHoldElsewhere).evaluate().isNotEmpty,
+    );
+    expect(find.text(englishL10n.chatHoldNotSetUp), findsNothing);
+    expect(find.text(englishL10n.chatHoldFinishSetUp), findsNothing);
+    // It was not: checking again sets the chat up, and the notice goes.
+    api.setUpElsewhere.clear();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.tap(find.text(englishL10n.chatHoldCheckAgain));
+    await pumpUntil(
+      tester,
+      () => find.byType(MaterialBanner).evaluate().isEmpty,
+    );
+    expect(api.leaves['conv_1'], {'dev_bob'});
+    await tester.pumpWidget(const SizedBox());
+  }, skip: skip != false);
 }
 
 Future<void> _addSignedPhone(
@@ -2598,6 +3190,25 @@ class _SharedChatApi extends _DiscoveryApi {
   /// The conversation a new one is answered with instead.
   String? answerId;
 
+  /// The answer to the next new conversation is lost on the way.
+  bool loseCreate = false;
+
+  /// Conversations their other member made.
+  final Set<String> madeByPeer = <String>{};
+
+  /// Whom the server says a DM is with, when not who is in it.
+  final Map<String, String> peerShown = <String, String>{};
+
+  /// Members the server lists beyond the ones the chat was made with.
+  final Map<String, List<String>> extraMembers = <String, List<String>>{};
+
+  /// Conversations another device set up: like the real server, nothing is
+  /// claimed for them and no group is taken from a device outside.
+  final Set<String> setUpElsewhere = <String>{};
+
+  /// How the next commit is refused because another device came first.
+  ApiException? tooLate;
+
   /// Every commit waits here once set, as if the app stopped while sending.
   Completer<void>? commitGate;
   bool commitWaiting = false;
@@ -2613,6 +3224,9 @@ class _SharedChatApi extends _DiscoveryApi {
   /// Conversation -> the devices its commits added.
   final Map<String, Set<String>> leaves = <String, Set<String>>{};
   final Map<String, int> epochs = <String, int>{};
+
+  static ApiException _notInGroup() =>
+      ApiException(403, '{"error":"mls_not_in_group"}');
 
   bool _shares(String accountId) =>
       sharedBefore.contains(accountId) ||
@@ -2634,8 +3248,9 @@ class _SharedChatApi extends _DiscoveryApi {
   Conversation _chat(String id, {bool existed = false}) => Conversation(
         id: id,
         kind: kinds[id]!,
-        createdBy: _account,
-        peerAccountId: kinds[id] == 'dm' ? chats[id]!.single : null,
+        createdBy: madeByPeer.contains(id) ? chats[id]!.single : _account,
+        peerAccountId:
+            kinds[id] == 'dm' ? peerShown[id] ?? chats[id]!.single : null,
         existedOnServer: existed,
       );
 
@@ -2660,6 +3275,10 @@ class _SharedChatApi extends _DiscoveryApi {
     final id = 'conv_${chats.length + 1}';
     chats[id] = List<String>.of(memberAccountIds);
     kinds[id] = answerKind ?? kind;
+    if (loseCreate) {
+      loseCreate = false;
+      throw const SocketException('answer lost');
+    }
     return _chat(id);
   }
 
@@ -2678,6 +3297,8 @@ class _SharedChatApi extends _DiscoveryApi {
       for (final member in chats[id]!)
         if (!hiddenMembers.contains(member))
           ConversationMember(accountId: member, role: 'member'),
+      for (final member in extraMembers[id] ?? const <String>[])
+        ConversationMember(accountId: member, role: 'member'),
     ];
   }
 
@@ -2688,6 +3309,7 @@ class _SharedChatApi extends _DiscoveryApi {
     List<String> deviceIds,
   ) async {
     claims.add(deviceIds);
+    if (setUpElsewhere.contains(id)) throw _notInGroup();
     return [
       for (final device in deviceIds)
         if (packages[device] case final DeviceKeyPackage package
@@ -2707,6 +3329,12 @@ class _SharedChatApi extends _DiscoveryApi {
       commitWaiting = true;
       await gate.future;
     }
+    if (tooLate case final ApiException refusal) {
+      tooLate = null;
+      setUpElsewhere.add(id);
+      throw refusal;
+    }
+    if (setUpElsewhere.contains(id)) throw _notInGroup();
     final epoch = await super.sendMlsCommitBundle(
       token,
       id,
