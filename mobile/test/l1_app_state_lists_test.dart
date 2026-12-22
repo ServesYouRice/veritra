@@ -19,6 +19,7 @@ import 'package:private_messenger/crypto/crypto_service.dart'
         ConversationApprovalHeldException,
         ConversationAuthority,
         DirectChatAddRefusedException,
+        DirectChatMatch,
         DirectChatPersonException,
         DirectChatSource;
 import 'package:private_messenger/crypto/mls_limits.dart';
@@ -3885,6 +3886,30 @@ void main() {
   }, skip: skip);
 
   test(
+      "right person: nothing is encrypted on the server's word for who a chat "
+      'is with', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    api
+      ..chats['conv_1'] = ['acct_bob']
+      ..kinds['conv_1'] = 'dm';
+    await state.refreshConversations();
+    await crypto.initializeConversation('conv_1', const []);
+    expect(await devicesIn(crypto), {_own});
+    expect(state.conversations.single.peerAccountId, 'acct_bob');
+    Future<Object?> encrypt() => crypto.encryptPayload(
+          'conv_1',
+          AppPayloadType.text,
+          const <String, Object?>{'text': 'hello'},
+        );
+    await expectLater(encrypt(), throwsA(isA<DirectChatPersonException>()));
+    expect(
+      await crypto.claimDirectChat('conv_1', 'acct_bob'),
+      DirectChatMatch.theirs,
+    );
+    expect(await encrypt(), isNotNull);
+  }, skip: skip);
+
+  test(
       'right person: with two others in a direct chat and nothing to tell them '
       'apart, neither is taken for the right one', () async {
     final (:api, :state, :crypto, fork: _) = await newChatSetup();
@@ -4030,7 +4055,6 @@ void main() {
       ..madeByPeer.add('conv_1');
     await state.refreshConversations();
     state.selectConversation('conv_1');
-    await state.acceptMessageRequest('conv_1');
     expect(state.conversations.single.peerAccountId, 'acct_bob');
     api.welcomes
         .add(await groupInvitation(crypto, alsoIn: carol, recorded: true));
@@ -4038,6 +4062,8 @@ void main() {
     expect(state.conversations.single.isGroup, isTrue);
     expect(await state.sendMessageTo('conv_1', 'for Bob'), isFalse);
     expect(state.errorFor(Ops.send), englishL10n.errorDirectChatPerson);
+    // Nor did trying accept the group.
+    expect(state.isMessageRequest(state.conversations.single), isTrue);
     await expectLater(
       crypto.encryptPayload(
         'conv_1',
