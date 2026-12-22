@@ -35,6 +35,7 @@ import '../crypto/native_crypto_bindings.dart'
         NativeCryptoException,
         idBytes;
 import 'device_lists.dart';
+import 'own_device_list_history.dart';
 import 'community_info_book.dart';
 import 'community_info_service.dart';
 import 'community_name_search.dart';
@@ -382,6 +383,7 @@ class AppState extends ChangeNotifier
         verifier: lists,
       );
       _deviceListPins = pins;
+      _ownListHistory = OwnDeviceListHistory(pins);
       lists.deviceListPins = pins;
     }
     // Read the saved switch now so the settings screen shows it at once.
@@ -415,6 +417,19 @@ class AppState extends ChangeNotifier
 
   /// The approved-device list pins (L1); null without an L1 engine.
   DeviceListPins? _deviceListPins;
+
+  /// This account's own list versions, kept for a server that loses them.
+  OwnDeviceListHistory? _ownListHistory;
+  Future<void>? _ownListTending;
+
+  /// What the server last refused to take back, so the same is not sent
+  /// again before something changes ([_sendLostListVersions]).
+  ({String token, int server, int own})? _ownListRefused;
+  DateTime? _ownListSentAt;
+
+  /// The shortest gap between two background tries.
+  @visibleForTesting
+  Duration ownListRestoreInterval = const Duration(minutes: 1);
 
   /// This account has no approved-device list yet (from before L1): its
   /// devices are added to no chat until the user reviews them once.
@@ -6314,6 +6329,8 @@ class AppState extends ChangeNotifier
       }
       succeeded = true;
     });
+    // A lost removal of a device is only taken just after the password.
+    if (succeeded) unawaited(_tendOwnDeviceList(asked: true));
     return succeeded;
   }
 
@@ -7917,6 +7934,9 @@ class AppState extends ChangeNotifier
           }
           if (!_syncOwnerActive(current, ownerGeneration)) return;
         }
+        // L1: a restored server may hold an older list of this account.
+        await _tendOwnDeviceList();
+        if (!_syncOwnerActive(current, ownerGeneration)) return;
         // L1: groups the server reports no change for are still checked
         // against their members' signed lists (bounded per pass).
         try {

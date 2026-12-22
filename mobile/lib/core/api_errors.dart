@@ -187,6 +187,7 @@ const Map<String, ApiErrorKind> apiErrorKinds = <String, ApiErrorKind>{
   'invalid_device_list': ApiErrorKind.invalidRequest,
   'device_list_required': ApiErrorKind.invalidRequest,
   'device_list_conflict': ApiErrorKind.conflict,
+  'device_list_history_refused': ApiErrorKind.conflict,
   'invalid_after': ApiErrorKind.invalidRequest,
   'invalid_items': ApiErrorKind.invalidRequest,
 
