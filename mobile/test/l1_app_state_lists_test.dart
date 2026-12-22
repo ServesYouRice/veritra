@@ -4359,6 +4359,102 @@ void main() {
   }
 
   test(
+      'right person: a direct chat nobody set up yet is no answer to a request '
+      'for a group', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    api
+      ..chats['conv_1'] = ['acct_bob']
+      ..kinds['conv_1'] = 'dm';
+    await state.refreshConversations();
+    expect(await crypto.neverSetUp('conv_1'), isTrue);
+    await expectLater(
+      crypto.beginNewConversation('conv_1', {'acct_carol'}, dm: false),
+      throwsA(isA<ConversationNotNewException>()),
+    );
+    expect(crypto.knownDirect('conv_1'), isTrue);
+    expect(await crypto.neverSetUp('conv_1'), isTrue);
+  }, skip: skip);
+
+  test(
+      "right person: a chat asked for as Bob's and then joined through Carol's "
+      "invitation does not become Carol's", () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    final carol = personWithDevice(api, 'acct_carol', 'dev_carol');
+    api
+      ..chats['conv_1'] = ['acct_bob']
+      ..kinds['conv_1'] = 'dm';
+    await state.refreshConversations();
+    expect(
+      await crypto.claimDirectChat('conv_1', 'acct_bob'),
+      DirectChatMatch.theirs,
+    );
+    expect(crypto.directPersonChecked('conv_1'), isFalse);
+    await crypto.processMlsMessage(
+      await invitation(
+        crypto,
+        from: carol,
+        accountId: 'acct_carol',
+        deviceId: 'dev_carol',
+      ),
+    );
+    api.peerShown['conv_1'] = 'acct_carol';
+    await state.refreshConversations();
+    expect(crypto.directPerson('conv_1'), 'acct_bob');
+    expect(crypto.directPersonChecked('conv_1'), isFalse);
+    expect(state.conversations.single.peerAccountId, 'acct_bob');
+    expect(await crypto.refreshApprovalHold('conv_1'), isTrue);
+    expect(await state.sendMessageTo('conv_1', 'for Bob'), isFalse);
+    expect(
+      await crypto.claimDirectChat('conv_1', 'acct_carol'),
+      DirectChatMatch.someoneElse,
+    );
+  }, skip: skip);
+
+  test(
+      'right person: a half set-up given up for the chat another own device '
+      'made does not make this device sure of it', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    // Linked a moment ago: this device has not seen it approved.
+    final phone = bindings.createDevice(_account, 'dev_phone');
+    addTearDown(phone.close);
+    final theirs = await invitation(
+      crypto,
+      from: phone,
+      accountId: _account,
+      deviceId: 'dev_phone',
+    );
+    api
+      ..commitGate = Completer<void>()
+      ..beatenWithUs = true;
+    final started = state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    await _until(() => api.commitWaiting);
+    await crypto.processMlsMessage(theirs);
+    // Kept until the refusal: its own group is not given up for it.
+    expect(await devicesIn(crypto), {_own});
+    expect(crypto.directPersonChecked('conv_1'), isTrue);
+    api.commitGate!.complete();
+    await started;
+    expect(await devicesIn(crypto), {_own, 'dev_phone'});
+    expect(crypto.directPersonChecked('conv_1'), isFalse);
+    expect(crypto.directPersonFixed('conv_1'), isTrue);
+    expect(state.conversations.single.peerAccountId, 'acct_bob');
+    expect(await crypto.directChatPeople('conv_1'), {_account});
+    expect(await state.sendMessageTo('conv_1', 'for Bob'), isFalse);
+    // Kept, not only remembered.
+    expect(
+      jsonDecode(
+        (await crypto.localStore.loadSetting(
+          NativeCryptoService.directPersonSetting('conv_1'),
+        ))!,
+      ),
+      containsPair('checked', false),
+    );
+  }, skip: skip);
+
+  test(
       "right person: a chat asked for as Bob's never becomes Carol's, also "
       'when the group another own device made turns out to be with her',
       () async {
