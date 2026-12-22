@@ -2389,7 +2389,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chatHoldElsewhere =>
-      'This chat was set up on another device. It opens here once that device has added this one. Until then, nothing can be sent.';
+      'This chat was set up on another device and isn\'t ready here yet. Until it is, nothing can be sent from this device.';
 
   @override
   String chatHoldChecking(String name) {

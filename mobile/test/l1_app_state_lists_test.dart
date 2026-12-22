@@ -2208,16 +2208,14 @@ void main() {
     expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
   }, skip: skip);
 
-  for (final (status, code) in [
-    (403, 'mls_not_in_group'),
-    (409, 'mls_epoch_conflict'),
-  ]) {
+  for (final withUs in [false, true]) {
     test(
-        'check A: the slower of two devices ($code) gives its half up and '
-        'joins the other', () async {
+        'check A: the slower of two devices, which the other one '
+        '${withUs ? 'added' : 'did not add'}, gives its half up and joins '
+        'the other', () async {
       final (:api, :state, :crypto, fork: _) = await newChatSetup();
       await loseChat(api, state);
-      api.tooLate = ApiException(status, '{"error":"$code"}');
+      api.beatenWithUs = withUs;
       await state.finishChatSetup('conv_1');
       expect(await crypto.groupEpoch('conv_1'), isNull);
       expect(await crypto.localStore.pendingMlsMessages(), isEmpty);
@@ -2229,6 +2227,23 @@ void main() {
         [bobMissing(ApprovalHoldReason.elsewhere)],
       );
       expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+
+      // Asked again, in the chat and by starting it: a device that was added
+      // only waits, and spends none of the contact's key packages.
+      final claims = api.claims.length;
+      await state.recheckApprovalHold('conv_1');
+      await state.startConversation(
+        kind: 'dm',
+        memberAccountIds: ['acct_bob'],
+      );
+      if (withUs) expect(api.claims, hasLength(claims));
+      expect(state.error, isNull);
+      expect(state.errorFor(Ops.send), isNull);
+      expect(await crypto.groupEpoch('conv_1'), isNull);
+      expect(
+        state.approvalHoldAccounts('conv_1'),
+        [bobMissing(ApprovalHoldReason.elsewhere)],
+      );
 
       await crypto.processMlsMessage(await invitation(crypto));
       expect(await devicesIn(crypto), {_own, 'dev_bob'});
@@ -2244,7 +2259,7 @@ void main() {
     await loseChat(api, state);
     api
       ..commitGate = Completer<void>()
-      ..tooLate = ApiException(409, '{"error":"mls_epoch_conflict"}');
+      ..beatenWithUs = true;
     final asked = state.finishChatSetup('conv_1');
     await _until(() => api.commitWaiting);
     expect((await crypto.groupEpoch('conv_1'))?.epoch, 0);
@@ -2276,6 +2291,104 @@ void main() {
       [bobMissing(ApprovalHoldReason.joining)],
     );
     await crypto.processMlsMessage(await invitation(crypto));
+    expect(await devicesIn(crypto), {_own, 'dev_bob'});
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  // The group a lying server, or someone it works with, offers instead.
+  for (final (who, account, device) in [
+    ('a device its list does not name', 'acct_bob', 'dev_server'),
+    ('another person', 'acct_mallory', 'dev_mallory'),
+  ]) {
+    for (final taken in [true, false]) {
+      test(
+          'check A: an invitation by $who does not cost this device its own '
+          'group (${taken ? 'first commit under way' : 'nobody in it yet'})',
+          () async {
+        final (:api, :state, :crypto, fork: _) = await newChatSetup();
+        if (!taken) api.usedUp.add('dev_bob');
+        final forger = bindings.createDevice(account, device);
+        addTearDown(forger.close);
+        if (account == 'acct_mallory') {
+          api.others[account] = [
+            forger.signDeviceList(
+              DeviceListBody(
+                accountId: idBytes(account),
+                version: 1,
+                prevHash: DeviceListBody.zeroHash,
+                createdAtMs: 1,
+                change: DeviceListChange.genesis,
+                entries: [
+                  DeviceListPair(idBytes(device), forger.signingPublicKey()),
+                ],
+              ),
+              idBytes(device),
+            ),
+          ];
+          api.sharedBefore.add(account);
+          api.extraMembers['conv_1'] = [account];
+        }
+        if (taken) api.commitGate = Completer<void>();
+        final started = state.startConversation(
+          kind: 'dm',
+          memberAccountIds: ['acct_bob'],
+        );
+        if (taken) {
+          await _until(() => api.commitWaiting);
+        } else {
+          await started;
+        }
+        final package =
+            (await crypto.createReplenishmentKeyPackages(count: 1)).single;
+        forger.createGroup('conv_1');
+        await crypto.processMlsMessage(
+          MlsMessage(
+            id: 'mls_10',
+            conversationId: 'conv_1',
+            senderAccountId: account,
+            senderDeviceId: device,
+            kind: 'welcome',
+            payload:
+                forger.addMember('conv_1', package, _account, _own).welcome,
+            idempotencyKey: 'forged:10',
+            syncEventId: 10,
+            createdAt: DateTime.now().toUtc(),
+            recipientDeviceId: _own,
+          ),
+        );
+        // Its own group stays, and sync moved past the invitation.
+        expect(await crypto.localStore.loadSyncCursor(), 10);
+        expect(await devicesIn(crypto), {_own});
+        expect(await crypto.waitingAccounts('conv_1'), {'acct_bob'});
+        if (!taken) return;
+        api.commitGate!.complete();
+        await started;
+        // A sync pass may be the one sending it, and is not waited for.
+        for (var i = 0;
+            i < 200 &&
+                (await crypto.localStore.pendingMlsMessages()).isNotEmpty;
+            i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(api.bundles, hasLength(1));
+        expect(await devicesIn(crypto), {_own, 'dev_bob'});
+        expect(api.leaves['conv_1'], {'dev_bob'});
+        expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+      }, skip: skip);
+    }
+  }
+
+  test(
+      'check A: an invitation already waiting on the server is joined, not '
+      'raced', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    await loseChat(api, state);
+    api
+      ..addedElsewhere.add('conv_1')
+      ..welcomes.add(await invitation(crypto));
+    await state.finishChatSetup('conv_1');
+    expect(state.errorFor(Ops.send), isNull);
+    expect(api.claims, isEmpty);
     expect(await devicesIn(crypto), {_own, 'dev_bob'});
     expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
   }, skip: skip);
@@ -2324,7 +2437,8 @@ void main() {
       kind: 'dm',
       memberAccountIds: ['acct_bob'],
     );
-    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+    // No message: the device was in the chat, and nothing else shows it.
+    expect(await devicesIn(crypto), {_own, 'dev_bob'});
     final bundles = api.bundles.length;
     final claims = api.claims.length;
     Future<void> askAll() async {
@@ -2355,6 +2469,22 @@ void main() {
     await askAll();
     expect(await crypto.groupEpoch('conv_1'), isNull);
     expect(state.approvalHoldAccounts('conv_1'), isEmpty);
+
+    // Called new and this account's own, also as a group.
+    for (final kind in ['dm', 'group']) {
+      api
+        ..saysNew = true
+        ..answerId = 'conv_1'
+        ..kinds['conv_1'] = kind;
+      state.conversations = const [];
+      await state.startConversation(
+        kind: 'dm',
+        memberAccountIds: ['acct_bob'],
+      );
+      expect(api.bundles, hasLength(bundles), reason: kind);
+      expect(api.claims, hasLength(claims), reason: kind);
+      expect(await crypto.groupEpoch('conv_1'), isNull, reason: kind);
+    }
   }, skip: skip);
 
   test(
@@ -2471,7 +2601,7 @@ void main() {
       'away', () async {
     final (:api, :state, :crypto, fork: _) = await newChatSetup();
     await loseChat(api, state);
-    api.tooLate = ApiException(403, '{"error":"mls_not_in_group"}');
+    api.beatenWithUs = false;
     await state.finishChatSetup('conv_1');
     final server = bindings.createDevice('acct_bob', 'dev_server');
     addTearDown(server.close);
@@ -2488,7 +2618,7 @@ void main() {
       'next one, only when asked, is new and held', () async {
     final (:api, :state, :crypto, fork: _) = await newChatSetup();
     await loseChat(api, state);
-    api.tooLate = ApiException(403, '{"error":"mls_not_in_group"}');
+    api.beatenWithUs = false;
     await state.finishChatSetup('conv_1');
     api.setUpElsewhere.clear();
     state.handleAppLifecycleState(AppLifecycleState.resumed);
@@ -3206,8 +3336,20 @@ class _SharedChatApi extends _DiscoveryApi {
   /// claimed for them and no group is taken from a device outside.
   final Set<String> setUpElsewhere = <String>{};
 
-  /// How the next commit is refused because another device came first.
-  ApiException? tooLate;
+  /// Conversations another device set up with this device in it. Like the
+  /// real server: this device may claim, a commit for the first epoch is a
+  /// conflict, and one with nothing to commit is taken as known.
+  final Set<String> addedElsewhere = <String>{};
+
+  /// Another device's first commit comes just before this one's next, with
+  /// this device in it (a conflict) or not (refused).
+  bool? beatenWithUs;
+
+  /// Answers a new conversation as new, whatever the server has.
+  bool saysNew = false;
+
+  /// Welcomes waiting for this device in the event feed.
+  final List<MlsMessage> welcomes = <MlsMessage>[];
 
   /// Every commit waits here once set, as if the app stopped while sending.
   Completer<void>? commitGate;
@@ -3267,7 +3409,7 @@ class _SharedChatApi extends _DiscoveryApi {
     if (kind == 'dm') {
       for (final id in chats.keys) {
         if (kinds[id] == 'dm' && chats[id]!.single == memberAccountIds.single) {
-          return _chat(id, existed: true);
+          return _chat(id, existed: !saysNew);
         }
       }
     }
@@ -3329,12 +3471,15 @@ class _SharedChatApi extends _DiscoveryApi {
       commitWaiting = true;
       await gate.future;
     }
-    if (tooLate case final ApiException refusal) {
-      tooLate = null;
-      setUpElsewhere.add(id);
-      throw refusal;
+    if (beatenWithUs case final bool withUs) {
+      beatenWithUs = null;
+      (withUs ? addedElsewhere : setUpElsewhere).add(id);
     }
     if (setUpElsewhere.contains(id)) throw _notInGroup();
+    if (addedElsewhere.contains(id)) {
+      if (!bundle.hasCommit) return 1;
+      throw ApiException(409, '{"error":"mls_epoch_conflict","epoch":1}');
+    }
     final epoch = await super.sendMlsCommitBundle(
       token,
       id,
@@ -3347,6 +3492,37 @@ class _SharedChatApi extends _DiscoveryApi {
         .addAll([for (final ref in bundle.added) ref.deviceId]);
     return epoch;
   }
+
+  @override
+  Future<List<SyncEvent>> syncEvents(
+    String token, {
+    int after = 0,
+    int limit = 100,
+  }) async =>
+      [
+        ...await super.syncEvents(token, after: after, limit: limit),
+        for (final welcome in welcomes)
+          if (welcome.syncEventId > after)
+            SyncEvent(
+              id: welcome.syncEventId,
+              type: 'mls.message.created',
+              accountId: _account,
+              conversationId: welcome.conversationId,
+              payload: {'mls_message_id': welcome.id, 'kind': welcome.kind},
+              createdAt: welcome.createdAt,
+            ),
+      ];
+
+  @override
+  Future<List<MlsMessage>> mlsMessages(
+    String token, {
+    int after = 0,
+    int limit = 100,
+  }) async =>
+      [
+        for (final welcome in welcomes)
+          if (welcome.syncEventId > after) welcome,
+      ];
 
   @override
   Future<List<MlsPendingChange>> mlsPendingChanges(String token) async => [

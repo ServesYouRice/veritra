@@ -2406,7 +2406,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get chatHoldElsewhere =>
-      'Ово ћаскање је подешено на другом уређају. Отвориће се овде када га тај уређај дода. До тада ништа не може да се пошаље.';
+      'Ово ћаскање је подешено на другом уређају и овде још није спремно. Док не буде, са овог уређаја ништа не може да се пошаље.';
 
   @override
   String chatHoldChecking(String name) {
@@ -8255,7 +8255,7 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get chatHoldElsewhere =>
-      'Ovo ćaskanje je podešeno na drugom uređaju. Otvoriće se ovde kada ga taj uređaj doda. Do tada ništa ne može da se pošalje.';
+      'Ovo ćaskanje je podešeno na drugom uređaju i ovde još nije spremno. Dok ne bude, sa ovog uređaja ništa ne može da se pošalje.';
 
   @override
   String chatHoldChecking(String name) {

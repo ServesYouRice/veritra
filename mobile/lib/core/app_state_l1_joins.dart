@@ -226,7 +226,9 @@ extension AppStateL1Joins on AppState {
   /// With [repair] the DM existed before and nobody set it up; it is left
   /// alone unless [NewConversationCryptoService.beginRepair] allows it. A DM
   /// can be set up from several devices, and the server takes the first: one
-  /// that is too late waits for the other's Welcome.
+  /// that is too late waits for the other's Welcome. Once the server said
+  /// that this device was added, asking again only looks for that Welcome:
+  /// another try would spend the contact's key packages for nothing.
   Future<void> _setUpNewConversation(
     Conversation conversation,
     Iterable<String> memberAccountIds, {
@@ -238,6 +240,12 @@ extension AppStateL1Joins on AppState {
     final record = dm || conversation.isDm || conversation.isGroup
         ? _newConversations
         : null;
+    if ((await record?.unfinishedNewConversation(conversation.id))?.added ??
+        false) {
+      unawaited(_catchUpSyncEvents());
+      await refreshApprovalHoldSummary(conversation.id);
+      return;
+    }
     if (repair) {
       if (record == null ||
           !await record.beginRepair(conversation.id, asked.single)) {
@@ -319,6 +327,12 @@ extension AppStateL1Joins on AppState {
   }) async {
     final record = _newConversations;
     if (record == null || !await record.neverSetUp(conversationId)) return;
+    // Another device may have set it up already: its Welcome comes first.
+    try {
+      await _catchUpSyncEvents();
+    } on Object {
+      // The checks below say what is wrong.
+    }
     await _runScoped(Ops.send, () async {
       final peer = _repairPeer(conversationId);
       final conversation =

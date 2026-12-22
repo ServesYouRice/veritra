@@ -860,7 +860,7 @@
   "@chatDevicesNotJoined": {"placeholders": {"name": {"type": "String"}}},
   "chatHoldNotSetUp": "This chat isn't ready on this device yet, so nothing can be sent.",
   "chatHoldFinishSetUp": "Finish setting up",
-  "chatHoldElsewhere": "This chat was set up on another device. It opens here once that device has added this one. Until then, nothing can be sent.",
+  "chatHoldElsewhere": "This chat was set up on another device and isn't ready here yet. Until it is, nothing can be sent from this device.",
   "chatHoldChecking": "Checking {name}'s devices. Sending in this chat is paused until they're checked.",
   "@chatHoldChecking": {"placeholders": {"name": {"type": "String", "example": "Ana"}}},
   "chatHoldWaiting": "Waiting for {name} to open the app and approve their devices. Sending in this chat is paused.",

@@ -3111,12 +3111,17 @@ class AppState extends ChangeNotifier
       final mls = _mlsCrypto;
       final unfinished =
           await _newConversations?.unfinishedNewConversation(conversation.id);
-      final existingDm = conversation.isDm &&
-          unfinished == null &&
-          (conversation.existedOnServer ||
-              (conversation.createdBy != null &&
-                  conversation.createdBy != current.accountId) ||
-              (mls != null && await mls.groupEpoch(conversation.id) != null));
+      // Nor is a DM the server calls new when this device was in it before.
+      final existingDm = unfinished == null &&
+          ((conversation.isDm &&
+                  (conversation.existedOnServer ||
+                      (conversation.createdBy != null &&
+                          conversation.createdBy != current.accountId) ||
+                      (mls != null &&
+                          await mls.groupEpoch(conversation.id) != null))) ||
+              (kind == 'dm' &&
+                  (await _newConversations?.everSetUp(conversation.id) ??
+                      false)));
       alreadyThere = existingDm;
       if (!existingDm) {
         // Whoever it was made with before a stop is still waited for.
@@ -10817,7 +10822,10 @@ class AppState extends ChangeNotifier
             // nobody else is in, goes too and its Welcome can be joined.
             final otherFirst = (err.serverCode == 'mls_not_in_group' ||
                     err.serverCode == 'mls_epoch_conflict') &&
-                (await _newConversations?.abandonNewConversation(message) ??
+                (await _newConversations?.abandonNewConversation(
+                      message,
+                      added: err.serverCode == 'mls_epoch_conflict',
+                    ) ??
                     false);
             if (otherFirst) {
               unawaited(refreshApprovalHoldSummary(message.conversationId));

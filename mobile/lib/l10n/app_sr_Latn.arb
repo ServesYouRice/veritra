@@ -645,7 +645,7 @@
   "chatDevicesNotJoined": "Neki uređaji korisnika {name} se još nisu pridružili.",
   "chatHoldNotSetUp": "Ovo ćaskanje još nije spremno na ovom uređaju, pa ništa ne može da se pošalje.",
   "chatHoldFinishSetUp": "Završi podešavanje",
-  "chatHoldElsewhere": "Ovo ćaskanje je podešeno na drugom uređaju. Otvoriće se ovde kada ga taj uređaj doda. Do tada ništa ne može da se pošalje.",
+  "chatHoldElsewhere": "Ovo ćaskanje je podešeno na drugom uređaju i ovde još nije spremno. Dok ne bude, sa ovog uređaja ništa ne može da se pošalje.",
   "chatHoldChecking": "Proveravaju se uređaji korisnika {name}. Slanje u ovom ćaskanju je pauzirano dok se ne provere.",
   "chatHoldWaiting": "Čeka se da {name} otvori aplikaciju i odobri svoje uređaje. Slanje u ovom ćaskanju je pauzirano.",
   "chatHoldJoining": "Uređaji korisnika {name} još nisu u ovom ćaskanju. Slanje u ovom ćaskanju je pauzirano dok se bar jedan ne pridruži.",

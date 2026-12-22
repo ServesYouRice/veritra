@@ -274,9 +274,10 @@ the chat stayed unusable for both people. A device now offers to finish it.
 | --- | --- |
 | Which chats | DMs only. Groups, private channels and communities are unchanged. |
 | When | Only when a person asks: "Finish setting up" in the chat, or starting the chat again. Never by a sync, a restart or a server event. |
-| Who | Either person, on any device, in a chat they accepted. |
-| Never | On a device that is or was in the chat. That is judged from local evidence only (its group, leaf verdicts, a dropped group's mark, any message, an invitation it could not open, a pause, a record of making it), never from what the server says. |
-| Added | The approved devices of the two people. Other accounts the server lists are left out, also for a new DM. |
+| Who | Either person, on any device, in a chat that is open for them (not a message request, not a blocked person). Whether it was a request is the server's word, as for every chat; the chat names the other person. |
+| Never | On a device that is or was in the chat. That is judged from local evidence only (its group, leaf verdicts, a dropped group's mark, any message, an invitation it could not open, a pause, a record of making it), never from what the server says, also when it calls the DM new. |
+| First | The app catches up, so an invitation that is already waiting is joined instead. |
+| Added | When it is set up: the approved devices of the two people. Other accounts the server lists are left out then, also for a new DM. |
 | Hold | Starts before anything else, for the other person, and ends only as above: one of their approved devices is a leaf. |
 
 The server takes the first commit of a chat and refuses the others
@@ -284,13 +285,25 @@ The server takes the first commit of a chat and refuses the others
 this device). The device that was too late gives up its own group and joins
 the other's through its Welcome, whichever of the refusal and the Welcome
 arrives first. Only a DM group at its first epoch with this device as its one
-leaf is given up: nobody else was ever in it, and the hold kept anything from
-being encrypted in it. An invitation that cannot be opened gives nothing up.
+leaf is given up: the hold kept anything from being encrypted in it.
 
-What a dishonest server can do with this: refuse, or offer the wrong chat, so
-that no message gets through. It could already do that. It cannot have a chat
-made again on a device that was in it, have a device or account added that is
-not approved and asked for, or end a hold.
+Until its first commit is answered, a device cannot know whether the server
+took it and the other person is already in its group. So a Welcome replaces
+that group only when the group it brings is judged first and found to be the
+same DM: someone else is in it, and every leaf is an approved device of the
+two people. Any other Welcome, and one that cannot be opened, is passed over;
+the device keeps its group, and the chat says an invitation did not work.
+
+After `mls_epoch_conflict` this device is in the other group, so asking again
+only looks for its Welcome. Another try would spend the other person's key
+packages for nothing.
+
+What a dishonest server can do with this is keep messages from getting
+through: refuse, withhold the Welcome, offer the wrong chat, or take two first
+commits and swap their Welcomes. It could already do that by delivering
+nothing. It cannot have a chat made again on a device that was in it, replace
+a group with one that holds a device that is not approved or another person,
+or end a hold.
 
 Tests: `check A` in `mobile/test/l1_app_state_lists_test.dart`, and
 `mobile/test/dm_repair_live_e2e_test.dart` against the real server (in

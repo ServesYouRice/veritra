@@ -237,12 +237,14 @@ abstract interface class ApprovedDeviceDiscoveryCryptoService {
 }
 
 /// A conversation this device made and has not set up: the accounts it was
-/// made with, whether it was asked for as a DM, and whether the server
-/// answered that another device set it up.
+/// made with, whether it was asked for as a DM, whether the server answered
+/// that another device set it up, and whether it said that device added this
+/// one, so that its Welcome is all there is to wait for.
 typedef UnfinishedConversation = ({
   Set<String> accounts,
   bool dm,
   bool elsewhere,
+  bool added,
 });
 
 /// What this device still owes a conversation it made. The server creates a
@@ -262,6 +264,11 @@ abstract interface class NewConversationCryptoService {
     Set<String> accountIds, {
     required bool dm,
   });
+
+  /// Whether something here shows that [conversationId] was set up before:
+  /// the evidence [neverSetUp] looks for. A new conversation has none, so one
+  /// the server calls new is not set up again when it has.
+  Future<bool> everSetUp(String conversationId);
 
   /// Whether nothing here shows that [conversationId] was ever set up: this
   /// device holds no group for it and never did, has no message of it, no
@@ -285,8 +292,12 @@ abstract interface class NewConversationCryptoService {
   /// device's Welcome can be joined, and settles [item]; the hold stays.
   /// Only a DM group still at its first epoch goes: nobody else was ever in
   /// it and nothing was sent in it. False, with nothing changed, for any
-  /// other.
-  Future<bool> abandonNewConversation(PendingMlsMessage item);
+  /// other. [added] is whether the server said the other device added this
+  /// one.
+  Future<bool> abandonNewConversation(
+    PendingMlsMessage item, {
+    required bool added,
+  });
 
   /// What [conversationId] was made with, when this device made it and
   /// stopped before its group was there. Null for any other, also one

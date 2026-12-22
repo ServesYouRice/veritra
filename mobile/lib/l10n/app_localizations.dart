@@ -3966,7 +3966,7 @@ abstract class AppLocalizations {
   /// No description provided for @chatHoldElsewhere.
   ///
   /// In en, this message translates to:
-  /// **'This chat was set up on another device. It opens here once that device has added this one. Until then, nothing can be sent.'**
+  /// **'This chat was set up on another device and isn\'t ready here yet. Until it is, nothing can be sent from this device.'**
   String get chatHoldElsewhere;
 
   /// No description provided for @chatHoldChecking.
