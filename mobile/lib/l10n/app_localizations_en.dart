@@ -2439,6 +2439,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Your device list changed in a way that can\'t be verified. Sending in this chat is paused.';
 
   @override
+  String chatHoldOutsider(String name) {
+    return '$name is also in this chat, which should only have you and one other person. Sending is paused until they leave.';
+  }
+
+  @override
   String get chatHoldCheckAgain => 'Check again';
 
   @override
@@ -2906,6 +2911,20 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get errorConversationApprovalHeld =>
       'Sending in this chat is paused because of someone\'s devices. The notice in the chat says whose and why.';
+
+  @override
+  String get errorDirectChatPerson =>
+      'This app couldn\'t confirm that this chat is with the person it was shown with, so nothing was sent. Go back to your chats, check the name and open it again.';
+
+  @override
+  String errorDirectChatSomeoneElse(String name) {
+    return 'The server answered with a chat that isn\'t with $name, so it wasn\'t opened. Nothing was changed or sent.';
+  }
+
+  @override
+  String errorDirectChatUnsure(String name) {
+    return 'This device can\'t tell yet whether that chat is with $name, so it wasn\'t opened. Try again later.';
+  }
 
   @override
   String get errorDeviceListNotApproved =>

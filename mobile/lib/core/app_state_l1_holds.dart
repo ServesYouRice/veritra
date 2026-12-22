@@ -42,6 +42,10 @@ enum ApprovalHoldReason {
 
   /// A validly signed statement forked the pinned list (sticky).
   conflict,
+
+  /// A device of someone who is not one of the two people of this direct
+  /// chat is a leaf, whatever that account's list says.
+  outsider,
 }
 
 /// One account that holds a conversation, with the most serious reason
@@ -104,6 +108,10 @@ extension AppStateL1Holds on AppState {
     } on ConversationApprovalHeldException {
       unawaited(refreshApprovalHoldSummary(conversationId));
       rethrow;
+    } on DirectChatPersonException {
+      // The name shown is out of date, or nobody is known: show what is.
+      _announceDirectPeople();
+      rethrow;
     } on NativeCryptoException {
       // No group to encrypt to: say so when that is why.
       await refreshApprovalHoldSummary(conversationId);
@@ -139,6 +147,7 @@ extension AppStateL1Holds on AppState {
       return;
     }
     if (generation != _sessionGeneration) return;
+    _announceDirectPeople();
     final before = _l1Holds.shown[conversationId] ?? const [];
     if (listEquals(before, next)) return;
     if (next.isEmpty) {
@@ -161,11 +170,16 @@ extension AppStateL1Holds on AppState {
       verdicts.putIfAbsent(account, () => <LeafVerdict>{}).add(leaf.verdict);
     }
     final out = <ApprovalHoldAccount>[];
+    final people = verdicts.isEmpty
+        ? null
+        : await _directChats?.directChatPeople(conversationId);
     for (final entry in verdicts.entries) {
       final account = entry.key;
       final pin = await localStore.loadDeviceListPin(account);
       final ApprovalHoldReason reason;
-      if (pin != null && pin.conflict) {
+      if (people != null && !people.contains(account)) {
+        reason = ApprovalHoldReason.outsider;
+      } else if (pin != null && pin.conflict) {
         reason = ApprovalHoldReason.conflict;
       } else if (entry.value.contains(LeafVerdict.unapproved)) {
         reason = ApprovalHoldReason.unapproved;

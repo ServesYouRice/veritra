@@ -321,6 +321,77 @@ abstract interface class NewConversationCryptoService {
   Future<Set<String>> waitingAccounts(String conversationId);
 }
 
+/// A conversation as the server lists it: whether it calls it a direct chat,
+/// and whom it names as the other person.
+typedef ListedChat = ({String id, bool direct, String? person});
+
+/// What this device can tell about a direct chat and the person asked for.
+enum DirectChatMatch {
+  /// It is with that person, or nobody was ever in it: from now on it is with
+  /// them and nobody else.
+  theirs,
+
+  /// It is with someone else, or it is no direct chat.
+  someoneElse,
+
+  /// It was in use before, and nothing here shows with whom.
+  unsure,
+}
+
+/// Who each direct chat is with, as this device can tell by itself: from
+/// whom the person asked for, and from the people with an approved device in
+/// the chat's group. The name the server lists stands in only until one of
+/// these is known, and once known the person never changes. Only the two
+/// people are ever added to a direct chat; anyone else in its group holds it.
+/// Kept apart from [MlsConversationCryptoService] so a service without it is
+/// simply never asked.
+abstract interface class DirectChatCryptoService {
+  /// The other person of [conversationId], or null when it is not known here
+  /// to be a direct chat (nothing is read; see [learnDirectChats]).
+  String? directPerson(String conversationId);
+
+  /// Whether [conversationId] was listed as a direct chat and is a group or
+  /// a channel here (nothing is read; see [learnDirectChats]).
+  bool knownAsGroup(String conversationId);
+
+  /// Finds out who the chats of [listed] are with, before they are shown.
+  Future<void> learnDirectChats(Iterable<ListedChat> listed);
+
+  /// The person asked for a chat with [accountId] and the server answered
+  /// with [conversationId], naming [listed] as its other person if anyone.
+  /// Nothing is changed unless the answer is [DirectChatMatch.theirs].
+  Future<DirectChatMatch> claimDirectChat(
+    String conversationId,
+    String accountId, {
+    String? listed,
+  });
+
+  /// The accounts that may have devices in [conversationId]: the two people
+  /// of a direct chat (this one alone while the other is not known), or null
+  /// for any other conversation.
+  Future<Set<String>?> directChatPeople(String conversationId);
+}
+
+/// Encryption to a direct chat was refused because the app shows it with
+/// someone other than the person it is with. Nothing was encrypted.
+class DirectChatPersonException implements Exception {
+  const DirectChatPersonException(this.conversationId);
+  final String conversationId;
+
+  @override
+  String toString() => 'DirectChatPersonException';
+}
+
+/// A membership change named only people who are not in the direct chat.
+/// Nothing was staged.
+class DirectChatAddRefusedException implements Exception {
+  const DirectChatAddRefusedException(this.conversationId);
+  final String conversationId;
+
+  @override
+  String toString() => 'DirectChatAddRefusedException';
+}
+
 /// A membership change named only devices that are not on their accounts'
 /// approved-device lists now (L1, D94). Nothing was staged; the change stays
 /// pending and is offered again.
@@ -697,6 +768,14 @@ abstract interface class ConversationAuthority {
   Set<String> memberAccounts(String conversationId);
   String? conversationKind(String conversationId);
   String? conversationChannel(String conversationId);
+}
+
+/// Whom the app shows each direct chat with. An authority that is one is
+/// asked right before anything is encrypted to a direct chat, so nothing goes
+/// to a person under someone else's name ([DirectChatPersonException]).
+abstract interface class DirectChatSource {
+  /// The other person shown for [conversationId]; null when it shows none.
+  String? shownDirectPerson(String conversationId);
 }
 
 /// Sends into one channel of a community's shared group (C0). Kept apart

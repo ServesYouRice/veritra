@@ -4029,6 +4029,12 @@ abstract class AppLocalizations {
   /// **'Your device list changed in a way that can\'t be verified. Sending in this chat is paused.'**
   String get chatHoldOwnConflict;
 
+  /// No description provided for @chatHoldOutsider.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is also in this chat, which should only have you and one other person. Sending is paused until they leave.'**
+  String chatHoldOutsider(String name);
+
   /// No description provided for @chatHoldCheckAgain.
   ///
   /// In en, this message translates to:
@@ -4724,6 +4730,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Sending in this chat is paused because of someone\'s devices. The notice in the chat says whose and why.'**
   String get errorConversationApprovalHeld;
+
+  /// No description provided for @errorDirectChatPerson.
+  ///
+  /// In en, this message translates to:
+  /// **'This app couldn\'t confirm that this chat is with the person it was shown with, so nothing was sent. Go back to your chats, check the name and open it again.'**
+  String get errorDirectChatPerson;
+
+  /// No description provided for @errorDirectChatSomeoneElse.
+  ///
+  /// In en, this message translates to:
+  /// **'The server answered with a chat that isn\'t with {name}, so it wasn\'t opened. Nothing was changed or sent.'**
+  String errorDirectChatSomeoneElse(String name);
+
+  /// No description provided for @errorDirectChatUnsure.
+  ///
+  /// In en, this message translates to:
+  /// **'This device can\'t tell yet whether that chat is with {name}, so it wasn\'t opened. Try again later.'**
+  String errorDirectChatUnsure(String name);
 
   /// No description provided for @errorDeviceListNotApproved.
   ///

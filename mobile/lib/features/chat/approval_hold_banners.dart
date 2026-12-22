@@ -41,7 +41,8 @@ class ApprovalHoldBanners extends StatelessWidget {
             key: ValueKey<String>('l1-hold-${hold.accountId}'),
             leading: Icon(
               hold.reason == ApprovalHoldReason.conflict ||
-                      hold.reason == ApprovalHoldReason.unapproved
+                      hold.reason == ApprovalHoldReason.unapproved ||
+                      hold.reason == ApprovalHoldReason.outsider
                   ? Icons.gpp_maybe_outlined
                   : Icons.devices_other_outlined,
             ),
@@ -102,6 +103,7 @@ class ApprovalHoldBanners extends StatelessWidget {
         hold.own ? l10n.chatHoldOwnUnapproved : l10n.chatHoldUnapproved(name),
       ApprovalHoldReason.conflict =>
         hold.own ? l10n.chatHoldOwnConflict : l10n.chatHoldConflict(name),
+      ApprovalHoldReason.outsider => l10n.chatHoldOutsider(name),
     };
   }
 

@@ -2456,6 +2456,11 @@ class AppLocalizationsSr extends AppLocalizations {
       'Ваша листа уређаја промењена је на начин који не може да се провери. Слање у овом ћаскању је паузирано.';
 
   @override
+  String chatHoldOutsider(String name) {
+    return 'У овом ћаскању је и корисник $name, а требало би да будете само ви и још једна особа. Слање је паузирано док тај корисник не изађе.';
+  }
+
+  @override
   String get chatHoldCheckAgain => 'Провери поново';
 
   @override
@@ -2925,6 +2930,20 @@ class AppLocalizationsSr extends AppLocalizations {
   @override
   String get errorConversationApprovalHeld =>
       'Слање у овом ћаскању је паузирано због нечијих уређаја. Обавештење у ћаскању каже чијих и зашто.';
+
+  @override
+  String get errorDirectChatPerson =>
+      'Апликација није могла да потврди да је ово ћаскање са особом под чијим именом је приказано, па ништа није послато. Вратите се на ћаскања, проверите име и отворите га поново.';
+
+  @override
+  String errorDirectChatSomeoneElse(String name) {
+    return 'Сервер је вратио ћаскање које није са корисником $name, па није отворено. Ништа није промењено ни послато.';
+  }
+
+  @override
+  String errorDirectChatUnsure(String name) {
+    return 'Овај уређај још не може да утврди да ли је то ћаскање са корисником $name, па није отворено. Покушајте касније.';
+  }
 
   @override
   String get errorDeviceListNotApproved =>
@@ -8305,6 +8324,11 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
       'Vaša lista uređaja promenjena je na način koji ne može da se proveri. Slanje u ovom ćaskanju je pauzirano.';
 
   @override
+  String chatHoldOutsider(String name) {
+    return 'U ovom ćaskanju je i korisnik $name, a trebalo bi da budete samo vi i još jedna osoba. Slanje je pauzirano dok taj korisnik ne izađe.';
+  }
+
+  @override
   String get chatHoldCheckAgain => 'Proveri ponovo';
 
   @override
@@ -8777,6 +8801,20 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   @override
   String get errorConversationApprovalHeld =>
       'Slanje u ovom ćaskanju je pauzirano zbog nečijih uređaja. Obaveštenje u ćaskanju kaže čijih i zašto.';
+
+  @override
+  String get errorDirectChatPerson =>
+      'Aplikacija nije mogla da potvrdi da je ovo ćaskanje sa osobom pod čijim imenom je prikazano, pa ništa nije poslato. Vratite se na ćaskanja, proverite ime i otvorite ga ponovo.';
+
+  @override
+  String errorDirectChatSomeoneElse(String name) {
+    return 'Server je vratio ćaskanje koje nije sa korisnikom $name, pa nije otvoreno. Ništa nije promenjeno ni poslato.';
+  }
+
+  @override
+  String errorDirectChatUnsure(String name) {
+    return 'Ovaj uređaj još ne može da utvrdi da li je to ćaskanje sa korisnikom $name, pa nije otvoreno. Pokušajte kasnije.';
+  }
 
   @override
   String get errorDeviceListNotApproved =>
