@@ -4737,6 +4737,12 @@ abstract class AppLocalizations {
   /// **'This app couldn\'t confirm that this chat is with the person it was shown with, so nothing was sent. Go back to your chats, check the name and open it again.'**
   String get errorDirectChatPerson;
 
+  /// No description provided for @errorDirectChatNotKnown.
+  ///
+  /// In en, this message translates to:
+  /// **'This device can\'t tell yet who this chat is with, so nothing was sent. Try again later.'**
+  String get errorDirectChatNotKnown;
+
   /// No description provided for @errorDirectChatSomeoneElse.
   ///
   /// In en, this message translates to:

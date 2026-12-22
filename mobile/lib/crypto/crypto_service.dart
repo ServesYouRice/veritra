@@ -379,10 +379,12 @@ abstract interface class DirectChatCryptoService {
 }
 
 /// Encryption to a direct chat was refused because the app shows it with
-/// someone other than the person it is with. Nothing was encrypted.
+/// someone other than the person it is with or, when [unsure], because this
+/// device cannot tell yet who that is. Nothing was encrypted.
 class DirectChatPersonException implements Exception {
-  const DirectChatPersonException(this.conversationId);
+  const DirectChatPersonException(this.conversationId, {this.unsure = false});
   final String conversationId;
+  final bool unsure;
 
   @override
   String toString() => 'DirectChatPersonException';

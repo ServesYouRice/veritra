@@ -2936,6 +2936,10 @@ class AppLocalizationsSr extends AppLocalizations {
       'Апликација није могла да потврди да је ово ћаскање са особом под чијим именом је приказано, па ништа није послато. Вратите се на ћаскања, проверите име и отворите га поново.';
 
   @override
+  String get errorDirectChatNotKnown =>
+      'Овај уређај још не може да утврди с ким је ово ћаскање, па ништа није послато. Покушајте касније.';
+
+  @override
   String errorDirectChatSomeoneElse(String name) {
     return 'Сервер је вратио ћаскање које није са корисником $name, па није отворено. Ништа није промењено ни послато.';
   }
@@ -8805,6 +8809,10 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   @override
   String get errorDirectChatPerson =>
       'Aplikacija nije mogla da potvrdi da je ovo ćaskanje sa osobom pod čijim imenom je prikazano, pa ništa nije poslato. Vratite se na ćaskanja, proverite ime i otvorite ga ponovo.';
+
+  @override
+  String get errorDirectChatNotKnown =>
+      'Ovaj uređaj još ne može da utvrdi s kim je ovo ćaskanje, pa ništa nije poslato. Pokušajte kasnije.';
 
   @override
   String errorDirectChatSomeoneElse(String name) {

@@ -1025,6 +1025,7 @@
   "errorConversationPaused": "Sending is paused in this conversation.",
   "errorConversationApprovalHeld": "Sending in this chat is paused because of someone's devices. The notice in the chat says whose and why.",
   "errorDirectChatPerson": "This app couldn't confirm that this chat is with the person it was shown with, so nothing was sent. Go back to your chats, check the name and open it again.",
+  "errorDirectChatNotKnown": "This device can't tell yet who this chat is with, so nothing was sent. Try again later.",
   "errorDirectChatSomeoneElse": "The server answered with a chat that isn't with {name}, so it wasn't opened. Nothing was changed or sent.",
   "@errorDirectChatSomeoneElse": {"placeholders": {"name": {"type": "String", "example": "Ana"}}},
   "errorDirectChatUnsure": "This device can't tell yet whether that chat is with {name}, so it wasn't opened. Try again later.",

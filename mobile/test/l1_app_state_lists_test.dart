@@ -9,6 +9,7 @@ import 'package:drift/native.dart';
 import 'package:private_messenger/core/api_client.dart';
 import 'package:private_messenger/core/app_state.dart';
 import 'package:private_messenger/core/device_lists.dart';
+import 'package:private_messenger/core/errors.dart';
 import 'package:private_messenger/core/models.dart';
 import 'package:private_messenger/core/roles/governance.dart';
 import 'package:private_messenger/core/roles/governance_codec.dart';
@@ -3901,7 +3902,18 @@ void main() {
           AppPayloadType.text,
           const <String, Object?>{'text': 'hello'},
         );
-    await expectLater(encrypt(), throwsA(isA<DirectChatPersonException>()));
+    await expectLater(
+      encrypt(),
+      throwsA(
+        isA<DirectChatPersonException>()
+            .having((error) => error.unsure, 'unsure', isTrue)
+            .having(
+              (error) => describeError(error, englishL10n),
+              'text',
+              englishL10n.errorDirectChatNotKnown,
+            ),
+      ),
+    );
     expect(
       await crypto.claimDirectChat('conv_1', 'acct_bob'),
       DirectChatMatch.theirs,
@@ -4126,6 +4138,95 @@ void main() {
       expect(state.conversations.single.peerAccountId, 'acct_bob');
       expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
     }
+  }, skip: skip);
+
+  for (final checked in [true, false]) {
+    test(
+        "right person: a direct chat ${checked ? 'known to be with Bob' : ''}"
+        "${checked ? '' : 'not known yet'} that the server lists as a private "
+        "channel's group stays a direct chat, and nobody is added", () async {
+      final _SharedChatApi api;
+      final AppState state;
+      final NativeCryptoService crypto;
+      if (checked) {
+        (:api, :state, :crypto, carol: _) = await chatWithBob();
+      } else {
+        (:api, :state, :crypto, fork: _) = await newChatSetup();
+        personWithDevice(api, 'acct_carol', 'dev_carol');
+        api
+          ..listHidden.add('acct_bob')
+          ..chats['conv_1'] = ['acct_bob']
+          ..kinds['conv_1'] = 'dm'
+          ..madeByPeer.add('conv_1');
+        await state.refreshConversations();
+        api.welcomes.add(await invitation(crypto));
+        await _catchUp(state);
+      }
+      expect(crypto.directPersonChecked('conv_1'), checked);
+      state
+        ..reconcileFallback = Duration.zero
+        ..l1JoinAuditInterval = Duration.zero;
+      api.claims.clear();
+      api
+        ..extraMembers['conv_1'] = ['acct_carol']
+        ..reportsExtra = true;
+      for (final listedSo in [true, false]) {
+        state.channelsByCommunity = {
+          if (listedSo)
+            'comm_1': [
+              Channel(
+                id: 'ch_1',
+                communityId: 'comm_1',
+                name: '',
+                kind: 'private',
+                conversationId: 'conv_1',
+                layoutGeneration: 1,
+              ),
+            ],
+        };
+        await crypto.refreshApprovalHold('conv_1');
+        for (var i = 0; i < 3; i++) {
+          api.events.add(
+            SyncEvent(
+              id: (listedSo ? 20 : 30) + i,
+              type: 'membership.updated',
+              accountId: 'acct_carol',
+              conversationId: 'conv_1',
+              payload: const {'conversation_id': 'conv_1', 'role': 'member'},
+              createdAt: DateTime.now().toUtc(),
+            ),
+          );
+          await _catchUp(state);
+        }
+        await state.refreshConversations();
+        expect(crypto.knownDirect('conv_1'), isTrue);
+        expect(state.conversations.single.isDm, isTrue);
+        expect(state.conversations.single.peerAccountId, 'acct_bob');
+        expect(await devicesIn(crypto), {_own, 'dev_bob'});
+        expect(api.claims, isEmpty);
+      }
+      expect(await state.sendMessageTo('conv_1', 'hello'), checked);
+    }, skip: skip);
+  }
+
+  test(
+      'right person: a listed chat that cannot be read is not opened, and the '
+      'app says so', () async {
+    final (:api, :state, crypto: _, fork: _) = await newChatSetup();
+    final unreadable = 'conv_${'x' * 200}';
+    api
+      ..chats[unreadable] = ['acct_bob']
+      ..kinds[unreadable] = 'dm';
+    await state.refreshConversations();
+    expect(state.existingDmWith('acct_bob')?.id, unreadable);
+    final opened = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+      memberNames: {'acct_bob': 'Bob'},
+    );
+    expect(opened, isNull);
+    expect(state.error, englishL10n.errorDirectChatUnsure('Bob'));
+    expect(state.selectedConversationId, isNull);
   }, skip: skip);
 
   test('right person: a restart keeps the person of a chat', () async {

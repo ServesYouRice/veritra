@@ -1692,10 +1692,11 @@ class NativeCryptoService
 
   /// What [conversationId] is, judged now; null when nothing says so.
   ///
-  /// Whether it is a direct chat at all, in this order: a role record or a
-  /// private channel's marker says no, for good (no group gains one later);
-  /// what is stored; what this device made it as; what the server called it
-  /// first ([listed]), which it cannot change afterwards.
+  /// Whether it is a direct chat at all, in this order: one with a checked
+  /// person stays one; a role record says no, for good (no group gains one
+  /// later); what is stored; what this device made it as; what the server
+  /// called it first ([listed], or a private channel's group), which it cannot
+  /// change afterwards.
   ///
   /// With whom: who is stored as checked; whom this device made it with; the
   /// one other account in its group, checked once a device of theirs is
@@ -1708,12 +1709,15 @@ class NativeCryptoService
     Iterable<ApprovalLeaf>? leaves,
     ListedChat? listed,
   }) async {
+    final stored = await _storedDirectChat(conversationId);
+    if (stored != null && stored.checked) return stored;
+    // Which group is a private channel's is the server's word too, so it is
+    // asked only while nothing is known.
     if (governanceOf(conversationId) != null ||
-        await _isPrivateChannelGroup(conversationId)) {
+        (stored == null && await _isPrivateChannelGroup(conversationId))) {
       return _noDirectChat;
     }
-    final stored = await _storedDirectChat(conversationId);
-    if (stored != null && (!stored.direct || stored.checked)) return stored;
+    if (stored != null && !stored.direct) return stored;
     final made = await _newConversation(conversationId);
     if (made != null && !made.dm) return _noDirectChat;
     if (made != null && made.accounts.length == 1) {
@@ -1916,9 +1920,11 @@ class NativeCryptoService
     final direct = person != null ||
         shown != null ||
         _authority?.conversationKind(conversationId) == 'dm';
-    if (authority.nameOutOfDate(conversationId) ||
-        (direct && (person != shown || !directPersonChecked(conversationId)))) {
+    if (authority.nameOutOfDate(conversationId) || person != shown) {
       throw DirectChatPersonException(conversationId);
+    }
+    if (direct && !directPersonChecked(conversationId)) {
+      throw DirectChatPersonException(conversationId, unsure: true);
     }
   }
 

@@ -774,6 +774,7 @@
   "errorConversationPaused": "Slanje je pauzirano u ovom razgovoru.",
   "errorConversationApprovalHeld": "Slanje u ovom ćaskanju je pauzirano zbog nečijih uređaja. Obaveštenje u ćaskanju kaže čijih i zašto.",
   "errorDirectChatPerson": "Aplikacija nije mogla da potvrdi da je ovo ćaskanje sa osobom pod čijim imenom je prikazano, pa ništa nije poslato. Vratite se na ćaskanja, proverite ime i otvorite ga ponovo.",
+  "errorDirectChatNotKnown": "Ovaj uređaj još ne može da utvrdi s kim je ovo ćaskanje, pa ništa nije poslato. Pokušajte kasnije.",
   "errorDirectChatSomeoneElse": "Server je vratio ćaskanje koje nije sa korisnikom {name}, pa nije otvoreno. Ništa nije promenjeno ni poslato.",
   "errorDirectChatUnsure": "Ovaj uređaj još ne može da utvrdi da li je to ćaskanje sa korisnikom {name}, pa nije otvoreno. Pokušajte kasnije.",
   "errorDeviceListNotApproved": "Taj uređaj još nije na odobrenoj listi svog vlasnika. Biće dodat kada bude.",

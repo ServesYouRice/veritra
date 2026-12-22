@@ -401,10 +401,10 @@ name. The device now works both out itself, keeps the answer
 
 | Is it a DM? In this order | |
 | --- | --- |
-| Its group has a role record, or is a private channel's | No, for good: no group gains a record later. |
-| This device made it as one, or was asked to open it as one | Yes, for good |
+| This device is sure of the person (below) | Yes, for good |
+| Its group has a role record | No, for good: no group gains a record later. |
 | This device made it as a group | No, for good |
-| What the server called it first | Kept: what it is called later changes nothing. |
+| What the server called it first (also: a private channel's group) | Kept: what it is called later changes nothing. |
 
 | With whom? In this order | Sure? |
 | --- | --- |
@@ -428,16 +428,17 @@ What it does not do:
   safety number is the check for that.
 - A chat this device was never in shows the server's first name until its group
   says who is in it. Nothing can be sent in it before then.
-- A DM that the server calls a group from the first time on is a group here,
-  and is shown as one, unless it was made here.
+- What the server calls a chat the very first time is kept when nothing here
+  says otherwise. A DM it calls a group from the start is a group here, and is
+  shown as one. A group without a role record that it calls a DM from the start
+  is a DM here, and is held once a third person is in it.
 - A server can still keep a chat from working. It cannot make it someone
   else's. When it answers a request for a chat with a group this device was
-  never in, that group is not usable here afterwards, unless it has a role
-  record.
-- "New chat" does not open a DM this device was in, whose group is gone here
-  and whose person was never worked out (a restored backup). It opens from the
-  list, and nothing can be sent until a device of the other person adds this
-  one again.
+  never in, that group is not usable here afterwards.
+- "New chat" does not open a DM that has messages here but no group, and whose
+  person was never worked out (a restored backup, or a newly linked device that
+  is not in the chat yet). It opens from the list, and nothing can be sent
+  until another device adds this one.
 
 Groups, private channels and communities are unchanged. Nothing changed on the
 server or in the database layout.

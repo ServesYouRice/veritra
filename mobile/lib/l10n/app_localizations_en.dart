@@ -2917,6 +2917,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'This app couldn\'t confirm that this chat is with the person it was shown with, so nothing was sent. Go back to your chats, check the name and open it again.';
 
   @override
+  String get errorDirectChatNotKnown =>
+      'This device can\'t tell yet who this chat is with, so nothing was sent. Try again later.';
+
+  @override
   String errorDirectChatSomeoneElse(String name) {
     return 'The server answered with a chat that isn\'t with $name, so it wasn\'t opened. Nothing was changed or sent.';
   }

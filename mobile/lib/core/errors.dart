@@ -105,7 +105,9 @@ String describeError(
     return strings.errorConversationApprovalHeld;
   }
   if (error is DirectChatPersonException) {
-    return strings.errorDirectChatPerson;
+    return error.unsure
+        ? strings.errorDirectChatNotKnown
+        : strings.errorDirectChatPerson;
   }
   if (error is DeviceListNotApprovedException) {
     return strings.errorDeviceListNotApproved;
