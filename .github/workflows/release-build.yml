@@ -1,0 +1,323 @@
+name: Release build
+
+# Builds the server image on GitHub's hosted runners from every merge to main
+# that can change it, and uploads it to GHCR as main-<commit time>-<commit>
+# once main contains the commit (card VE-06, owner decision 2026-12-21). The build runs
+# scripts/release-image.sh --no-push: the same checks, scans, Trivy scan and
+# hardened smoke as the local release command. No secret is stored in GitHub
+# and nothing here reaches a server. The job that can write packages runs no
+# code from the repository.
+#
+# An image is fit for production only when the same digest also carries
+# checked-<commit>. ci.yml's release-checked job adds that tag once every
+# other CI job has passed; if CI finished before this build uploaded, run this
+# workflow by hand with "full" ticked to add it (main's newest commit only).
+#
+# release.yml (the attested release on v* tags) is separate and unchanged.
+
+on:
+  push:
+    branches:
+      - main
+    # What the image is made from and what builds it.
+    paths:
+      - "server/**"
+      - ".go-version"
+      - ".dockerignore"
+      - ".gitattributes"
+      - "deploy/**"
+      - "scripts/release-image.sh"
+      - "scripts/smoke-deploy.sh"
+      - "scripts/smoke-deploy/**"
+      - "scripts/check-go-toolchain.sh"
+      - "scripts/audit-rust.sh"
+      - "scripts/check-rust-audit-expiry.sh"
+      - "scripts/check-rust-audit-policy.py"
+      - "crypto/rust/audit-policy.json"
+      - ".github/workflows/release-build.yml"
+      - ".github/actions/release-checked/**"
+  workflow_dispatch:
+    inputs:
+      full:
+        description: "Mark the image already built for this commit as checked. Needs the complete CI evidence for the commit. Builds nothing."
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# The newest merge wins: a newer build cancels an older one still running.
+# The ref is part of the group, so a run started from another branch cannot
+# cancel a build of main.
+concurrency:
+  group: ${{ (github.event_name == 'workflow_dispatch' && inputs.full) && 'release-build-checked' || 'release-build-build' }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # A run started by hand from another branch does nothing.
+  not-main:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Say why nothing runs
+        run: echo "::notice::Release builds run only on main; $GITHUB_REF is not main, so nothing was done."
+
+  build:
+    if: github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.full)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history and tags: the script checks the commit is on main
+          # and names the version with git describe.
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .go-version
+          # No restored cache in a build that produces a release image.
+          cache: false
+      - name: Install pinned Rust audit tool
+        run: cargo install cargo-audit --version 0.22.2 --locked
+      - name: Install pinned Trivy
+        shell: bash
+        env:
+          TRIVY_VERSION: "0.77.0"
+          # From trivy_0.77.0_checksums.txt of the v0.77.0 GitHub release.
+          TRIVY_SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+        run: |
+          dir="$RUNNER_TEMP/trivy"
+          archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+          mkdir -p "$dir"
+          cd "$dir"
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/$archive"
+          printf '%s  %s\n' "$TRIVY_SHA256" "$archive" | sha256sum -c -
+          tar -xzf "$archive" trivy
+          rm -f "$archive"
+          echo "$dir" >> "$GITHUB_PATH"
+      - name: Check, scan, build and smoke-test the image (no push)
+        id: release
+        shell: bash
+        run: |
+          test "$(trivy --version | sed -n 's/^Version: //p')" = "0.77.0"
+          test "$(git rev-parse --verify 'HEAD^{commit}')" = "$GITHUB_SHA"
+          VERITRA_IMAGE_REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
+          export VERITRA_IMAGE_REPO
+          bash scripts/release-image.sh --no-push
+          # The script tags the image <repository>:<12-character commit>.
+          echo "image=$VERITRA_IMAGE_REPO:$(git rev-parse --short=12 "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+      - name: Save the image
+        shell: bash
+        env:
+          IMAGE: ${{ steps.release.outputs.image }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/image"
+          docker image inspect "$IMAGE" >/dev/null
+          docker save "$IMAGE" | gzip -1 > "$RUNNER_TEMP/image/server-image.tar.gz"
+          ls -l "$RUNNER_TEMP/image"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-image
+          path: ${{ runner.temp }}/image/server-image.tar.gz
+          retention-days: 1
+          if-no-files-found: error
+          compression-level: 0
+
+  # Runs no code from the repository: no checkout, only the artifact, gh api
+  # and docker. The tag computation is repeated in
+  # .github/actions/release-checked/action.yml; keep the two the same.
+  upload:
+    needs: build
+    if: github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.full)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # main must contain the commit. A later merge does not stop the upload:
+      # tags sort by commit time, so an older commit uploaded late is normally
+      # not the newest, and the concurrency group cancels an older build anyway.
+      - name: Require the commit to be on main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Compare with main's commit, never with a name a tag could share.
+          if ! main_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"; then
+            echo "::error::cannot read main's commit"
+            exit 1
+          fi
+          if [[ ! "$main_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::unexpected commit for main: '$main_sha'"
+            exit 1
+          fi
+          if ! status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$main_sha" --jq .status)"; then
+            echo "::error::cannot compare $GITHUB_SHA with main ($main_sha)"
+            exit 1
+          fi
+          case "$status" in
+            ahead|identical) echo "main contains $GITHUB_SHA ($status)" ;;
+            *) echo "::error::main does not contain $GITHUB_SHA (compare status: '$status')"; exit 1 ;;
+          esac
+      - name: Compute the image tag
+        id: tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          committed="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.committer.date)"
+          # An empty or odd value would make date print something else.
+          if [[ ! "$committed" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+            echo "::error::unexpected committer date: '$committed'"
+            exit 1
+          fi
+          stamp="$(date -u -d "$committed" +%Y%m%d%H%M%S)"
+          tag="main-$stamp-$GITHUB_SHA"
+          if ! printf '%s\n' "$tag" | grep -Eqx 'main-[0-9]{14}-[0-9a-f]{40}'; then
+            echo "::error::unexpected image tag: $tag"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: server-image
+          path: ${{ runner.temp }}/image
+      - name: Load the image and check its revision
+        id: load
+        shell: bash
+        env:
+          ARCHIVE: ${{ runner.temp }}/image/server-image.tar.gz
+        run: |
+          loaded="$(gunzip -c "$ARCHIVE" | docker load)"
+          printf '%s\n' "$loaded"
+          refs="$(printf '%s\n' "$loaded" | sed -n 's/^Loaded image: //p')"
+          if [ "$(printf '%s\n' "$refs" | grep -c .)" != 1 ]; then
+            echo "::error::the artifact must hold exactly one tagged image"
+            exit 1
+          fi
+          revision="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$refs")"
+          if [ "$revision" != "$GITHUB_SHA" ]; then
+            echo "::error::the image was built from '$revision', not $GITHUB_SHA"
+            exit 1
+          fi
+          echo "ref=$refs" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # One commit, one digest: an image already uploaded for this commit
+      # (which may carry checked-<commit>) is never replaced.
+      - name: Look up the tag
+        id: existing
+        shell: bash
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          if found="$(docker buildx imagetools inspect "$IMAGE:$TAG" 2>&1)"; then
+            digest="$(printf '%s\n' "$found" | sed -n 's/^Digest: *//p' | head -n 1)"
+            echo "::notice::an image for this commit is already uploaded ($IMAGE:$TAG, $digest); this build is not uploaded."
+            {
+              echo "### Release build"
+              echo
+              echo "An image for this commit is already uploaded and is never replaced; this build is not uploaded."
+              echo
+              echo "- tag: \`$IMAGE:$TAG\`"
+              echo "- digest: \`$digest\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          elif printf '%s\n' "$found" | grep -qiE 'not found|manifest unknown|name unknown'; then
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "$found" >&2
+            echo "::error::cannot look up $IMAGE:$TAG in the registry"
+            exit 1
+          fi
+      - name: Push and verify the digest
+        id: push
+        if: steps.existing.outputs.exists == 'false'
+        shell: bash
+        env:
+          SOURCE: ${{ steps.load.outputs.ref }}
+          IMAGE: ${{ steps.tag.outputs.image }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          docker tag "$SOURCE" "$IMAGE:$TAG"
+          pushed="$(docker push "$IMAGE:$TAG")"
+          printf '%s\n' "$pushed"
+          digest="$(printf '%s\n' "$pushed" | sed -n 's/^.*digest: \(sha256:[0-9a-f]\{64\}\).*$/\1/p' | tail -n 1)"
+          if [ -z "$digest" ]; then
+            echo "::error::could not read the pushed digest"
+            exit 1
+          fi
+          served="$(docker buildx imagetools inspect "$IMAGE:$TAG" | sed -n 's/^Digest: *//p' | head -n 1)"
+          if [ "$served" != "$digest" ]; then
+            echo "::error::the registry gives $served for $TAG, but $digest was pushed"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Summary
+        if: steps.existing.outputs.exists == 'false'
+        env:
+          IMAGE: ${{ steps.tag.outputs.image }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          {
+            echo "### Release build"
+            echo
+            echo "- tag: \`$IMAGE:$TAG\`"
+            echo "- digest: \`$DIGEST\`"
+            echo "- checked: not yet; ci.yml adds \`checked-$GITHUB_SHA\` when every other CI job has passed"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  evidence:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.full
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require complete CI evidence for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          GITHUB_SHA="$GITHUB_SHA" python3 scripts/check-ci-evidence.py > "$RUNNER_TEMP/ci-evidence.json"
+          echo "CI evidence found for $GITHUB_SHA"
+
+  checked:
+    needs: evidence
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.full
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - name: Set the image name
+        id: image
+        shell: bash
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/release-checked
+        with:
+          image: ${{ steps.image.outputs.image }}
+          token: ${{ github.token }}
+          # By hand, a missing image is an error, not a quiet success.
+          require-image: "true"

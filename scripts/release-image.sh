@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Local release command for the Veritra server image (no hosted CI).
+# Release command for the server image. Run locally; merges to main also run it (release-build.yml).
 #
 #   scripts/release-image.sh [--image REPO] [--no-push] [--skip-smoke]
 #

@@ -1,0 +1,124 @@
+name: Mark the release image checked
+description: >-
+  Adds the tag checked-<commit> to the image the release build uploaded for
+  this commit (main-<commit time>-<commit>), so both tags give one digest.
+  Run it only after every CI job the release evidence needs has passed. If no
+  image was built for the commit, it says so and ends successfully.
+
+inputs:
+  image:
+    description: Image repository without tag, in lower case (ghcr.io/<owner>/<repo>).
+    required: true
+  token:
+    description: Token that can read the repository and write its package.
+    required: true
+  require-image:
+    description: >-
+      "true" makes a missing image an error (the manual "full" run);
+      "false" ends quietly (the automatic run in CI).
+    required: false
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # The same tag as the upload job in .github/workflows/release-build.yml.
+    - name: Compute the build tag
+      id: tag
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: |
+        set -euo pipefail
+        committed="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.committer.date)"
+        # An empty or odd value would make date print something else.
+        if [[ ! "$committed" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+          echo "::error::unexpected committer date: '$committed'"
+          exit 1
+        fi
+        stamp="$(date -u -d "$committed" +%Y%m%d%H%M%S)"
+        tag="main-$stamp-$GITHUB_SHA"
+        if ! printf '%s\n' "$tag" | grep -Eqx 'main-[0-9]{14}-[0-9a-f]{40}'; then
+          echo "::error::unexpected image tag: $tag"
+          exit 1
+        fi
+        echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+    - name: Tag the image checked-<commit>
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        TOKEN: ${{ inputs.token }}
+        TAG: ${{ steps.tag.outputs.tag }}
+        REQUIRE_IMAGE: ${{ inputs.require-image }}
+      run: |
+        set -euo pipefail
+        case "$REQUIRE_IMAGE" in
+          true|false) ;;
+          *) echo "::error::require-image must be true or false, not '$REQUIRE_IMAGE'"; exit 1 ;;
+        esac
+        case "$IMAGE" in
+          *[A-Z]*|*@*|"") echo "::error::image must be a lower-case repository without tag: $IMAGE"; exit 1 ;;
+        esac
+        case "${IMAGE##*/}" in
+          *:*) echo "::error::image must be a repository without tag: $IMAGE"; exit 1 ;;
+        esac
+        registry="${IMAGE%%/*}"
+        # Logged in before the lookup, so a private package is found too.
+        printf '%s\n' "$TOKEN" | docker login "$registry" --username "$GITHUB_ACTOR" --password-stdin
+        trap 'docker logout "$registry" >/dev/null 2>&1 || true' EXIT
+
+        if ! found="$(docker buildx imagetools inspect "$IMAGE:$TAG" 2>&1)"; then
+          if printf '%s\n' "$found" | grep -qiE 'not found|manifest unknown|name unknown'; then
+            if [ "$REQUIRE_IMAGE" = true ]; then
+              echo "::error::no image was built for $GITHUB_SHA ($IMAGE:$TAG). Run the Release build workflow once without \"full\" to build the image for main's newest commit, then run it again with \"full\"."
+              exit 1
+            fi
+            echo "::notice::no image was built for this commit ($IMAGE:$TAG); nothing to mark checked."
+            exit 0
+          fi
+          printf '%s\n' "$found" >&2
+          echo "::error::cannot read $IMAGE:$TAG from the registry"
+          exit 1
+        fi
+        built="$(printf '%s\n' "$found" | sed -n 's/^Digest: *//p' | head -n 1)"
+        if ! printf '%s\n' "$built" | grep -Eqx 'sha256:[0-9a-f]{64}'; then
+          echo "::error::no digest for $IMAGE:$TAG"
+          exit 1
+        fi
+
+        # An existing checked tag is never moved.
+        if have="$(docker buildx imagetools inspect "$IMAGE:checked-$GITHUB_SHA" 2>&1)"; then
+          have_digest="$(printf '%s\n' "$have" | sed -n 's/^Digest: *//p' | head -n 1)"
+          if [ "$have_digest" = "$built" ]; then
+            echo "already marked: $IMAGE:checked-$GITHUB_SHA = $IMAGE:$TAG = $built"
+            exit 0
+          fi
+          echo "::error::checked-$GITHUB_SHA gives $have_digest but $TAG gives $built. The owner must remove the checked-$GITHUB_SHA tag on the package's page before a retry."
+          exit 1
+        elif ! printf '%s\n' "$have" | grep -qiE 'not found|manifest unknown|name unknown'; then
+          printf '%s\n' "$have" >&2
+          echo "::error::cannot look up $IMAGE:checked-$GITHUB_SHA in the registry"
+          exit 1
+        fi
+
+        # From the digest that was read, so the checked tag can only ever point
+        # at a digest that was verified, even if the main tag moves meanwhile.
+        # --prefer-index=false: copy a single image manifest as it is; without
+        # it buildx wraps it in a new index with a different digest.
+        docker buildx imagetools create --prefer-index=false --tag "$IMAGE:checked-$GITHUB_SHA" "$IMAGE@$built"
+
+        built_now="$(docker buildx imagetools inspect "$IMAGE:$TAG" | sed -n 's/^Digest: *//p' | head -n 1)"
+        checked="$(docker buildx imagetools inspect "$IMAGE:checked-$GITHUB_SHA" | sed -n 's/^Digest: *//p' | head -n 1)"
+        if [ "$checked" != "$built" ] || [ "$built_now" != "$built" ]; then
+          echo "::error::$TAG gives $built_now and checked-$GITHUB_SHA gives $checked; expected both to be $built"
+          exit 1
+        fi
+        echo "marked checked: $IMAGE:checked-$GITHUB_SHA = $IMAGE:$TAG = $checked"
+        {
+          echo "### Release image checked"
+          echo
+          echo "- \`$IMAGE:$TAG\`"
+          echo "- \`$IMAGE:checked-$GITHUB_SHA\`"
+          echo "- digest: \`$checked\`"
+        } >> "$GITHUB_STEP_SUMMARY"

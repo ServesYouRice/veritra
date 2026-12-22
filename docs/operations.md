@@ -678,7 +678,8 @@ process exits and never go stale.
 
 ## Release image
 
-`scripts/release-image.sh` is the local release command. `release.yml` builds
+`scripts/release-image.sh` is the release command; merges to `main` also run
+it on GitHub (see below). `release.yml` builds
 the image on a version tag with GitHub's provenance attestation (allowed by
 the owner on 2026-11-21, handbook OWN-19), but it cannot publish until
 `scripts/release-readiness.sh` passes, which needs the signed-device evidence
@@ -702,6 +703,38 @@ decision OWN-03): put the digest into the environment's release file there,
 commit and push to deploy. Log in first with `docker login ghcr.io`. It needs bash, git, Go,
 cargo-audit, Docker with buildx and Trivy; on Windows run it from WSL (or Git
 Bash with Docker Desktop). `--no-push` builds and scans only.
+
+Merges to `main` are also built on GitHub's hosted runners
+(`.github/workflows/release-build.yml`, owner decision 2026-12-21). It runs
+only for changes to what the image is made from or what builds it. A build
+job runs `scripts/release-image.sh --no-push` (all the checks, scans and the
+hardened smoke above). A separate upload job, which runs no repository code,
+pushes the image as `ghcr.io/servesyourice/veritra:main-<commit time,
+UTC, YYYYMMDDHHMMSS>-<full commit>`, once `main` contains the commit (a
+later merge does not stop it: tags sort by commit time, so a late upload is
+normally not the newest). It stores no secret and reaches no server. When
+every other job of `ci.yml` has passed for that commit, `ci.yml` tags the
+same digest `checked-<full commit>`. Only an image that carries both tags is
+fit for production. If CI finished before the image was uploaded, run the
+workflow by hand with "full" ticked: it checks the CI evidence and adds the
+tag, and builds nothing. The local command stays the fallback, and the only
+way to release a commit the workflow did not build.
+
+Limits of the workflow:
+
+- "full" works on `main`'s newest commit only. If that commit has no image
+  (for example after a documents-only merge), it fails and says so: run the
+  workflow once without "full", then again with "full".
+- GitHub's path filter looks at no more than 300 changed files. After a very
+  large merge the build may not start by itself: press "Run workflow".
+- A commit's image is uploaded once and never replaced: a second run on the
+  same commit uploads nothing. To rebuild the same code, a new commit is
+  needed.
+- An existing `checked-` tag is never moved. If it names another digest, the
+  run fails, and the owner removes the tag on the package's page first.
+- The build job can still spoil the one image it builds (for example a
+  dependency that turns bad during the build); it cannot reach the token
+  that writes packages.
 
 
 ## Kubernetes (k3s)
