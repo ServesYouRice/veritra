@@ -264,61 +264,6 @@ DM the server's member list releases nothing, nor does calling the DM a
 group: the record says what the person asked for. "Check again" also finishes
 setting up a group that stopped halfway, and adds what can be added now.
 
-### A DM nobody set up (2026-12-22)
-
-The server makes a DM before any device sets up its group. When the answer
-to "create" was lost, no device knew it had to, and since a pair has one DM,
-the chat stayed unusable for both people. A device now offers to finish it.
-
-| | Rule |
-| --- | --- |
-| Which chats | DMs only. Groups, private channels and communities are unchanged. |
-| When | Only when a person asks: "Finish setting up" in the chat, or starting the chat again. Never by a sync, a restart or a server event. |
-| Who | Either person, on any device, in a chat that is open for them (not a message request, not a blocked person). Whether it was a request is the server's word, as for every chat; the chat names the other person. |
-| Never | On a device that is or was in the chat. That is judged from local evidence only (its group, leaf verdicts, a dropped group's mark, any message, an invitation it could not open, a pause, a record of making it), never from what the server says, also when it calls the DM new. |
-| First | The app catches up, so an invitation that is already waiting is joined instead. |
-| Added | When it is set up: the approved devices of the two people. Other accounts the server lists are left out then, also for a new DM. |
-| Hold | Starts before anything else, for the other person, and ends only as above: one of their approved devices is a leaf. |
-
-The server takes the first commit of a chat and refuses the others
-(`mls_not_in_group`, or `mls_epoch_conflict` when the first one already added
-this device). The device that was too late gives up its own group and joins
-the other's through its Welcome, whichever of the refusal and the Welcome
-arrives first. Only a DM group at its first epoch with this device as its one
-leaf is given up: the hold kept anything from being encrypted in it.
-
-Until its first commit is answered, a device cannot know whether the server
-took it and the other person is already in its group. So a Welcome replaces
-that group only when the group it brings is judged first:
-
-| The group the Welcome brings | What happens |
-| --- | --- |
-| Only approved devices of the two people, and someone else is in it | Joined; the own group goes. |
-| Only the two people, but a device is not approved (as far as this device can tell now) | The own group stays and the Welcome is kept. Joined, under the hold, once the server says `mls_epoch_conflict`; not used once anyone else is in the own group, and gone when nothing is owed. |
-| Anyone else in it | Passed over; the own group stays. |
-| It cannot be opened | The own group stays, and the chat says so (D74). |
-
-After `mls_epoch_conflict` this device is in the other group, so asking again
-only looks for its Welcome. Another try would spend the other person's key
-packages for nothing.
-
-Known limit: when a Welcome is kept and the answer to this device's own first
-commit takes so long that the other group commits again first (30 seconds or
-more), the chat pauses on that commit, and a retry does not get past it.
-A message sent to the chat in that time stays unreadable here.
-
-What a dishonest server can do with this is keep messages from getting
-through: refuse, withhold the Welcome, offer the wrong chat, or take two first
-commits and swap their Welcomes. It can do that anyway by delivering nothing,
-but a swap, or a refusal of a commit it took, leaves the two people in
-different groups for good, also once the server is honest again. It cannot
-have a chat made again on a device that was in it, replace a group with one
-that holds another person, or end a hold.
-
-Tests: `check A` in `mobile/test/l1_app_state_lists_test.dart`, and
-`mobile/test/dm_repair_live_e2e_test.dart` against the real server (in
-`scripts/test-live-e2e.sh`), with the devices made to send at the same moment.
-
 A contact's conflict is sticky, and until now nothing could clear it. The
 design says the person clears it after comparing safety numbers, and the
 app "re-pins from that branch's version 1". Done naively (drop the pin,
@@ -391,6 +336,98 @@ contact who keeps a stolen device listed is outside what L1 can fix.
 
 No ABI, schema, migration or dependency change: the existing pin and
 proof tables suffice.
+
+### A DM nobody set up (2026-12-22)
+
+The server makes a DM before any device sets up its group. When the answer
+to "create" was lost, no device knew it had to, and since a pair has one DM,
+the chat stayed unusable for both people. A device now offers to finish it.
+
+| | Rule |
+| --- | --- |
+| Which chats | DMs only. Groups, private channels and communities are unchanged. |
+| When | Only when a person asks: "Finish setting up" in the chat, or starting the chat again. Never by a sync, a restart or a server event. |
+| Who | Either person, on any device, in a chat that is open for them (not a message request, not a blocked person). Whether it was a request is the server's word, as for every chat; the chat names the other person. |
+| Never | On a device that is or was in the chat. That is judged from local evidence only (its group, leaf verdicts, a dropped group's mark, any message, an invitation it could not open, a pause, a record of making it), never from what the server says, also when it calls the DM new. |
+| First | The app catches up, so an invitation that is already waiting is joined instead. |
+| Added | When it is set up: the approved devices of the two people. Other accounts the server lists are left out then, also for a new DM. |
+| Hold | Starts before anything else, for the other person, and ends only as above: one of their approved devices is a leaf. |
+
+The server takes the first commit of a chat and refuses the others
+(`mls_not_in_group`, or `mls_epoch_conflict` when the first one already added
+this device). The device that was too late gives up its own group and joins
+the other's through its Welcome, whichever of the refusal and the Welcome
+arrives first. Only a DM group at its first epoch with this device as its one
+leaf is given up: the hold kept anything from being encrypted in it.
+
+Until its first commit is answered, a device cannot know whether the server
+took it and the other person is already in its group. So a Welcome replaces
+that group only when the group it brings is judged first:
+
+| The group the Welcome brings | What happens |
+| --- | --- |
+| Only approved devices of the two people, and someone else is in it | Joined; the own group goes. |
+| Only the two people, but a device is not approved (as far as this device can tell now) | The own group stays and the Welcome is kept. Joined, under the hold, once the server says `mls_epoch_conflict`; not used once anyone else is in the own group, and gone when nothing is owed. |
+| Anyone else in it | Passed over; the own group stays. |
+| It cannot be opened | The own group stays, and the chat says so (D74). |
+
+After `mls_epoch_conflict` this device is in the other group, so asking again
+only looks for its Welcome. Another try would spend the other person's key
+packages for nothing.
+
+Known limit: when a Welcome is kept and the answer to this device's own first
+commit takes so long that the other group commits again first (30 seconds or
+more), the chat pauses on that commit, and a retry does not get past it.
+A message sent to the chat in that time stays unreadable here.
+
+What a dishonest server can do with this is keep messages from getting
+through: refuse, withhold the Welcome, offer the wrong chat, or take two first
+commits and swap their Welcomes. It can do that anyway by delivering nothing,
+but a swap, or a refusal of a commit it took, leaves the two people in
+different groups for good, also once the server is honest again. It cannot
+have a chat made again on a device that was in it, replace a group with one
+that holds another person, or end a hold.
+
+Tests: `check A` in `mobile/test/l1_app_state_lists_test.dart`, and
+`mobile/test/dm_repair_live_e2e_test.dart` against the real server (in
+`scripts/test-live-e2e.sh`), with the devices made to send at the same moment.
+
+### Who a direct chat is with (2026-12-22)
+
+The server lists the other person of a DM. That name was taken as it came, so
+a wrong answer could show, open or fill a chat under the wrong name. The device
+now works out the person itself, keeps the answer
+(`l1.direct_person.<conversation>`), and shows that.
+
+| Known from, in this order | Sure? |
+| --- | --- |
+| Whom the person here asked for, or made the chat with | Yes, for good |
+| The only other account with an approved device in the chat's group | Yes, for good |
+| The first name the server listed | No: shown, and corrected by either of the above |
+
+| | Rule |
+| --- | --- |
+| Asking for a chat with someone | The server's answer is checked first. With someone else, or not possible to tell on a device that was in the chat before: nothing is opened, listed, accepted, set up or changed, and the app says so. |
+| The list | Shows the known person, also when the server names another, calls the DM a group or gives it a title. A group, a private channel or a community is never shown as a DM. |
+| A chat that was shown with another person | Shows the right one at once. Nothing is sent in it until the person has opened it again under that name. |
+| Sending, forwarding, calling | Goes to the person who was shown when the button was pressed, or to nobody. Checked again right before each encryption. |
+| Accepting, blocking, "Finish setting up" | Likewise, only for the person who was shown. |
+| Adding devices | Only approved devices of the two people, whoever the server lists, both where the app looks for devices and in the crypto service right before the commit. |
+| Anyone else in the group | Their devices count as not approved: the chat is held, their messages are not shown, and a notice names them. |
+
+What it does not do:
+
+- A username is still the server's word for which account it belongs to. The
+  safety number is the check for that.
+- A chat this device was never in shows the server's first name until its group
+  says who is in it. Nothing can be sent in it before then.
+- A server can still keep a chat from working. It cannot make it someone
+  else's.
+
+Groups, private channels and communities are unchanged. Nothing changed on the
+server or in the database layout.
+
+Tests: `right person` in `mobile/test/l1_app_state_lists_test.dart`.
 
 ### Adversarial evidence (2026-11-21)
 

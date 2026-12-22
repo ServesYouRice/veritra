@@ -3545,9 +3545,9 @@ void main() {
     expect(await askForCarol(state), isNull);
   }, skip: skip);
 
-  test(
-      'right person: a third person whom the other side adds to a direct chat '
-      'holds it', () async {
+  /// A chat with Bob to which his device added Carol.
+  Future<({AppState state, NativeCryptoService crypto})>
+      carolAddedByBob() async {
     final (:api, :state, :crypto, fork: _) = await newChatSetup();
     final carol = personWithDevice(api, 'acct_carol', 'dev_carol');
     api
@@ -3584,6 +3584,13 @@ void main() {
       );
     await _catchUp(state);
     await state.loadConversationMembers('conv_1');
+    return (state: state, crypto: crypto);
+  }
+
+  test(
+      'right person: a third person whom the other side adds to a direct chat '
+      'holds it', () async {
+    final (:state, :crypto) = await carolAddedByBob();
     expect(await devicesIn(crypto), {_own, 'dev_bob', 'dev_carol'});
     expect(state.conversations.single.peerAccountId, 'acct_bob');
     expect(state.approvalHoldAccounts('conv_1'), const [
@@ -3598,6 +3605,31 @@ void main() {
     expect(state.pendingOutbox, hasLength(waiting));
     expect(crypto.groupMemberAccounts('conv_1'), {_account, 'acct_bob'});
   }, skip: skip);
+
+  testWidgets('right person: the notice names who should not be in the chat',
+      (tester) async {
+    late AppState state;
+    await tester.runAsync(() async {
+      state = (await carolAddedByBob()).state;
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: ApprovalHoldBanners(
+            state: state,
+            conversationId: 'conv_1',
+            memberName: (account) => account == 'acct_carol' ? 'Carol' : 'Bob',
+          ),
+        ),
+      ),
+    );
+    expect(find.text(englishL10n.chatHoldOutsider('Carol')), findsOneWidget);
+    expect(find.byType(MaterialBanner), findsOneWidget);
+    expect(find.byIcon(Icons.gpp_maybe_outlined), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  }, skip: skip != false);
 
   test(
       'right person: only the two people can be added to a direct chat, also '
@@ -3791,6 +3823,46 @@ void main() {
       expect(restarted.existingDmWith('acct_bob')?.id, 'conv_1');
       expect((await askForCarol(restarted))?.id, isNot('conv_1'));
     }
+  }, skip: skip);
+
+  test('right person: one chat that cannot be read leaves the others right',
+      () async {
+    final store = MemoryLocalStore();
+    final (:api, :state, crypto: _, carol: _) = await chatWithBob(store: store);
+    await state.backgroundWorkIdle;
+    final unreadable = 'conv_${'x' * 100000}';
+    api
+      ..peerShown['conv_1'] = 'acct_carol'
+      ..chats[unreadable] = ['acct_carol']
+      ..kinds[unreadable] = 'dm'
+      ..listFirst = unreadable;
+    await store.saveProjection(
+      [
+        for (final id in [unreadable, 'conv_1'])
+          Conversation(id: id, kind: 'dm', peerAccountId: 'acct_carol'),
+      ],
+      const {},
+    );
+    final again = NativeCryptoService(bindings: bindings, localStore: store);
+    final restarted = _state(api, again);
+    addTearDown(restarted.dispose);
+    final shown = <String?>{};
+    restarted.addListener(
+      () => shown.addAll(
+        restarted.conversations
+            .where((item) => item.id == 'conv_1')
+            .map((item) => item.peerAccountId),
+      ),
+    );
+    await restarted.tryRestoreSession();
+    await restarted.refreshConversations();
+    expect(restarted.conversations.map((item) => item.id), [
+      unreadable,
+      'conv_1',
+    ]);
+    expect(shown, {'acct_bob'}, reason: 'never shown as with Carol');
+    expect(restarted.conversations.last.peerAccountId, 'acct_bob');
+    expect(restarted.existingDmWith('acct_bob')?.id, 'conv_1');
   }, skip: skip);
 
   test('right person: a group the server lists as a direct chat stays a group',
@@ -4055,6 +4127,7 @@ class _SharedChatApi extends _DiscoveryApi {
 
   /// Whom the server says a DM is with, when not who is in it.
   final Map<String, String> peerShown = <String, String>{};
+  String? listFirst;
 
   /// Members the server lists beyond the ones the chat was made with.
   final Map<String, List<String>> extraMembers = <String, List<String>>{};
@@ -4158,8 +4231,11 @@ class _SharedChatApi extends _DiscoveryApi {
   }
 
   @override
-  Future<List<Conversation>> conversations(String token) async =>
-      [for (final id in chats.keys) _chat(id)];
+  Future<List<Conversation>> conversations(String token) async => [
+        if (listFirst case final String first) _chat(first),
+        for (final id in chats.keys)
+          if (id != listFirst) _chat(id),
+      ];
 
   @override
   Future<List<ConversationMember>> conversationMembers(

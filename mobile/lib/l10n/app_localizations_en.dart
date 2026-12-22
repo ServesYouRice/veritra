@@ -2440,7 +2440,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String chatHoldOutsider(String name) {
-    return '$name is also in this chat, which should only have you and one other person. Sending is paused until they leave.';
+    return '$name is also in this chat, which should only have you and one other person. Sending stays paused while they are in it.';
   }
 
   @override

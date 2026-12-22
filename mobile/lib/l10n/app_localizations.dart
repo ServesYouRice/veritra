@@ -4032,7 +4032,7 @@ abstract class AppLocalizations {
   /// No description provided for @chatHoldOutsider.
   ///
   /// In en, this message translates to:
-  /// **'{name} is also in this chat, which should only have you and one other person. Sending is paused until they leave.'**
+  /// **'{name} is also in this chat, which should only have you and one other person. Sending stays paused while they are in it.'**
   String chatHoldOutsider(String name);
 
   /// No description provided for @chatHoldCheckAgain.

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io' show Directory, File, FileMode, Platform;
 import 'dart:math';
 import 'dart:typed_data';
@@ -1776,15 +1777,25 @@ class NativeCryptoService
   @override
   Future<void> learnDirectChats(Iterable<ListedChat> listed) =>
       _serial(() async {
-        if (_device == null || _accountId == null) return;
+        if (_accountId == null) return;
         for (final chat in listed) {
-          final stored = await _storedDirectPerson(chat.id);
-          if (stored == null ? !chat.direct : stored.checked) continue;
-          await _learnDirectChat(chat.id, listed: chat);
-          if (chat.direct && await _directChat(chat.id, listed: chat) == null) {
-            _listedWrongly.add(chat.id);
-          } else {
-            _listedWrongly.remove(chat.id);
+          // One chat that cannot be read leaves every other one its person.
+          try {
+            final stored = await _storedDirectPerson(chat.id);
+            if (stored == null ? !chat.direct : stored.checked) continue;
+            if (_device == null) continue;
+            await _learnDirectChat(chat.id, listed: chat);
+            if (chat.direct &&
+                await _directChat(chat.id, listed: chat) == null) {
+              _listedWrongly.add(chat.id);
+            } else {
+              _listedWrongly.remove(chat.id);
+            }
+          } on Object catch (err) {
+            developer.log(
+              'direct_chat_not_read ${err.runtimeType}',
+              name: 'veritra.l1',
+            );
           }
         }
       });

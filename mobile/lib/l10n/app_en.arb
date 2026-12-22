@@ -878,7 +878,7 @@
   "chatHoldConflict": "{name}'s device list changed in a way that can't be verified. Sending in this chat is paused.",
   "@chatHoldConflict": {"placeholders": {"name": {"type": "String", "example": "Ana"}}},
   "chatHoldOwnConflict": "Your device list changed in a way that can't be verified. Sending in this chat is paused.",
-  "chatHoldOutsider": "{name} is also in this chat, which should only have you and one other person. Sending is paused until they leave.",
+  "chatHoldOutsider": "{name} is also in this chat, which should only have you and one other person. Sending stays paused while they are in it.",
   "@chatHoldOutsider": {"placeholders": {"name": {"type": "String", "example": "Ana"}}},
   "chatHoldCheckAgain": "Check again",
   "chatHoldCompare": "Compare safety numbers",

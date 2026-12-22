@@ -2457,7 +2457,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String chatHoldOutsider(String name) {
-    return 'У овом ћаскању је и корисник $name, а требало би да будете само ви и још једна особа. Слање је паузирано док тај корисник не изађе.';
+    return 'У овом ћаскању је и корисник $name, а требало би да будете само ви и још једна особа. Слање је паузирано док је тај корисник у њему.';
   }
 
   @override
@@ -8325,7 +8325,7 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String chatHoldOutsider(String name) {
-    return 'U ovom ćaskanju je i korisnik $name, a trebalo bi da budete samo vi i još jedna osoba. Slanje je pauzirano dok taj korisnik ne izađe.';
+    return 'U ovom ćaskanju je i korisnik $name, a trebalo bi da budete samo vi i još jedna osoba. Slanje je pauzirano dok je taj korisnik u njemu.';
   }
 
   @override
