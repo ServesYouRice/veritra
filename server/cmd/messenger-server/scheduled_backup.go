@@ -86,10 +86,16 @@ type scheduledBackupOptions struct {
 	// step, never the local backup that comes first.
 	OffsiteErr error
 	Keep       int
-	Now        func() time.Time
+	// KeepErr is a wrong keep count. The run still backs up and copies
+	// off-host, prunes nothing in either place, and fails at the prune step.
+	KeepErr error
+	Now     func() time.Time
 }
 
-func scheduledBackupOptionsFromEnv(cfg config.Config) (scheduledBackupOptions, error) {
+// scheduledBackupOptionsFromEnv reads the job's settings. A wrong one is kept
+// in the options for the step it belongs to, so that no setting can stop the
+// run before its local backup.
+func scheduledBackupOptionsFromEnv(cfg config.Config) scheduledBackupOptions {
 	options := scheduledBackupOptions{
 		LocalDir:   filepath.Join(cfg.DataDir, "backups"),
 		OffsiteDir: strings.TrimSpace(os.Getenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR")),
@@ -110,11 +116,12 @@ func scheduledBackupOptionsFromEnv(cfg config.Config) (scheduledBackupOptions, e
 	if value := strings.TrimSpace(os.Getenv("PRIVATE_MESSENGER_BACKUP_KEEP")); value != "" {
 		keep, err := strconv.Atoi(value)
 		if err != nil || keep < 1 || keep > 365 {
-			return options, errors.New("PRIVATE_MESSENGER_BACKUP_KEEP must be between 1 and 365")
+			options.KeepErr = fmt.Errorf("PRIVATE_MESSENGER_BACKUP_KEEP is %q; it must be between 1 and 365, and no older backup is removed until it is", value)
+		} else {
+			options.Keep = keep
 		}
-		options.Keep = keep
 	}
-	return options, nil
+	return options
 }
 
 func scheduledBackup(ctx context.Context, cfg config.Config, options scheduledBackupOptions, stdout io.Writer) error {
@@ -130,11 +137,16 @@ func scheduledBackup(ctx context.Context, cfg config.Config, options scheduledBa
 		return fail(backupstatus.StepBackup, err)
 	}
 	// From here this run has added a local backup, and LocalDir defaults to
-	// the live data volume: every failure still prunes it to Keep. The
-	// failure keeps its own step; a prune error is joined to it. The
-	// off-host directory is left alone when the copy there failed.
+	// the live data volume: every failure still prunes it to Keep, unless
+	// Keep itself is wrong. The failure keeps its own step; a prune error is
+	// joined to it. The off-host directory is left alone when the copy there
+	// failed.
 	failAfterBackup := func(step string, err error) error {
-		if pruneErr := pruneBackups(options.LocalDir, options.Keep, name, options.Now()); pruneErr != nil {
+		pruneErr := options.KeepErr
+		if pruneErr == nil {
+			pruneErr = pruneBackups(options.LocalDir, options.Keep, name, options.Now())
+		}
+		if pruneErr != nil {
 			err = errors.Join(err, fmt.Errorf("prune local backups: %w", pruneErr))
 		}
 		return fail(step, err)
@@ -179,6 +191,9 @@ func scheduledBackup(ctx context.Context, cfg config.Config, options scheduledBa
 		if err := backupstatus.RecordOffsiteSuccess(cfg.DataDir, options.Now()); err != nil {
 			return failAfterBackup(backupstatus.StepOffsite, err)
 		}
+	}
+	if options.KeepErr != nil {
+		return fail(backupstatus.StepPrune, options.KeepErr)
 	}
 	// A place that cannot be pruned does not stop the other one, which would
 	// otherwise grow with every run until the first is settled.

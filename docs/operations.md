@@ -1425,7 +1425,10 @@ How a provider's refusal is treated:
    backups in each place. Nothing else in those directories is removed. A
    backup dated in the future comes from a wrong clock: it is neither counted
    nor removed, and every run fails at the prune step and names it, with its
-   own backup kept, until you move or delete it.
+   own backup kept, until you move or delete it. With a wrong keep count (not
+   1 to 365) the run still makes its backup and the off-host copy, removes
+   nothing in either place and fails at the prune step; correct it soon,
+   because backups pile up on the data volume until then.
 
 The off-host directory is a mount from separately controlled storage: NFS or
 SMB, never an rclone or restic mount (see below). Its credentials live in that

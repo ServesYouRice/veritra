@@ -131,11 +131,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		return err
 	case "scheduled-backup":
-		options, err := scheduledBackupOptionsFromEnv(cfg)
-		if err != nil {
-			return err
-		}
-		return scheduledBackup(ctx, cfg, options, stdout)
+		return scheduledBackup(ctx, cfg, scheduledBackupOptionsFromEnv(cfg), stdout)
 	case "reset-owner-password":
 		return resetOwnerPassword(ctx, cfg, recoveryAccount, passwordFile, stdout)
 	case "version":

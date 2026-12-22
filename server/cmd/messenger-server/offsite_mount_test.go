@@ -335,18 +335,18 @@ func TestScheduledBackupWithoutItsOffsiteDirectoryKeepsTheAlertOn(t *testing.T) 
 func TestScheduledBackupOptionsReadTheOffSwitch(t *testing.T) {
 	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", "")
 	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE", "off")
-	options, err := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir()))
-	if err != nil || !options.OffsiteOff || options.OffsiteErr != nil {
-		t.Fatalf("options=%#v err=%v", options, err)
+	options := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir()))
+	if !options.OffsiteOff || options.OffsiteErr != nil {
+		t.Fatalf("options=%#v", options)
 	}
 	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", "/offsite")
-	if options, err := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir())); err != nil || options.OffsiteErr == nil || options.OffsiteOff {
-		t.Fatalf("an off-host directory together with the off switch was accepted: options=%#v err=%v", options, err)
+	if options := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir())); options.OffsiteErr == nil || options.OffsiteOff {
+		t.Fatalf("an off-host directory together with the off switch was accepted: options=%#v", options)
 	}
 	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", "")
 	t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE", "maybe")
-	if options, err := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir())); err != nil || options.OffsiteErr == nil || options.OffsiteOff {
-		t.Fatalf("an unknown off switch value was accepted: options=%#v err=%v", options, err)
+	if options := scheduledBackupOptionsFromEnv(commandConfig(t.TempDir())); options.OffsiteErr == nil || options.OffsiteOff {
+		t.Fatalf("an unknown off switch value was accepted: options=%#v", options)
 	}
 }
 

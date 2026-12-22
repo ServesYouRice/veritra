@@ -259,3 +259,54 @@ func TestScheduledBackupDoesNotReportItsOwnBackupWhenTheClockIsSetBack(t *testin
 		t.Fatalf("local backups=%v want %v", local, want)
 	}
 }
+
+// A wrong PRIVATE_MESSENGER_BACKUP_KEEP says nothing about how many backups
+// may go, so the run removes none in either place. It still makes, verifies
+// and copies its own backup, and then fails where the status and the alerts
+// see it.
+func TestScheduledBackupWithAWrongKeepStillBacksUpAndPrunesNothing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		value      string
+		offsiteOff string
+		step       string
+		copied     int
+	}{
+		"zero":                      {"0", "", backupstatus.StepPrune, 1},
+		"above the limit":           {"366", "", backupstatus.StepPrune, 1},
+		"not a number":              {"seven", "", backupstatus.StepPrune, 1},
+		"beside a wrong off switch": {"seven", "off", backupstatus.StepOffsite, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			source := seedInstance(t, "live")
+			local, offsite := filepath.Join(source.DataDir, "backups"), mountedOffsite(t)
+			t.Setenv("PRIVATE_MESSENGER_BACKUP_KEEP", tc.value)
+			t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE", tc.offsiteOff)
+			t.Setenv("PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", offsite)
+			// More than the default, so pruning to that shows as well.
+			older := makeBackup(t, source)
+			for day := range defaultBackupKeep + 2 {
+				for _, dir := range []string{local, offsite} {
+					if err := os.CopyFS(filepath.Join(dir, backupName(time.Date(2026, 1, 1+day, 0, 0, 0, 0, time.UTC))), os.DirFS(older)); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			var output bytes.Buffer
+			err := run([]string{"scheduled-backup", "-data-dir", source.DataDir}, &output, &output)
+			if err == nil || !strings.Contains(err.Error(), "PRIVATE_MESSENGER_BACKUP_KEEP") || !strings.Contains(err.Error(), `"`+tc.value+`"`) {
+				t.Errorf("err=%v output=%q", err, output.String())
+			}
+			if got, want := len(scheduledBackups(t, local)), defaultBackupKeep+3; got != want {
+				t.Errorf("%d local backups, want %d: all older ones and this run's", got, want)
+			}
+			if got, want := len(scheduledBackups(t, offsite)), defaultBackupKeep+2+tc.copied; got != want {
+				t.Errorf("%d off-host backups, want %d", got, want)
+			}
+			status, _ := backupstatus.Read(source.DataDir)
+			if status.LastLocalSuccessAt == nil || !status.LastDrillPassed || (status.LastOffsiteSuccessAt != nil) != (tc.copied == 1) ||
+				status.LastSuccessAt != nil || status.LastFailureStep != tc.step || status.ConsecutiveFailures != 1 {
+				t.Errorf("status=%#v", status)
+			}
+		})
+	}
+}
