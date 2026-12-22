@@ -132,3 +132,9 @@ Preferred:
 
 Linux equivalents: `./scripts/test.sh` and `./scripts/lint.sh`.
 Run narrower checks for the area you changed first.
+
+## Work that is left
+
+End every pull request description with a `## Backlog` section: what this change finished, what it leaves open
+and why, and questions for the maintainer. Without a pull request, put it in your last message.
+Do not describe an unfixed security problem there: tell the maintainer directly.
