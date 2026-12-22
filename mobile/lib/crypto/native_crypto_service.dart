@@ -1682,6 +1682,10 @@ class NativeCryptoService
             }),
     );
     _directPeople[conversationId] = person;
+    final Object? authority = _authority;
+    if (authority is DirectChatSource) {
+      authority.directPersonLearned(conversationId);
+    }
   }
 
   /// Who [conversationId] is with, or null when it is no direct chat. In this
@@ -1757,6 +1761,8 @@ class NativeCryptoService
     );
     final person = chat?.person;
     if (person == stored?.accountId && !(chat?.checked ?? false)) return;
+    // Its group turned out to be no direct chat's.
+    if (chat == null) _listedWrongly.add(conversationId);
     await _saveDirectPerson(
       conversationId,
       person == null ? null : _DirectPerson(person, checked: chat!.checked),

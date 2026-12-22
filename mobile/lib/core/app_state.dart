@@ -830,6 +830,8 @@ class AppState extends ChangeNotifier
           ? _sendingTo[conversationId]
           : _shownPerson(conversationId);
   @override
+  void directPersonLearned(String conversationId) => _announceDirectPeople();
+  @override
   String? conversationChannel(String conversationId) =>
       conversations.where((c) => c.id == conversationId).firstOrNull?.channelId;
 
@@ -3118,6 +3120,7 @@ class AppState extends ChangeNotifier
     }
     Conversation? created;
     var alreadyThere = false;
+    var unnamed = false;
     await _run(() async {
       final current = session;
       final client = api;
@@ -3140,6 +3143,7 @@ class AppState extends ChangeNotifier
         retentionSeconds: retentionSeconds,
       );
       var conversation = created!;
+      unnamed = conversation.peerAccountId == null;
       if (kind == 'dm' && memberAccountIds.length == 1) {
         // The answer is the server's word: one that is with someone else, or
         // that may be, is not opened, accepted or set up, and stays as it is.
@@ -3212,7 +3216,7 @@ class AppState extends ChangeNotifier
       // The server had it and the app did not list it yet: the answer to an
       // earlier "create" may have been lost before anything was set up.
       final peer = memberAccountIds.single;
-      if (opened.peerUsername == null) await refreshConversations();
+      if (unnamed) await refreshConversations();
       await _repairDirectChat(
         opened.id,
         asked: peer,
@@ -7960,8 +7964,6 @@ class AppState extends ChangeNotifier
               projections.add(event);
               continue;
             }
-            // An invitation just joined says who a direct chat is with.
-            _announceDirectPeople();
             notifyListeners();
           }
           if (!await commitProjections()) return;

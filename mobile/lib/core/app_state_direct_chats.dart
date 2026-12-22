@@ -66,6 +66,7 @@ extension AppStateDirectChats on AppState {
   /// Shows what became known about the listed direct chats since they were
   /// listed: an invitation just joined says who is in it.
   void _announceDirectPeople() {
+    if (_disposed) return;
     final before = _conversations;
     conversations = before;
     if (!identical(before, _conversations)) notifyListeners();

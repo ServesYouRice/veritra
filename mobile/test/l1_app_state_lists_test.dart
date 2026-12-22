@@ -3478,10 +3478,9 @@ void main() {
       'turns out to be with Carol', () async {
     final (:api, :state, :crypto, :welcome) = await carolsChatShownAsBob();
     state.selectConversation('conv_1');
-    // The invitation is applied while the message is on its way: the app has
-    // not shown the new name yet.
+    // The chat is open under Bob's name when the invitation is applied.
     await crypto.processMlsMessage(welcome);
-    expect(state.conversations.single.peerAccountId, 'acct_bob');
+    expect(state.conversations.single.peerAccountId, 'acct_carol');
     expect(await crypto.groupEpoch('conv_1'), isNotNull);
     expect(await state.sendMessageTo('conv_1', 'for Bob'), isFalse);
     expect(state.errorFor(Ops.send), englishL10n.errorDirectChatPerson);

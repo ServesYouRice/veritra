@@ -776,6 +776,9 @@ abstract interface class ConversationAuthority {
 abstract interface class DirectChatSource {
   /// The other person shown for [conversationId]; null when it shows none.
   String? shownDirectPerson(String conversationId);
+
+  /// What is known about the person of [conversationId] just changed.
+  void directPersonLearned(String conversationId);
 }
 
 /// Sends into one channel of a community's shared group (C0). Kept apart

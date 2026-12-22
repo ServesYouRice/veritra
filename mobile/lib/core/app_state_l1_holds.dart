@@ -108,10 +108,6 @@ extension AppStateL1Holds on AppState {
     } on ConversationApprovalHeldException {
       unawaited(refreshApprovalHoldSummary(conversationId));
       rethrow;
-    } on DirectChatPersonException {
-      // The name shown is out of date, or nobody is known: show what is.
-      _announceDirectPeople();
-      rethrow;
     } on NativeCryptoException {
       // No group to encrypt to: say so when that is why.
       await refreshApprovalHoldSummary(conversationId);
@@ -147,7 +143,6 @@ extension AppStateL1Holds on AppState {
       return;
     }
     if (generation != _sessionGeneration) return;
-    _announceDirectPeople();
     final before = _l1Holds.shown[conversationId] ?? const [];
     if (listEquals(before, next)) return;
     if (next.isEmpty) {
