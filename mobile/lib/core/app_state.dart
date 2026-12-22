@@ -3079,15 +3079,19 @@ class AppState extends ChangeNotifier
 
   /// The existing DM with [accountId], if the conversation list already
   /// names that peer. Returns null when no DM is known locally.
-  /// One this device knows to be with them comes before one that only the
-  /// server lists so.
+  /// One this device is sure is with them comes first, then one asked for as
+  /// theirs, then one that only the server lists so.
   Conversation? existingDmWith(String accountId) {
     final listed = conversations.where(
       (conversation) =>
           conversation.isDm && conversation.peerAccountId == accountId,
     );
+    final direct = _directChats;
     return listed
-            .where((c) => _directChats?.directPersonFixed(c.id) ?? false)
+            .where((c) => direct?.directPersonChecked(c.id) ?? false)
+            .firstOrNull ??
+        listed
+            .where((c) => direct?.directPersonFixed(c.id) ?? false)
             .firstOrNull ??
         listed.firstOrNull;
   }

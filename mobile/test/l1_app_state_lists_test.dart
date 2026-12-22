@@ -4359,6 +4359,34 @@ void main() {
   }
 
   test(
+      'right person: of two chats listed with someone, the one this device is '
+      'sure of is opened', () async {
+    final (:api, :state, :crypto, carol: _) = await chatWithBob();
+    for (final (id, asked) in [('conv_named', false), ('conv_asked', true)]) {
+      api
+        ..chats[id] = ['acct_bob']
+        ..kinds[id] = 'dm';
+      if (asked) {
+        expect(
+          await crypto.claimDirectChat(id, 'acct_bob'),
+          DirectChatMatch.theirs,
+        );
+      }
+    }
+    final sure = api.chats.remove('conv_1')!;
+    await state.refreshConversations();
+    expect(
+      state.conversations.map((item) => item.peerAccountId),
+      ['acct_bob', 'acct_bob'],
+    );
+    expect(state.existingDmWith('acct_bob')?.id, 'conv_asked');
+    api.chats['conv_1'] = sure;
+    await state.refreshConversations();
+    expect(state.conversations.last.id, 'conv_1');
+    expect(state.existingDmWith('acct_bob')?.id, 'conv_1');
+  }, skip: skip);
+
+  test(
       'right person: a direct chat nobody set up yet is no answer to a request '
       'for a group', () async {
     final (:api, :state, :crypto, fork: _) = await newChatSetup();
