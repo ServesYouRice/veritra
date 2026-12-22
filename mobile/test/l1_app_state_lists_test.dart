@@ -2300,18 +2300,20 @@ void main() {
     ('a device its list does not name', 'acct_bob', 'dev_server'),
     ('another person', 'acct_mallory', 'dev_mallory'),
   ]) {
-    for (final first in ['taken', 'refused', 'empty']) {
+    for (final first in ['taken', 'refused', 'denied', 'empty']) {
       test(
           'check A: an invitation by $who does not cost this device its own '
           'group (${switch (first) {
             'taken' => 'first commit under way',
             'refused' => 'first commit refused later',
+            'denied' => 'and the server then denies having added it',
             _ => 'nobody in it yet',
           }})', () async {
         final (:api, :state, :crypto, fork: _) = await newChatSetup();
         final underWay = first != 'empty';
         if (!underWay) api.usedUp.add('dev_bob');
         if (first == 'refused') api.beatenWithUs = true;
+        if (first == 'denied') api.beatenWithUs = false;
         final forger = bindings.createDevice(account, device);
         addTearDown(forger.close);
         if (account == 'acct_mallory') {
@@ -2377,13 +2379,15 @@ void main() {
             i++) {
           await Future<void>.delayed(const Duration(milliseconds: 10));
         }
-        if (first == 'refused') {
+        if (first == 'refused' || first == 'denied') {
           // Never the other person's group. One of the contact's account is
           // what the server could always offer: joined and held, as when
           // the refusal comes first.
           expect(
             await devicesIn(crypto),
-            account == 'acct_bob' ? {_own, device} : isNull,
+            account == 'acct_bob' && first == 'refused'
+                ? {_own, device}
+                : isNull,
           );
           expect(await crypto.refreshApprovalHold('conv_1'), isTrue);
           expect(await crypto.waitingAccounts('conv_1'), {'acct_bob'});

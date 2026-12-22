@@ -294,13 +294,18 @@ that group only when the group it brings is judged first:
 | The group the Welcome brings | What happens |
 | --- | --- |
 | Only approved devices of the two people, and someone else is in it | Joined; the own group goes. |
-| Only the two people, but a device is not approved (as far as this device can tell now) | The own group stays and the Welcome is kept. Joined, under the hold, once the server says `mls_epoch_conflict`; forgotten once the own group is in use. |
+| Only the two people, but a device is not approved (as far as this device can tell now) | The own group stays and the Welcome is kept. Joined, under the hold, once the server says `mls_epoch_conflict`; not used once anyone else is in the own group, and gone when nothing is owed. |
 | Anyone else in it | Passed over; the own group stays. |
 | It cannot be opened | The own group stays, and the chat says so (D74). |
 
 After `mls_epoch_conflict` this device is in the other group, so asking again
 only looks for its Welcome. Another try would spend the other person's key
 packages for nothing.
+
+Known limit: when a Welcome is kept and the answer to this device's own first
+commit takes so long that the other group commits again first (30 seconds or
+more), the chat pauses on that commit, and a retry does not get past it.
+A message sent to the chat in that time stays unreadable here.
 
 What a dishonest server can do with this is keep messages from getting
 through: refuse, withhold the Welcome, offer the wrong chat, or take two first

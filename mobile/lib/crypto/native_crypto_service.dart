@@ -6827,8 +6827,6 @@ List<int> _randomBytes(int length) {
   return List<int>.generate(length, (_) => random.nextInt(256));
 }
 
-/// Native refused the downloaded ciphertext itself: its digest, header or a
-/// chunk failed authentication. Private to [NativeCryptoService.k2VerifyDownload].
 /// What this device still owes a conversation it made. Kept for the device
 /// that made it: a relinked one owes nothing.
 class _NewConversation {
@@ -6886,6 +6884,8 @@ class _NewConversation {
       };
 }
 
+/// Native refused the downloaded ciphertext itself: its digest, header or a
+/// chunk failed authentication. Private to [NativeCryptoService.k2VerifyDownload].
 class _K2BundleRejected implements Exception {
   const _K2BundleRejected();
 }
