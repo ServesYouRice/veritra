@@ -318,11 +318,11 @@ extension AppStateL1Joins on AppState {
   /// 2026-12-22: the answer to "create" was lost, so the server has the chat
   /// and its group was never made). Runs only because the person asked, from
   /// the chat's notice or by starting the chat again; never on a device that
-  /// is or was in it. [asked] is whom the person chose, when they did: a chat
-  /// the server shows as with someone else is left alone.
+  /// is or was in it. [asked] is whom the person chose or saw it with: a chat
+  /// that is with someone else, or whose person is not known, is left alone.
   Future<void> _repairDirectChat(
     String conversationId, {
-    String? asked,
+    required String? asked,
     String? name,
   }) async {
     final record = _newConversations;
@@ -339,10 +339,10 @@ extension AppStateL1Joins on AppState {
           conversations.where((item) => item.id == conversationId).firstOrNull;
       if (conversation == null ||
           peer == null ||
-          (asked != null && asked != peer) ||
           !await record.neverSetUp(conversationId)) {
         return;
       }
+      if (asked != peer) throw DirectChatPersonException(conversationId);
       await _requireCheckedLists(
         <String>[peer],
         names: <String, String>{if (name != null) peer: name},
@@ -362,7 +362,11 @@ extension AppStateL1Joins on AppState {
     if (!_l1Holds.rechecking.add(conversationId)) return;
     notifyListeners();
     try {
-      await _repairDirectChat(conversationId, name: name);
+      await _repairDirectChat(
+        conversationId,
+        asked: _shownPerson(conversationId),
+        name: name,
+      );
       await refreshApprovalHoldSummary(conversationId);
     } finally {
       _l1Holds.rechecking.remove(conversationId);

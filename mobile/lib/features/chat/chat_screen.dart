@@ -1571,6 +1571,9 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     } else if (action == 'forward') {
       final selected = <String>{};
+      // One list for as long as the dialog is open: what was ticked under a
+      // name is what is sent to it.
+      final shown = state.conversations;
       final destinations = await showDialog<List<String>>(
           context: context,
           builder: (dialogContext) => StatefulBuilder(
@@ -1582,7 +1585,7 @@ class _ChatScreenState extends State<ChatScreen> {
                             child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                              for (final c in state.conversations)
+                              for (final c in shown)
                                 CheckboxListTile(
                                     value: selected.contains(c.id),
                                     title: Text(conversationTitle(
@@ -1614,7 +1617,10 @@ class _ChatScreenState extends State<ChatScreen> {
                     ],
                   )));
       if (destinations != null)
-        sent = await state.forwardMessage(message, destinations);
+        sent = await state.forwardMessage(message, destinations, people: {
+          for (final c in shown)
+            if (c.isDm) c.id: c.peerAccountId,
+        });
     } else if (action == 'pin') {
       final existing =
           state.pinsFor(conversationId).any((p) => p.targetKey == message.key);

@@ -15,8 +15,10 @@ import 'package:private_messenger/crypto/app_payload.dart';
 import 'package:private_messenger/crypto/crypto_service.dart'
     show
         ConversationApprovalHeldException,
+        ConversationAuthority,
         DirectChatAddRefusedException,
-        DirectChatPersonException;
+        DirectChatPersonException,
+        DirectChatSource;
 import 'package:private_messenger/crypto/mls_limits.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:private_messenger/crypto/native_crypto_service.dart';
@@ -3636,6 +3638,117 @@ void main() {
     }
   }, skip: skip);
 
+  test(
+      'right person: a message already on its way to Bob stops when the '
+      'invitation turns out to be from Carol', () async {
+    final (:api, :state, :crypto, :welcome) = await carolsChatShownAsBob();
+    state.selectConversation('conv_1');
+    await state.acceptMessageRequest('conv_1');
+    final applied = crypto.processMlsMessage(welcome);
+    final sending = state.sendMessageTo('conv_1', 'for Bob');
+    await applied;
+    expect(await sending, isFalse);
+    expect(state.pendingOutbox, isEmpty);
+    expect(state.isMessageRequest(state.conversations.single), isTrue);
+    expect(api.claims, isEmpty);
+  }, skip: skip);
+
+  test(
+      'right person: nothing is encrypted unless the app shows the person the '
+      'chat is with', () async {
+    final (api: _, state: _, :crypto, carol: _) = await chatWithBob();
+    final shown = _ShownAs();
+    crypto.conversationAuthority = shown;
+    Future<Object?> encrypt() => crypto.encryptPayload(
+          'conv_1',
+          AppPayloadType.text,
+          const <String, Object?>{'text': 'hello'},
+        );
+    for (final person in ['acct_carol', null]) {
+      shown.person = person;
+      await expectLater(encrypt(), throwsA(isA<DirectChatPersonException>()));
+      await expectLater(
+        crypto.encryptCallSignal('conv_1', const {'kind': 'offer'}),
+        throwsA(isA<DirectChatPersonException>()),
+      );
+    }
+    shown.person = 'acct_bob';
+    expect(await encrypt(), isNotNull);
+  }, skip: skip);
+
+  test('right person: a forward goes only to the people it was picked for',
+      () async {
+    final (:api, :state, :crypto, carol: _) = await chatWithBob();
+    expect(await state.sendMessageTo('conv_1', 'source'), isTrue);
+    await state.refreshHistory('conv_1');
+    final waiting = state.pendingOutbox.length;
+    final source = state.historyFor('conv_1').messages.single;
+    final before = await crypto.localStore.loadMessages('conv_1');
+    expect(
+      await state.forwardMessage(
+        source,
+        ['conv_1'],
+        people: {'conv_1': 'acct_carol'},
+      ),
+      isFalse,
+    );
+    expect(state.errorFor(Ops.send), englishL10n.errorDirectChatPerson);
+    expect(state.pendingOutbox, hasLength(waiting));
+    expect(
+      await crypto.localStore.loadMessages('conv_1'),
+      hasLength(before.length),
+    );
+    expect(
+      await state.forwardMessage(
+        source,
+        ['conv_1'],
+        people: {'conv_1': 'acct_bob'},
+      ),
+      isTrue,
+    );
+    expect(api.chats, hasLength(1));
+  }, skip: skip);
+
+  test(
+      'right person: a request is accepted, blocked and set up only as from '
+      'the person it was shown with', () async {
+    final (:api, :state, crypto: _, :welcome) = await carolsChatShownAsBob();
+    api.welcomes.add(welcome);
+    await _catchUp(state);
+    // The screen still showed Bob when the button was pressed.
+    expect(
+      await state.acceptMessageRequest('conv_1', from: 'acct_bob'),
+      isFalse,
+    );
+    expect(
+      await state.blockMessageRequest('conv_1', from: 'acct_bob'),
+      isFalse,
+    );
+    expect(state.isBlocked('acct_carol'), isFalse);
+    expect(state.isMessageRequest(state.conversations.single), isTrue);
+    expect(
+      await state.acceptMessageRequest('conv_1', from: 'acct_carol'),
+      isTrue,
+    );
+  }, skip: skip);
+
+  test(
+      'right person: a chat known to be with Bob comes before one the server '
+      'only lists so', () async {
+    final (:api, :state, :crypto, carol: _) = await chatWithBob();
+    api
+      ..chats['conv_0'] = ['acct_bob']
+      ..kinds['conv_0'] = 'dm';
+    await state.refreshConversations();
+    state.conversations = [
+      ...state.conversations.where((item) => item.id == 'conv_0'),
+      ...state.conversations.where((item) => item.id == 'conv_1'),
+    ];
+    expect(state.conversations.first.peerAccountId, 'acct_bob');
+    expect(crypto.directPersonChecked('conv_0'), isFalse);
+    expect(state.existingDmWith('acct_bob')?.id, 'conv_1');
+  }, skip: skip);
+
   test('right person: a restart keeps the person of a chat', () async {
     for (final recorded in [true, false]) {
       final store = MemoryLocalStore();
@@ -3894,6 +4007,24 @@ DeviceKeyPackage _packageOf(
 /// real one does: another account's list is readable only while a chat is
 /// shared with it (404 otherwise), a pair has one DM, and a member device
 /// that is not in a group yet is reported as a pending change.
+/// An app that shows every direct chat as with [person].
+class _ShownAs implements ConversationAuthority, DirectChatSource {
+  String? person;
+
+  @override
+  Set<String> memberAccounts(String conversationId) => const <String>{};
+  @override
+  String? conversationKind(String conversationId) => 'dm';
+  @override
+  String? conversationChannel(String conversationId) => null;
+  @override
+  String? shownDirectPerson(String conversationId) => person;
+  @override
+  void directPersonLearned(String conversationId) {}
+  @override
+  String? roleOf(String conversationId, String accountId) => null;
+}
+
 class _SharedChatApi extends _DiscoveryApi {
   _SharedChatApi(super.bindings);
 

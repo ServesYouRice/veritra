@@ -350,6 +350,10 @@ abstract interface class DirectChatCryptoService {
   /// to be a direct chat (nothing is read; see [learnDirectChats]).
   String? directPerson(String conversationId);
 
+  /// Whether this device itself knows whom [conversationId] is with, so
+  /// [directPerson] is more than the server's word.
+  bool directPersonChecked(String conversationId);
+
   /// Whether [conversationId] was listed as a direct chat and is a group or
   /// a channel here (nothing is read; see [learnDirectChats]).
   bool knownAsGroup(String conversationId);

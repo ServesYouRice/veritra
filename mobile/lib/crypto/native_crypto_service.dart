@@ -1645,6 +1645,10 @@ class NativeCryptoService
       _directPeople[conversationId]?.accountId;
 
   @override
+  bool directPersonChecked(String conversationId) =>
+      _directPeople[conversationId]?.checked ?? false;
+
+  @override
   bool knownAsGroup(String conversationId) =>
       _listedWrongly.contains(conversationId);
 
@@ -1852,6 +1856,21 @@ class NativeCryptoService
     final chat = await _directChat(conversationId);
     if (chat == null) return null;
     return <String>{_requiredAccount(), if (chat.person != null) chat.person!};
+  }
+
+  /// A direct chat this device makes now, of which nothing says yet who it is
+  /// with, is with the one other person whose devices it is made with.
+  Future<void> _learnMadeWith(
+    String conversationId,
+    List<DeviceKeyPackage> packages,
+  ) async {
+    final others = {for (final package in packages) package.accountId}
+      ..remove(_accountId);
+    if (others.length != 1) return;
+    final chat = await _directChat(conversationId);
+    if (chat != null && chat.person == null) {
+      await _bindDirectPerson(conversationId, others.single);
+    }
   }
 
   /// [adds] without the devices of anyone who is not one of the two people of
@@ -2622,6 +2641,7 @@ class NativeCryptoService
   ) =>
       _gateAdds(claimedPackages).then(
         (gated) => _serial(() async {
+          await _learnMadeWith(conversationId, claimedPackages);
           // C3: a private channel's group starts with its creator's own
           // devices; the members its admin picks join by later commits.
           final approved = await _directChatAdds(

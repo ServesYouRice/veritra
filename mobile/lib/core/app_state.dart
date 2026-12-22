@@ -1809,11 +1809,16 @@ class AppState extends ChangeNotifier
   }
 
   /// Accepts a request. False when nothing was accepted (unknown
-  /// conversation, state not loaded, or a blocked sender).
-  Future<bool> acceptMessageRequest(String conversationId) async {
+  /// conversation, state not loaded, or a blocked sender), or when it is no
+  /// longer from [from], whom the person saw when they accepted.
+  Future<bool> acceptMessageRequest(
+    String conversationId, {
+    String? from,
+  }) async {
     final conversation =
         conversations.where((c) => c.id == conversationId).firstOrNull;
     if (conversation == null) return false;
+    if (from != null && from != _requestSender(conversation)) return false;
     final wasRequest = isMessageRequest(conversation);
     if (!await _acceptConversation(conversation)) return false;
     if (wasRequest && selectedConversationId == conversationId) {
@@ -1838,12 +1843,17 @@ class AppState extends ChangeNotifier
       ? leaveConversation(conversation.id)
       : _decline(conversation);
 
-  /// Blocks the sender, then drops the request.
-  Future<bool> blockMessageRequest(String conversationId) async {
+  /// Blocks the sender, then drops the request. [from] as for
+  /// [acceptMessageRequest].
+  Future<bool> blockMessageRequest(
+    String conversationId, {
+    String? from,
+  }) async {
     final conversation =
         conversations.where((c) => c.id == conversationId).firstOrNull;
     final sender = conversation == null ? null : _requestSender(conversation);
     if (conversation == null || sender == null) return false;
+    if (from != null && from != sender) return false;
     if (!await blockAccount(sender)) return false;
     return _dropRequest(conversation);
   }
@@ -3063,12 +3073,18 @@ class AppState extends ChangeNotifier
 
   /// The existing DM with [accountId], if the conversation list already
   /// names that peer. Returns null when no DM is known locally.
-  Conversation? existingDmWith(String accountId) => conversations
-      .where(
-        (conversation) =>
-            conversation.isDm && conversation.peerAccountId == accountId,
-      )
-      .firstOrNull;
+  /// One this device knows to be with them comes before one that only the
+  /// server lists so.
+  Conversation? existingDmWith(String accountId) {
+    final listed = conversations.where(
+      (conversation) =>
+          conversation.isDm && conversation.peerAccountId == accountId,
+    );
+    return listed
+            .where((c) => _directChats?.directPersonChecked(c.id) ?? false)
+            .firstOrNull ??
+        listed.firstOrNull;
+  }
 
   /// Creates a DM, group, or community channel conversation and selects it.
   /// [memberNames] are the members as the person sees them, by account ID,
@@ -4812,10 +4828,13 @@ class AppState extends ChangeNotifier
   }
 
   /// A forward is a fresh send, with no source identity or mention metadata.
+  /// [people] is whom each direct chat of [destinations] was shown with when
+  /// it was picked; nothing is sent when one of them is with someone else now.
   Future<bool> forwardMessage(
     LocalMessage source,
-    List<String> destinations,
-  ) async {
+    List<String> destinations, {
+    Map<String, String?>? people,
+  }) async {
     final owner = session;
     final generation = _sessionGeneration;
     if (owner == null || !_syncOwnerActive(owner, generation)) return false;
@@ -4839,6 +4858,14 @@ class AppState extends ChangeNotifier
         return false;
       }
     }
+    final shown = <String, String?>{
+      for (final id in targets) id: _shownPerson(id),
+    };
+    if (people != null && targets.any((id) => shown[id] != people[id])) {
+      _opErrors[Ops.send] = l10n.errorDirectChatPerson;
+      notifyListeners();
+      return false;
+    }
     try {
       for (final id in targets) {
         if (!_syncOwnerActive(owner, generation)) return false;
@@ -4848,7 +4875,9 @@ class AppState extends ChangeNotifier
             'text': live.body ?? '',
             if (format['entities'] != null) 'entities': format['entities'],
             'forwarded': {'hops': nextHops},
-          })) return false;
+          }, to: (
+            person: shown[id]
+          ))) return false;
         } else {
           final attachments = AttachmentEntry.listFromBody(
             live.body,
@@ -4867,6 +4896,7 @@ class AppState extends ChangeNotifier
                 id,
                 fileName: attachment.fileName,
                 forwardedHops: nextHops,
+                to: (person: shown[id]),
                 prepare: (service, name, paddingLimit) => service.encryptBytes(
                   plaintext: plaintext,
                   conversationId: id,
@@ -5042,6 +5072,7 @@ class AppState extends ChangeNotifier
     required String fileName,
     int? forwardedHops,
     String? channelId,
+    ({String? person})? to,
     required Future<PreparedEncryptedAttachment> Function(
       AttachmentCryptoService service,
       String name,
@@ -5051,7 +5082,7 @@ class AppState extends ChangeNotifier
     // Upload can take long; the channel is the one open when the send began,
     // and the person the one shown then.
     channelId ??= _selectedChannels[conversationId];
-    final to = (person: _shownPerson(conversationId));
+    to ??= (person: _shownPerson(conversationId));
     final service = attachmentService;
     final current = session;
     final client = api;
