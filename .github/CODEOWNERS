@@ -9,6 +9,8 @@
 
 # Workflows: release.yml runs the gate; ci.yml produces its CI evidence.
 /.github/workflows/ @ServesYouRice
+# Local actions the workflows run (release-checked writes the image package).
+/.github/actions/ @ServesYouRice
 
 # Release policy, its signing pins, and the approvals.
 /release/ @ServesYouRice
@@ -23,6 +25,7 @@
 /scripts/release-readiness.sh @ServesYouRice
 /scripts/release-image.sh @ServesYouRice
 /scripts/release-image_test.py @ServesYouRice
+/scripts/release-build-workflow_test.py @ServesYouRice
 /scripts/check-go-toolchain.sh @ServesYouRice
 /scripts/check-go-toolchain_test.py @ServesYouRice
 /scripts/check-rust-audit-expiry.sh @ServesYouRice

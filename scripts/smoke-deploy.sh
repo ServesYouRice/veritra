@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Hardened deployment smoke for the supported Compose stack (card T46).
-# Runs locally; there is no hosted CI.
+# Runs locally, and on GitHub for merges to main (release-build.yml).
 #
 #   scripts/smoke-deploy.sh [--image REF] [--keep]
 #

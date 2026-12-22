@@ -448,3 +448,35 @@ jobs:
       - name: Scan Rust dependencies
         working-directory: crypto/rust
         run: sh ../../scripts/audit-rust.sh
+
+  # Card VE-06: once every other job of this workflow has passed on a push to
+  # main, tag the image the release build uploaded for this commit
+  # checked-<commit> (same digest). No image yet: it says so and passes.
+  # needs: lists every other job, not only REQUIRED_CI_JOBS of
+  # scripts/check-ci-evidence.py, because that script also requires the
+  # whole run to succeed; the tag must not land on a run that then fails.
+  release-checked:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [server, crypto, mobile, mobile-ios, desktop-linux, desktop-windows, desktop-macos, compose-smoke, notify-image, licenses, vulnerabilities]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The tag is a convenience on top of the CI evidence: a registry error
+    # must not turn a complete CI run into a failed one. The run stays
+    # successful; the retry is the "full" run of release-build.yml.
+    continue-on-error: true
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/actions
+      - name: Set the image name
+        id: image
+        shell: bash
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/release-checked
+        with:
+          image: ${{ steps.image.outputs.image }}
+          token: ${{ github.token }}

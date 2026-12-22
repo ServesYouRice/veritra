@@ -130,9 +130,17 @@ Hosted CI is allowed for Veritra on every platform (owner decision
 builds a multi-platform image with CI provenance attestation, but only once
 the production release gates pass (`scripts/release-readiness.sh`: signed
 mobile evidence G24 and the independent review G25), so today it cannot
-publish. Until then the local command above is the only source of a digest,
-for staging and rehearsals. Which of the two images production pins once
-both exist is the owner's decision.
+publish.
+
+Merges to `main` that change the image are also built on GitHub
+(`.github/workflows/release-build.yml`, owner decision 2026-12-21): it runs
+`scripts/release-image.sh --no-push` and uploads the image as
+`main-<commit time UTC, YYYYMMDDHHMMSS>-<full commit>`. When every other
+CI job has passed for the commit, `ci.yml` gives the same digest the tag
+`checked-<full commit>`. Staging can follow the newest `main-` tag; only a
+digest that also carries `checked-<commit>` is fit for production. The
+workflow stores no secret and reaches no server. The local command above
+stays the fallback. Which image production pins is the owner's decision.
 
 ## Staging checks
 
