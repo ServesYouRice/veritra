@@ -165,14 +165,20 @@ extension AppStateL1Holds on AppState {
       verdicts.putIfAbsent(account, () => <LeafVerdict>{}).add(leaf.verdict);
     }
     final out = <ApprovalHoldAccount>[];
+    // Who does not belong in a direct chat: anyone but its two people. While
+    // the other one is not known, everyone else when there are several.
     final people = verdicts.isEmpty
         ? null
         : await _directChats?.directChatPeople(conversationId);
+    final others = verdicts.keys.where((id) => id != current.accountId);
+    final outsiders = people != null && (people.length > 1 || others.length > 1)
+        ? others.where((id) => !people.contains(id)).toSet()
+        : const <String>{};
     for (final entry in verdicts.entries) {
       final account = entry.key;
       final pin = await localStore.loadDeviceListPin(account);
       final ApprovalHoldReason reason;
-      if (people != null && !people.contains(account)) {
+      if (outsiders.contains(account)) {
         reason = ApprovalHoldReason.outsider;
       } else if (pin != null && pin.conflict) {
         reason = ApprovalHoldReason.conflict;

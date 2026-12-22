@@ -155,12 +155,12 @@ class Conversation {
   }
 
   /// Whether this is a direct chat with [accountId], under no other name.
-  bool isDirectWith(String accountId) =>
+  bool isDirectWith(String? accountId) =>
       isDm && peerAccountId == accountId && title == null;
 
   /// This conversation as the direct chat with [accountId] that the device
   /// knows it to be, whatever the server listed it as.
-  Conversation asDirectWith(String accountId, {String? username}) =>
+  Conversation asDirectWith(String? accountId, {String? username}) =>
       Conversation(
         id: id,
         kind: 'dm',

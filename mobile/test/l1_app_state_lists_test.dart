@@ -10,6 +10,8 @@ import 'package:private_messenger/core/api_client.dart';
 import 'package:private_messenger/core/app_state.dart';
 import 'package:private_messenger/core/device_lists.dart';
 import 'package:private_messenger/core/models.dart';
+import 'package:private_messenger/core/roles/governance.dart';
+import 'package:private_messenger/core/roles/governance_codec.dart';
 import 'package:private_messenger/features/chat/approval_hold_banners.dart';
 import 'package:private_messenger/crypto/app_payload.dart';
 import 'package:private_messenger/crypto/crypto_service.dart'
@@ -1946,20 +1948,22 @@ void main() {
       final (:api, :state, crypto: _, fork: _) = await newChatSetup();
       api.listDown.add('acct_bob');
       if (fromTheStart) api.answerKind = 'group';
-      await state.startConversation(
+      final opened = await state.startConversation(
         kind: 'dm',
         memberAccountIds: ['acct_bob'],
       );
+      // A group is no answer to a request for a chat with Bob.
+      expect(opened, fromTheStart ? isNull : isNotNull);
       expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
       api.kinds['conv_1'] = 'group';
       api.hiddenMembers.add('acct_bob');
       await state.refreshConversations();
       await state.loadConversationMembers('conv_1');
-      // The app goes by whom it was asked for, so it stays a direct chat.
-      expect(state.conversations.single.isDm, isTrue);
+      // One made as a direct chat stays one.
+      expect(state.conversations.single.isDm, !fromTheStart);
       expect(state.memberAccounts('conv_1'), {_account});
       expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
-      expect(api.leaves['conv_1'], isEmpty);
+      expect(api.leaves['conv_1'] ?? const <String>{}, isEmpty);
     }
   }, skip: skip);
 
@@ -3787,6 +3791,317 @@ void main() {
     expect(state.existingDmWith('acct_bob')?.id, 'conv_1');
   }, skip: skip);
 
+  /// An invitation to a group Bob made, with [alsoIn] in it too. As a group
+  /// from before role records, unless [recorded].
+  Future<MlsMessage> groupInvitation(
+    NativeCryptoService crypto, {
+    NativeCryptoDevice? alsoIn,
+    bool recorded = false,
+  }) async {
+    final package =
+        (await crypto.createReplenishmentKeyPackages(count: 1)).single;
+    if (recorded) {
+      bobDevice.createGroupWithRoles(
+        'conv_1',
+        encodeGovernance(GovernanceState.genesis('acct_bob')),
+      );
+    } else {
+      bobDevice.createGroup('conv_1');
+    }
+    if (alsoIn != null) {
+      bobDevice.addMember(
+        'conv_1',
+        alsoIn.createKeyPackage(),
+        'acct_carol',
+        'dev_carol',
+      );
+    }
+    final added = bobDevice.addMember('conv_1', package, _account, _own);
+    return MlsMessage(
+      id: 'mls_10',
+      conversationId: 'conv_1',
+      senderAccountId: 'acct_bob',
+      senderDeviceId: 'dev_bob',
+      kind: 'welcome',
+      payload: added.welcome,
+      idempotencyKey: 'bob:10',
+      syncEventId: 10,
+      createdAt: DateTime.now().toUtc(),
+      recipientDeviceId: _own,
+    );
+  }
+
+  test(
+      "right person: the server's name for a chat never gets a device added, "
+      "also while the other person's list is withheld", () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    personWithDevice(api, 'acct_carol', 'dev_carol');
+    state
+      ..reconcileFallback = Duration.zero
+      ..l1JoinAuditInterval = Duration.zero;
+    api
+      ..listHidden.add('acct_bob')
+      ..chats['conv_1'] = ['acct_bob']
+      ..kinds['conv_1'] = 'dm'
+      ..madeByPeer.add('conv_1')
+      ..peerShown['conv_1'] = 'acct_carol'
+      ..extraMembers['conv_1'] = ['acct_carol'];
+    await state.refreshConversations();
+    expect(await crypto.directChatPeople('conv_1'), {_account});
+    api.welcomes.add(await invitation(crypto));
+    await _catchUp(state);
+    for (var i = 0; i < 3; i++) {
+      api.events.add(
+        SyncEvent(
+          id: 20 + i,
+          type: 'membership.updated',
+          accountId: 'acct_carol',
+          conversationId: 'conv_1',
+          payload: const {'conversation_id': 'conv_1', 'role': 'member'},
+          createdAt: DateTime.now().toUtc(),
+        ),
+      );
+      await _catchUp(state);
+    }
+    expect(await devicesIn(crypto), {_own, 'dev_bob'});
+    expect(api.claims, isEmpty);
+    expect(api.bundles, isEmpty);
+    // The one other person in the group is the better name, though not sure.
+    expect(state.conversations.single.peerAccountId, 'acct_bob');
+    expect(crypto.directPersonChecked('conv_1'), isFalse);
+    expect(
+      state.approvalHoldAccounts('conv_1').map((hold) => hold.reason),
+      isNot(contains(ApprovalHoldReason.outsider)),
+    );
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+
+    // Once the list can be read, the chat is Bob's and works.
+    api.listHidden.clear();
+    await state.recheckApprovalHold('conv_1');
+    expect(crypto.directPersonChecked('conv_1'), isTrue);
+    state.selectConversation('conv_1');
+    await state.acceptMessageRequest('conv_1');
+    expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+  }, skip: skip);
+
+  test(
+      'right person: with two others in a direct chat and nothing to tell them '
+      'apart, neither is taken for the right one', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    final carol = personWithDevice(api, 'acct_carol', 'dev_carol');
+    api
+      ..chats['conv_1'] = ['acct_bob', 'acct_carol']
+      ..kinds['conv_1'] = 'dm'
+      ..madeByPeer.add('conv_1')
+      ..peerShown['conv_1'] = 'acct_carol'
+      ..welcomes.add(await groupInvitation(crypto, alsoIn: carol));
+    await state.refreshConversations();
+    await _catchUp(state);
+    await state.refreshApprovalHoldSummary('conv_1');
+    expect(await devicesIn(crypto), {_own, 'dev_bob', 'dev_carol'});
+    expect(crypto.directPersonChecked('conv_1'), isFalse);
+    expect(crypto.groupMemberAccounts('conv_1'), {_account});
+    expect(
+      {
+        for (final hold in state.approvalHoldAccounts('conv_1'))
+          hold.accountId: hold.reason,
+      },
+      {
+        'acct_bob': ApprovalHoldReason.outsider,
+        'acct_carol': ApprovalHoldReason.outsider,
+      },
+    );
+    state.selectConversation('conv_1');
+    await state.acceptMessageRequest('conv_1');
+    expect(await state.sendMessageTo('conv_1', 'hello'), isFalse);
+    expect(state.pendingOutbox, isEmpty);
+  }, skip: skip);
+
+  test(
+      'right person: a commit that adds a third person is applied to a chat '
+      'whose person was worked out first', () async {
+    final store = MemoryLocalStore();
+    final (:api, :state, crypto: _, carol: carol) =
+        await chatWithBob(store: store);
+    await state.backgroundWorkIdle;
+    // As a chat from before this was kept, whose list was not read yet.
+    await store.saveSetting(
+      NativeCryptoService.directPersonSetting('conv_1'),
+      '',
+    );
+    final again = NativeCryptoService(bindings: bindings, localStore: store)
+      ..conversationAuthority = (_ShownAs()..person = 'acct_bob')
+      ..deviceListPins = DeviceListPins(
+        store: store,
+        source: _ApiLists(api),
+        verifier: state.cryptoService as NativeCryptoService,
+      );
+    addTearDown(again.dispose);
+    await again.activateSession(state.session!);
+    expect(again.directPerson('conv_1'), isNull);
+    bobDevice.joinGroup('conv_1', api.bundles.single.welcome);
+    final added = bobDevice.addMember(
+      'conv_1',
+      carol.createKeyPackage(),
+      'acct_carol',
+      'dev_carol',
+    );
+    await again.processMlsMessage(
+      MlsMessage(
+        id: 'mls_12',
+        conversationId: 'conv_1',
+        senderAccountId: 'acct_bob',
+        senderDeviceId: 'dev_bob',
+        kind: 'commit',
+        payload: added.commit,
+        idempotencyKey: 'bob:12',
+        syncEventId: 12,
+        createdAt: DateTime.now().toUtc(),
+      ),
+    );
+    expect(await devicesIn(again), {_own, 'dev_bob', 'dev_carol'});
+    expect(again.directPerson('conv_1'), 'acct_bob');
+    expect(again.directPersonChecked('conv_1'), isTrue);
+    await again.refreshApprovalHold('conv_1');
+    expect(again.groupMemberAccounts('conv_1'), {_account, 'acct_bob'});
+  }, skip: skip);
+
+  for (final three in [false, true]) {
+    for (final recorded in [false, true]) {
+      test(
+          'right person: a group of ${three ? 'three' : 'two'} '
+          '${recorded ? 'with' : 'without'} a role record that is once listed '
+          'as a direct chat stays a group', () async {
+        final (:api, :state, :crypto, fork: _) = await newChatSetup();
+        final carol = personWithDevice(api, 'acct_carol', 'dev_carol');
+        api
+          ..chats['conv_1'] = ['acct_bob', if (three) 'acct_carol']
+          ..kinds['conv_1'] = 'group'
+          ..madeByPeer.add('conv_1')
+          ..welcomes.add(
+            await groupInvitation(
+              crypto,
+              alsoIn: three ? carol : null,
+              recorded: recorded,
+            ),
+          );
+        await state.refreshConversations();
+        await _catchUp(state);
+        await state.acceptMessageRequest('conv_1');
+        expect(await state.sendMessageTo('conv_1', 'before'), isTrue);
+
+        api
+          ..kinds['conv_1'] = 'dm'
+          ..peerShown['conv_1'] = 'acct_bob';
+        await state.refreshConversations();
+        expect(state.conversations.single.isGroup, isTrue);
+        expect(await state.sendMessageTo('conv_1', 'meanwhile'), isTrue);
+        // Nor is it the answer to a request for a chat with Bob.
+        for (final kind in ['dm', 'group']) {
+          api
+            ..answerId = 'conv_1'
+            ..kinds['conv_1'] = kind;
+          final opened = await state.startConversation(
+            kind: 'dm',
+            memberAccountIds: ['acct_bob'],
+            memberNames: {'acct_bob': 'Bob'},
+          );
+          expect(opened, isNull);
+          expect(state.error, englishL10n.errorDirectChatSomeoneElse('Bob'));
+        }
+        await state.refreshConversations();
+        expect(state.conversations.single.isGroup, isTrue);
+        expect(crypto.directPerson('conv_1'), isNull);
+        expect(await state.sendMessageTo('conv_1', 'after'), isTrue);
+        expect(state.approvalHoldAccounts('conv_1'), isEmpty);
+      }, skip: skip);
+    }
+  }
+
+  test(
+      "right person: a chat opened as Bob's that turns out to be a group sends "
+      'nothing until it is opened again', () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    final carol = personWithDevice(api, 'acct_carol', 'dev_carol');
+    api
+      ..chats['conv_1'] = ['acct_bob']
+      ..extraMembers['conv_1'] = ['acct_carol']
+      ..kinds['conv_1'] = 'dm'
+      ..madeByPeer.add('conv_1');
+    await state.refreshConversations();
+    state.selectConversation('conv_1');
+    await state.acceptMessageRequest('conv_1');
+    expect(state.conversations.single.peerAccountId, 'acct_bob');
+    api.welcomes
+        .add(await groupInvitation(crypto, alsoIn: carol, recorded: true));
+    await _catchUp(state);
+    expect(state.conversations.single.isGroup, isTrue);
+    expect(await state.sendMessageTo('conv_1', 'for Bob'), isFalse);
+    expect(state.errorFor(Ops.send), englishL10n.errorDirectChatPerson);
+    await expectLater(
+      crypto.encryptPayload(
+        'conv_1',
+        AppPayloadType.text,
+        const <String, Object?>{'text': 'for Bob'},
+      ),
+      throwsA(isA<DirectChatPersonException>()),
+    );
+    state.selectConversation('conv_1');
+    await state.acceptMessageRequest('conv_1');
+    expect(await state.sendMessageTo('conv_1', 'for the group'), isTrue);
+  }, skip: skip);
+
+  test(
+      'right person: a list without the chat in between does not make it safe '
+      'to send in', () async {
+    final (:api, :state, :crypto, :welcome) = await carolsChatShownAsBob();
+    state.selectConversation('conv_1');
+    await state.acceptMessageRequest('conv_1');
+    for (final learnedBefore in [false, true]) {
+      if (learnedBefore) {
+        await crypto.processMlsMessage(welcome);
+        expect(await state.sendMessageTo('conv_1', 'for Bob'), isFalse);
+      }
+      final members = api.chats.remove('conv_1')!;
+      await state.refreshConversations();
+      expect(state.conversations, isEmpty);
+      api.chats['conv_1'] = members;
+      await state.refreshConversations();
+      expect(await state.sendMessageTo('conv_1', 'for Bob'), isFalse);
+      expect(state.pendingOutbox, isEmpty);
+    }
+    expect(state.conversations.single.peerAccountId, 'acct_carol');
+  }, skip: skip);
+
+  test(
+      "right person: someone's direct chat is no answer to a request for a "
+      'group', () async {
+    for (final kind in ['dm', 'group']) {
+      final (:api, :state, :crypto, carol: _) = await chatWithBob();
+      state.selectedConversationId = null;
+      final claims = api.claims.length;
+      api
+        ..answerId = 'conv_1'
+        ..kinds['conv_1'] = kind
+        ..peerShown['conv_1'] = 'acct_carol';
+      final opened = await state.startConversation(
+        kind: 'group',
+        title: 'Trip',
+        memberAccountIds: ['acct_carol'],
+      );
+      expect(opened, isNull);
+      expect(state.error, englishL10n.errorUnexpectedResponse);
+      expect(state.selectedConversationId, isNull);
+      expect(api.claims, hasLength(claims));
+      await expectLater(
+        crypto.beginNewConversation('conv_1', {'acct_carol'}, dm: false),
+        throwsStateError,
+      );
+      expect(state.conversations.single.peerAccountId, 'acct_bob');
+      expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
+    }
+  }, skip: skip);
+
   test('right person: a restart keeps the person of a chat', () async {
     for (final recorded in [true, false]) {
       final store = MemoryLocalStore();
@@ -4098,6 +4413,8 @@ class _ShownAs implements ConversationAuthority, DirectChatSource {
   @override
   String? shownDirectPerson(String conversationId) => person;
   @override
+  bool nameOutOfDate(String conversationId) => false;
+  @override
   void directPersonLearned(String conversationId) {}
   @override
   String? roleOf(String conversationId, String accountId) => null;
@@ -4202,9 +4519,9 @@ class _SharedChatApi extends _DiscoveryApi {
   Conversation _chat(String id, {bool existed = false}) => Conversation(
         id: id,
         kind: kinds[id]!,
-        createdBy: madeByPeer.contains(id) ? chats[id]!.single : _account,
+        createdBy: madeByPeer.contains(id) ? chats[id]!.first : _account,
         peerAccountId:
-            kinds[id] == 'dm' ? peerShown[id] ?? chats[id]!.single : null,
+            kinds[id] == 'dm' ? peerShown[id] ?? chats[id]!.first : null,
         existedOnServer: existed,
       );
 
@@ -4220,7 +4537,7 @@ class _SharedChatApi extends _DiscoveryApi {
   }) async {
     if (kind == 'dm') {
       for (final id in chats.keys) {
-        if (kinds[id] == 'dm' && chats[id]!.single == memberAccountIds.single) {
+        if (kinds[id] == 'dm' && chats[id]!.first == memberAccountIds.single) {
           return _chat(id, existed: !saysNew);
         }
       }

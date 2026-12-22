@@ -496,15 +496,18 @@ class AppState extends ChangeNotifier
   /// person this device knows it to be with, whatever the server lists.
   List<Conversation> get conversations => _conversations;
   set conversations(List<Conversation> list) {
-    final before = _conversations;
-    _conversations = _withDirectPeople(list, before);
-    _noteRenamedChats(before);
+    _conversations = _withDirectPeople(list, _conversations);
+    _noteRenamedChats();
   }
 
   List<Conversation> _conversations = <Conversation>[];
 
-  /// Direct chats shown with another person than before, since they were last
-  /// opened: nothing is sent in them until the person opened them again.
+  /// As what each conversation was last shown, also one that is not listed now.
+  final Map<String, ({bool direct, String? person})> _shownAs =
+      <String, ({bool direct, String? person})>{};
+
+  /// Direct chats shown with another person, or as a group, since they were
+  /// last opened: nothing is sent in them until the person opened them again.
   final Set<String> _renamedChats = <String>{};
 
   /// Whom the message being encrypted now was written to, by conversation: a
@@ -829,6 +832,9 @@ class AppState extends ChangeNotifier
       _sendingTo.containsKey(conversationId)
           ? _sendingTo[conversationId]
           : _shownPerson(conversationId);
+  @override
+  bool nameOutOfDate(String conversationId) =>
+      _renamedChats.contains(conversationId);
   @override
   void directPersonLearned(String conversationId) => _announceDirectPeople();
   @override
@@ -3159,6 +3165,12 @@ class AppState extends ChangeNotifier
         retentionSeconds: retentionSeconds,
       );
       var conversation = created!;
+      if (kind != 'dm' &&
+          (conversation.isDm ||
+              (_directChats?.knownDirect(conversation.id) ?? false))) {
+        // Someone's direct chat is no answer to a request for a group.
+        throw UserFacingException(l10n.errorUnexpectedResponse);
+      }
       unnamed = conversation.peerAccountId == null;
       if (kind == 'dm' && memberAccountIds.length == 1) {
         // The answer is the server's word: one that is with someone else, or
@@ -6130,7 +6142,8 @@ class AppState extends ChangeNotifier
           return;
         }
         // Written to someone else: not sent, and nobody is accepted by it.
-        if ((conversation.isDm ? conversation.peerAccountId : null) != to) {
+        if (nameOutOfDate(conversationId) ||
+            (conversation.isDm ? conversation.peerAccountId : null) != to) {
           throw DirectChatPersonException(conversationId);
         }
         // K0 step 8: a recovered device that no one can add to this
@@ -10343,6 +10356,8 @@ class AppState extends ChangeNotifier
     _acceptedPeers = null;
     _acceptedGroups.clear();
     _declined.clear();
+    _shownAs.clear();
+    _renamedChats.clear();
     _historyCursors.clear();
     _loadingOlder.clear();
     _busyOps.clear();

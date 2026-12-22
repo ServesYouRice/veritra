@@ -39,23 +39,25 @@ extension AppStateDirectChats on AppState {
     if (service == null) return list;
     var changed = false;
     Conversation checked(Conversation item) {
-      final person = service.directPerson(item.id);
-      if (person == null) {
-        if (!item.isDm || !service.knownAsGroup(item.id)) return item;
+      final direct = service.knownDirect(item.id);
+      if (direct == null || (!direct && !item.isDm)) return item;
+      final earlier = before.where((c) => c.id == item.id).firstOrNull;
+      if (!direct) {
+        // As it was shown before the server called it a direct chat.
         changed = true;
-        return item.asGroup();
+        return earlier == null || earlier.isDm ? item.asGroup() : earlier;
       }
+      final person = service.directPerson(item.id);
       if (item.isDirectWith(person)) return item;
       changed = true;
-      // The name the server gave for them earlier, if it did.
-      final earlier = before
-          .where((c) => c.id == item.id && c.peerAccountId == person)
-          .firstOrNull;
+      // The name the server gave for them, now or earlier.
       return item.asDirectWith(
         person,
         username: item.peerAccountId == person
             ? item.peerUsername
-            : earlier?.peerUsername,
+            : earlier?.peerAccountId == person
+                ? earlier?.peerUsername
+                : null,
       );
     }
 
@@ -72,18 +74,18 @@ extension AppStateDirectChats on AppState {
     if (!identical(before, _conversations)) notifyListeners();
   }
 
-  /// Remembers the direct chats that were shown with someone else [before].
-  void _noteRenamedChats(List<Conversation> before) {
-    if (_conversations.isEmpty) _renamedChats.clear();
-    if (identical(before, _conversations)) return;
-    final people = <String, String>{
-      for (final item in before)
-        if (item.isDm && item.peerAccountId != null)
-          item.id: item.peerAccountId!,
-    };
+  /// Remembers the chats that are shown as something else than before.
+  void _noteRenamedChats() {
     for (final item in _conversations) {
-      final earlier = people[item.id];
-      if (earlier != null && item.isDm && item.peerAccountId != earlier) {
+      final now = (
+        direct: item.isDm,
+        person: item.isDm ? item.peerAccountId : null,
+      );
+      final before = _shownAs[item.id];
+      _shownAs[item.id] = now;
+      if (before != null &&
+          (before.direct != now.direct ||
+              (before.person != null && before.person != now.person))) {
         _renamedChats.add(item.id);
       }
     }
@@ -107,11 +109,25 @@ extension AppStateDirectChats on AppState {
     String accountId, {
     String? name,
   }) async {
-    final match = await _directChats?.claimDirectChat(
-      conversation.id,
-      accountId,
-      listed: conversation.peerAccountId,
-    );
+    DirectChatMatch? match;
+    if (!conversation.isDm) {
+      match = DirectChatMatch.someoneElse;
+    } else {
+      try {
+        match = await _directChats?.claimDirectChat(
+          conversation.id,
+          accountId,
+          listed: conversation.peerAccountId,
+        );
+      } on Object catch (err) {
+        // What cannot be read cannot be told either.
+        developer.log(
+          'direct_chat_not_read ${err.runtimeType}',
+          name: 'veritra.l1',
+        );
+        match = DirectChatMatch.unsure;
+      }
+    }
     if (match == null || match == DirectChatMatch.theirs) return;
     final shown = name ?? accountId;
     throw UserFacingException(

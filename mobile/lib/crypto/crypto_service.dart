@@ -340,8 +340,9 @@ enum DirectChatMatch {
 
 /// Who each direct chat is with, as this device can tell by itself: from
 /// whom the person asked for, and from the people with an approved device in
-/// the chat's group. The name the server lists stands in only until one of
-/// these is known, and once known the person never changes. Only the two
+/// the chat's group. The name the server lists is shown only until one of
+/// these is known, and adds nobody; once known the person never changes. Nor
+/// does it ever change whether a conversation is a direct chat. Only the two
 /// people are ever added to a direct chat; anyone else in its group holds it.
 /// Kept apart from [MlsConversationCryptoService] so a service without it is
 /// simply never asked.
@@ -354,11 +355,12 @@ abstract interface class DirectChatCryptoService {
   /// [directPerson] is more than the server's word.
   bool directPersonChecked(String conversationId);
 
-  /// Whether [conversationId] was listed as a direct chat and is a group or
-  /// a channel here (nothing is read; see [learnDirectChats]).
-  bool knownAsGroup(String conversationId);
+  /// Whether [conversationId] is a direct chat, or null while nothing is
+  /// known about it here (nothing is read; see [learnDirectChats]).
+  bool? knownDirect(String conversationId);
 
-  /// Finds out who the chats of [listed] are with, before they are shown.
+  /// Finds out which conversations of [listed] are direct chats and with
+  /// whom, before they are shown.
   Future<void> learnDirectChats(Iterable<ListedChat> listed);
 
   /// The person asked for a chat with [accountId] and the server answered
@@ -780,6 +782,10 @@ abstract interface class ConversationAuthority {
 abstract interface class DirectChatSource {
   /// The other person shown for [conversationId]; null when it shows none.
   String? shownDirectPerson(String conversationId);
+
+  /// Whether [conversationId] is shown as something else than when the person
+  /// last opened it. Nothing is encrypted to it then.
+  bool nameOutOfDate(String conversationId);
 
   /// What is known about the person of [conversationId] just changed.
   void directPersonLearned(String conversationId);
