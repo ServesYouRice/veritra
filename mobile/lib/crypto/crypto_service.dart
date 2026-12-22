@@ -258,7 +258,9 @@ abstract interface class NewConversationCryptoService {
   /// Records durably, before the group is made, that this device made
   /// [conversationId] with [accountIds] and sets its group up now. Until
   /// [finishNewConversation] it waits for every one of them. [dm] is what
-  /// the person asked for, never what the server calls it.
+  /// the person asked for, never what the server calls it. Throws
+  /// [ConversationNotNewException] for a group that would be a direct chat or
+  /// anything else this device was in before.
   Future<void> beginNewConversation(
     String conversationId,
     Set<String> accountIds, {
@@ -328,22 +330,24 @@ typedef ListedChat = ({String id, bool direct, String? person});
 /// What this device can tell about a direct chat and the person asked for.
 enum DirectChatMatch {
   /// It is with that person, or nobody was ever in it: from now on it is with
-  /// them and nobody else.
+  /// them or with nobody.
   theirs,
 
   /// It is with someone else, or it is no direct chat.
   someoneElse,
 
-  /// It was in use before, and nothing here shows with whom.
+  /// It was in use before, or another device of this account made it, and
+  /// nothing here shows with whom.
   unsure,
 }
 
-/// Who each direct chat is with, as this device can tell by itself: from
-/// whom the person asked for, and from the people with an approved device in
-/// the chat's group. The name the server lists is shown only until one of
-/// these is known, and adds nobody; once known the person never changes. Nor
-/// does it ever change whether a conversation is a direct chat. Only the two
-/// people are ever added to a direct chat; anyone else in its group holds it.
+/// Who each direct chat is with, as this device can tell by itself. It is
+/// sure when it made the chat with them, or once an approved device of theirs
+/// is the only other one in the chat's group. Until then the person asked for
+/// here, or else the first name the server lists, is only shown: they are not
+/// added, and nothing is sent. A person asked for or sure never changes, and
+/// neither does whether a conversation is a direct chat. Only the two people
+/// are ever added to a direct chat; anyone else in its group holds it.
 /// Kept apart from [MlsConversationCryptoService] so a service without it is
 /// simply never asked.
 abstract interface class DirectChatCryptoService {
@@ -351,9 +355,13 @@ abstract interface class DirectChatCryptoService {
   /// to be a direct chat (nothing is read; see [learnDirectChats]).
   String? directPerson(String conversationId);
 
-  /// Whether this device itself knows whom [conversationId] is with, so
-  /// [directPerson] is more than the server's word.
+  /// Whether this device is sure whom [conversationId] is with, so
+  /// [directPerson] can be added and sent to.
   bool directPersonChecked(String conversationId);
+
+  /// Whether [directPerson] never changes: this device is sure of them, or
+  /// the person here asked for them.
+  bool directPersonFixed(String conversationId);
 
   /// Whether [conversationId] is a direct chat, or null while nothing is
   /// known about it here (nothing is read; see [learnDirectChats]).
@@ -372,9 +380,9 @@ abstract interface class DirectChatCryptoService {
     String? listed,
   });
 
-  /// The accounts that may have devices in [conversationId]: the two people
-  /// of a direct chat (this one alone while the other is not known), or null
-  /// for any other conversation.
+  /// The accounts whose devices may be added to [conversationId]: the two
+  /// people of a direct chat (this one alone while this device is not sure of
+  /// the other), or null for any other conversation.
   Future<Set<String>?> directChatPeople(String conversationId);
 }
 
@@ -388,6 +396,16 @@ class DirectChatPersonException implements Exception {
 
   @override
   String toString() => 'DirectChatPersonException';
+}
+
+/// The server answered a request for a new group with a conversation this
+/// device already knows. Nothing was changed.
+class ConversationNotNewException implements Exception {
+  const ConversationNotNewException(this.conversationId);
+  final String conversationId;
+
+  @override
+  String toString() => 'ConversationNotNewException';
 }
 
 /// A membership change named only people who are not in the direct chat.

@@ -18,6 +18,7 @@ import 'package:private_messenger/crypto/app_payload.dart';
 import 'package:private_messenger/crypto/crypto_service.dart'
     show
         ConversationApprovalHeldException,
+        ConversationNotNewException,
         ConversationAuthority,
         DirectChatAddRefusedException,
         DirectChatMatch,
@@ -3914,11 +3915,12 @@ void main() {
             ),
       ),
     );
+    // Asking for that person does not make this device any surer.
     expect(
       await crypto.claimDirectChat('conv_1', 'acct_bob'),
-      DirectChatMatch.theirs,
+      DirectChatMatch.unsure,
     );
-    expect(await encrypt(), isNotNull);
+    await expectLater(encrypt(), throwsA(isA<DirectChatPersonException>()));
   }, skip: skip);
 
   test(
@@ -4133,11 +4135,267 @@ void main() {
       expect(api.claims, hasLength(claims));
       await expectLater(
         crypto.beginNewConversation('conv_1', {'acct_carol'}, dm: false),
-        throwsStateError,
+        throwsA(isA<ConversationNotNewException>()),
       );
       expect(state.conversations.single.peerAccountId, 'acct_bob');
       expect(await state.sendMessageTo('conv_1', 'hello'), isTrue);
     }
+  }, skip: skip);
+
+  /// Has the server name [account] as a member to add to conv_1, and syncs.
+  Future<void> reportMember(
+    _SharedChatApi api,
+    AppState state,
+    NativeCryptoService crypto,
+    String account, {
+    required int event,
+  }) async {
+    api
+      ..extraMembers['conv_1'] = [account]
+      ..reportsExtra = true
+      ..epochs['conv_1'] = (await crypto.groupEpoch('conv_1'))!.epoch
+      ..leaves['conv_1'] = (await devicesIn(crypto))!;
+    state
+      ..reconcileFallback = Duration.zero
+      ..l1JoinAuditInterval = Duration.zero;
+    for (var i = 0; i < 3; i++) {
+      api.events.add(
+        SyncEvent(
+          id: event + i,
+          type: 'membership.updated',
+          accountId: account,
+          conversationId: 'conv_1',
+          payload: const {'conversation_id': 'conv_1', 'role': 'member'},
+          createdAt: DateTime.now().toUtc(),
+        ),
+      );
+      await _catchUp(state);
+    }
+  }
+
+  for (final listed in [true, false]) {
+    test(
+        "right person: a direct chat this app ${listed ? 'no longer' : 'never'} "
+        'listed is no answer to a request for a group', () async {
+      final store = MemoryLocalStore();
+      final (:api, :state, :crypto, fork: _) = await newChatSetup(store: store);
+      personWithDevice(api, 'acct_carol', 'dev_carol');
+      api
+        ..listHidden.add('acct_bob')
+        ..kinds['conv_1'] = 'dm'
+        ..madeByPeer.add('conv_1');
+      if (listed) {
+        api.chats['conv_1'] = ['acct_bob'];
+        await state.refreshConversations();
+      }
+      api.welcomes.add(await invitation(crypto));
+      await _catchUp(state);
+      expect(await devicesIn(crypto), {_own, 'dev_bob'});
+      expect(crypto.directPersonChecked('conv_1'), isFalse);
+      api.chats.remove('conv_1');
+      await state.refreshConversations();
+      expect(state.conversations, isEmpty);
+      await state.backgroundWorkIdle;
+
+      final again = NativeCryptoService(bindings: bindings, localStore: store);
+      final restarted = _state(api, again);
+      addTearDown(restarted.dispose);
+      await restarted.tryRestoreSession();
+      api
+        ..chats['conv_1'] = ['acct_bob']
+        ..kinds['conv_1'] = 'group'
+        ..answerId = 'conv_1';
+      final kept = await store.loadSetting(
+        NativeCryptoService.directPersonSetting('conv_1'),
+      );
+      final opened = await restarted.startConversation(
+        kind: 'group',
+        title: 'Trip',
+        memberAccountIds: ['acct_carol'],
+      );
+      expect(opened, isNull);
+      expect(restarted.error, englishL10n.errorUnexpectedResponse);
+      expect(restarted.selectedConversationId, isNull);
+      expect(restarted.conversations, isEmpty);
+      expect(api.claims, isEmpty);
+      expect(await devicesIn(again), {_own, 'dev_bob'});
+      expect(
+        await store.loadSetting(
+          NativeCryptoService.directPersonSetting('conv_1'),
+        ),
+        kept,
+      );
+      expect(
+        await store.loadSetting(
+          NativeCryptoService.newConversationSetting('conv_1'),
+        ),
+        anyOf(isNull, isEmpty),
+      );
+      if (!listed) return;
+
+      // It is still Bob's chat, whatever the list calls it now.
+      await restarted.refreshConversations();
+      expect(restarted.conversations.single.isDm, isTrue);
+      expect(restarted.conversations.single.peerAccountId, 'acct_bob');
+      api.listHidden.clear();
+      await reportMember(api, restarted, again, 'acct_carol', event: 40);
+      expect(await devicesIn(again), {_own, 'dev_bob'});
+      expect(api.claims, isEmpty);
+    }, skip: skip);
+  }
+
+  /// Another device of this account, on its signed list.
+  Future<NativeCryptoDevice> linkedPhone(
+    _SharedChatApi api,
+    NativeCryptoService crypto,
+  ) async {
+    final phone = bindings.createDevice(_account, 'dev_phone');
+    addTearDown(phone.close);
+    final head =
+        bindings.checkDeviceListChain(idBytes(_account), api.chain).head;
+    final statement = await crypto.signDeviceList(
+      DeviceListBody(
+        accountId: idBytes(_account),
+        version: head.version + 1,
+        prevHash: head.listHash,
+        createdAtMs: 2,
+        change: DeviceListChange.add,
+        entries: [
+          ...head.entries,
+          DeviceListPair(idBytes('dev_phone'), phone.signingPublicKey()),
+        ],
+        frankKeys: head.frankKeys,
+      ),
+    );
+    api._take(statement);
+    await DeviceListPins(
+      store: crypto.localStore,
+      source: _ApiLists(api),
+      verifier: crypto,
+    ).pinOwnStep(_account, statement);
+    return phone;
+  }
+
+  /// [phone] brings [added] into conv_1, and this app applies it.
+  Future<void> phoneAdds(
+    NativeCryptoDevice phone,
+    NativeCryptoService crypto,
+    NativeCryptoDevice added,
+    String account,
+    String device,
+  ) async {
+    final commit = phone.addMember(
+      'conv_1',
+      added.createKeyPackage(),
+      account,
+      device,
+    );
+    await crypto.processMlsMessage(
+      MlsMessage(
+        id: 'mls_70',
+        conversationId: 'conv_1',
+        senderAccountId: _account,
+        senderDeviceId: 'dev_phone',
+        kind: 'commit',
+        payload: commit.commit,
+        idempotencyKey: 'phone:70',
+        syncEventId: 70,
+        createdAt: DateTime.now().toUtc(),
+      ),
+    );
+  }
+
+  for (final asked in ['after', 'before']) {
+    test(
+        'right person: a chat another own device made, with nobody else in it, '
+        'is not taken for the one asked for ($asked joining it)', () async {
+      final (:api, :state, :crypto, fork: _) = await newChatSetup();
+      final phone = await linkedPhone(api, crypto);
+      // The phone's chat, with Carol say, who has no device that can join.
+      final theirs = await invitation(
+        crypto,
+        from: phone,
+        accountId: _account,
+        deviceId: 'dev_phone',
+      );
+      api
+        ..chats['conv_1'] = ['acct_bob']
+        ..kinds['conv_1'] = 'dm'
+        ..usedUp.add('dev_bob');
+      Future<Conversation?> ask() => state.startConversation(
+            kind: 'dm',
+            memberAccountIds: ['acct_bob'],
+            memberNames: {'acct_bob': 'Bob'},
+          );
+      if (asked == 'before') {
+        await state.refreshConversations();
+        expect((await ask())?.id, 'conv_1');
+        expect(crypto.directPersonChecked('conv_1'), isTrue);
+      }
+      await crypto.processMlsMessage(theirs);
+      await state.refreshConversations();
+      expect(await devicesIn(crypto), {_own, 'dev_phone'});
+      expect(crypto.directPersonChecked('conv_1'), isFalse);
+
+      state.selectedConversationId = null;
+      expect(await ask(), isNull);
+      expect(state.error, englishL10n.errorDirectChatUnsure('Bob'));
+      expect(state.selectedConversationId, isNull);
+      expect(await state.sendMessageTo('conv_1', 'for Bob'), isFalse);
+      api
+        ..usedUp.clear()
+        ..claims.clear();
+      await reportMember(api, state, crypto, 'acct_bob', event: 40);
+      expect(await devicesIn(crypto), {_own, 'dev_phone'});
+      expect(api.claims, isEmpty);
+
+      // The phone knows whom it made it with, and adds them.
+      await phoneAdds(phone, crypto, bobDevice, 'acct_bob', 'dev_bob');
+      await state.recheckApprovalHold('conv_1');
+      expect(crypto.directPersonChecked('conv_1'), isTrue);
+      expect(await state.sendMessageTo('conv_1', 'for Bob'), isTrue);
+      expect((await ask())?.id, 'conv_1');
+    }, skip: skip);
+  }
+
+  test(
+      "right person: a chat asked for as Bob's never becomes Carol's, also "
+      'when the group another own device made turns out to be with her',
+      () async {
+    final (:api, :state, :crypto, fork: _) = await newChatSetup();
+    final carol = personWithDevice(api, 'acct_carol', 'dev_carol');
+    final phone = await linkedPhone(api, crypto);
+    final theirs = await invitation(
+      crypto,
+      from: phone,
+      accountId: _account,
+      deviceId: 'dev_phone',
+    );
+    api
+      ..chats['conv_1'] = ['acct_bob']
+      ..kinds['conv_1'] = 'dm'
+      ..usedUp.add('dev_bob');
+    await state.refreshConversations();
+    await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+    );
+    await crypto.processMlsMessage(theirs);
+    await phoneAdds(phone, crypto, carol, 'acct_carol', 'dev_carol');
+    api.peerShown['conv_1'] = 'acct_carol';
+    await state.refreshConversations();
+    await state.recheckApprovalHold('conv_1');
+    expect(state.conversations.single.peerAccountId, 'acct_bob');
+    expect(state.existingDmWith('acct_carol'), isNull);
+    expect(
+      state
+          .approvalHoldAccounts('conv_1')
+          .where((held) => held.accountId == 'acct_carol')
+          .map((held) => held.reason),
+      [ApprovalHoldReason.outsider],
+    );
+    expect(await state.sendMessageTo('conv_1', 'for Bob'), isFalse);
+    expect(await crypto.directChatPeople('conv_1'), {_account});
   }, skip: skip);
 
   for (final checked in [true, false]) {

@@ -3087,7 +3087,7 @@ class AppState extends ChangeNotifier
           conversation.isDm && conversation.peerAccountId == accountId,
     );
     return listed
-            .where((c) => _directChats?.directPersonChecked(c.id) ?? false)
+            .where((c) => _directChats?.directPersonFixed(c.id) ?? false)
             .firstOrNull ??
         listed.firstOrNull;
   }
@@ -3168,7 +3168,8 @@ class AppState extends ChangeNotifier
       if (kind != 'dm' &&
           (conversation.isDm ||
               (_directChats?.knownDirect(conversation.id) ?? false))) {
-        // Someone's direct chat is no answer to a request for a group.
+        // Someone's direct chat is no answer to a request for a group. One
+        // not listed yet is refused by [_setUpNewConversation].
         throw UserFacingException(l10n.errorUnexpectedResponse);
       }
       unnamed = conversation.peerAccountId == null;

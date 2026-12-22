@@ -1585,8 +1585,9 @@ class NativeCryptoService
     // not know which of several others is the right one, none of them is.
     final direct = await _directChat(conversationId, leaves: rows);
     if (direct != null && direct.direct) {
-      final known =
-          direct.checked || (await _othersInGroup(conversationId)).length == 1;
+      final known = direct.checked ||
+          direct.asked ||
+          (await _othersInGroup(conversationId)).length == 1;
       for (var i = 0; i < rows.length; i++) {
         final account = utf8.decode(rows[i].accountId, allowMalformed: true);
         if (rows[i].verdict != LeafVerdict.approved ||
@@ -1653,6 +1654,11 @@ class NativeCryptoService
   bool directPersonChecked(String conversationId) =>
       _directPeople[conversationId]?.checked ?? false;
 
+  @override
+  bool directPersonFixed(String conversationId) =>
+      directPersonChecked(conversationId) ||
+      (_directPeople[conversationId]?.asked ?? false);
+
   Future<_DirectChat?> _storedDirectChat(String conversationId) async {
     if (_directPeople.containsKey(conversationId)) {
       return _directPeople[conversationId];
@@ -1669,19 +1675,23 @@ class NativeCryptoService
             : (
                 direct: value['direct'] == true,
                 person: value['person'] as String?,
+                asked: value['asked'] == true,
                 checked: value['checked'] == true,
               );
   }
 
-  Future<void> _saveDirectChat(String conversationId, _DirectChat chat) async {
-    await localStore.saveSetting(
-      directPersonSetting(conversationId),
-      jsonEncode(<String, Object?>{
+  String _directChatRecord(_DirectChat chat) => jsonEncode(<String, Object?>{
         'account': _accountId,
         'direct': chat.direct,
         if (chat.person != null) 'person': chat.person,
+        'asked': chat.asked,
         'checked': chat.checked,
-      }),
+      });
+
+  Future<void> _saveDirectChat(String conversationId, _DirectChat chat) async {
+    await localStore.saveSetting(
+      directPersonSetting(conversationId),
+      _directChatRecord(chat),
     );
     _directPeople[conversationId] = chat;
     final Object? authority = _authority;
@@ -1692,16 +1702,16 @@ class NativeCryptoService
 
   /// What [conversationId] is, judged now; null when nothing says so.
   ///
-  /// Whether it is a direct chat at all, in this order: one with a checked
-  /// person stays one; a role record says no, for good (no group gains one
-  /// later); what is stored; what this device made it as; what the server
-  /// called it first ([listed], or a private channel's group), which it cannot
-  /// change afterwards.
+  /// Whether it is a direct chat at all, in this order: one whose person is
+  /// checked or was asked for stays one; a role record says no, for good (no
+  /// group gains one later); what is stored; what the server called it first
+  /// ([listed], or a private channel's group), which it cannot change
+  /// afterwards.
   ///
-  /// With whom: who is stored as checked; whom this device made it with; the
-  /// one other account in its group, checked once a device of theirs is
-  /// approved; the first name the server listed. Only the first two and an
-  /// approved device are more than a name to show.
+  /// With whom: who is stored as checked or asked for; the one other account
+  /// in its group; the first name the server listed. They are checked when
+  /// this device made the chat with them ([_bindDirectPerson]), or once an
+  /// approved device of theirs is the only other one in it.
   ///
   /// [leaves] are the group's judged leaves, the stored ones when not given.
   Future<_DirectChat?> _directChat(
@@ -1711,43 +1721,43 @@ class NativeCryptoService
   }) async {
     final stored = await _storedDirectChat(conversationId);
     if (stored != null && stored.checked) return stored;
-    // Which group is a private channel's is the server's word too, so it is
-    // asked only while nothing is known.
-    if (governanceOf(conversationId) != null ||
-        (stored == null && await _isPrivateChannelGroup(conversationId))) {
-      return _noDirectChat;
-    }
-    if (stored != null && !stored.direct) return stored;
-    final made = await _newConversation(conversationId);
-    if (made != null && !made.dm) return _noDirectChat;
-    if (made != null && made.accounts.length == 1) {
-      return (direct: true, person: made.accounts.single, checked: true);
-    }
-    if (stored == null) {
-      if (listed == null &&
-          _authority?.conversationKind(conversationId) != 'dm') {
-        return null;
+    final asked = stored?.asked ?? false;
+    if (!asked) {
+      // Which group is a private channel's is the server's word too, so it is
+      // asked only while nothing is known.
+      if (governanceOf(conversationId) != null ||
+          (stored == null && await _isPrivateChannelGroup(conversationId))) {
+        return _noDirectChat;
       }
-      if (!(listed?.direct ?? true)) return _noDirectChat;
+      if (stored != null && !stored.direct) return stored;
+      if (stored == null) {
+        if (listed == null &&
+            _authority?.conversationKind(conversationId) != 'dm') {
+          return null;
+        }
+        if (!(listed?.direct ?? true)) return _noDirectChat;
+      }
     }
     final others = await _othersInGroup(conversationId);
-    if (others.length == 1) {
-      final person = others.single;
-      return (
-        direct: true,
-        person: person,
-        checked: (leaves ?? await localStore.loadApprovalLeaves(conversationId))
-            .any((leaf) =>
-                leaf.verdict == LeafVerdict.approved &&
-                _sameBytes(leaf.accountId, idBytes(person)) &&
-                _inGroup(conversationId, leaf)),
-      );
-    }
     final first = stored?.person ?? listed?.person;
+    final person = others.length == 1 && !asked
+        ? others.single
+        : first == _accountId
+            ? null
+            : first;
     return (
       direct: true,
-      person: first == _accountId ? null : first,
-      checked: false,
+      person: person,
+      asked: asked,
+      checked: person != null &&
+          others.length == 1 &&
+          others.single == person &&
+          (leaves ?? await localStore.loadApprovalLeaves(conversationId)).any(
+            (leaf) =>
+                leaf.verdict == LeafVerdict.approved &&
+                _sameBytes(leaf.accountId, idBytes(person)) &&
+                _inGroup(conversationId, leaf),
+          ),
     );
   }
 
@@ -1832,16 +1842,33 @@ class NativeCryptoService
           if (others.any((other) => other != accountId)) {
             return DirectChatMatch.someoneElse;
           }
-          if (!await _hasGroup(conversationId) &&
-              await _everSetUp(conversationId)) {
+          // In use before, or made by another device of this account, and
+          // nobody else is in it: this device cannot tell whose it is.
+          if (others.isEmpty && await _everSetUp(conversationId)) {
             return DirectChatMatch.unsure;
           }
         }
-        return _bindDirectPerson(conversationId, accountId);
+        final claimed = _askedFor(accountId, checked: chat.checked);
+        if (claimed != await _storedDirectChat(conversationId)) {
+          await _saveDirectChat(conversationId, claimed);
+        }
+        return DirectChatMatch.theirs;
       });
 
-  /// From now on [conversationId] is with [accountId]; refused when it is
-  /// with someone else.
+  /// What is left to know about a direct chat this device was still making
+  /// when it joined another device's group of it: whom it was asked for, but
+  /// no longer that the group is with them. Null when nothing changes.
+  Future<_DirectChat?> _madeElsewhere(String conversationId) async {
+    final made = await _newConversation(conversationId);
+    final stored = await _storedDirectChat(conversationId);
+    final person = stored?.person;
+    return made == null || !made.dm || person == null || !stored!.checked
+        ? null
+        : _askedFor(person, checked: false);
+  }
+
+  /// This device makes the group of [conversationId] for [accountId], so it
+  /// is with them; refused when the chat is with someone else.
   Future<DirectChatMatch> _bindDirectPerson(
     String conversationId,
     String accountId,
@@ -1855,7 +1882,7 @@ class NativeCryptoService
     if (stored == null || !stored.checked) {
       await _saveDirectChat(
         conversationId,
-        (direct: true, person: accountId, checked: true),
+        _askedFor(accountId, checked: true),
       );
     }
     return DirectChatMatch.theirs;
@@ -1869,7 +1896,7 @@ class NativeCryptoService
     await _learnDirectChat(conversationId);
     final chat = await _directChat(conversationId);
     if (chat == null || !chat.direct) return null;
-    // The server's word for the other person adds nobody.
+    // A name this device is not sure of adds nobody.
     return <String>{
       _requiredAccount(),
       if (chat.checked && chat.person != null) chat.person!,
@@ -2004,8 +2031,10 @@ class NativeCryptoService
           }
         } else if (!dm) {
           final stored = await _storedDirectChat(conversationId);
-          if (stored != null && stored.checked) {
-            throw StateError('this is a direct chat');
+          if ((stored?.direct ?? false) ||
+              (await _newConversation(conversationId) == null &&
+                  await _everSetUp(conversationId))) {
+            throw ConversationNotNewException(conversationId);
           }
           if (stored != _noDirectChat) {
             await _saveDirectChat(conversationId, _noDirectChat);
@@ -2159,9 +2188,11 @@ class NativeCryptoService
       replaceAll: true,
     );
     var c7Settings = const <String, String?>{};
+    _DirectChat? direct;
     try {
       final device = _requiredDevice()..deleteGroup(conversationId);
       if (welcome != null) {
+        direct = await _madeElsewhere(conversationId);
         device.joinGroup(conversationId, welcome);
         approval = await _judgeGroup(conversationId, welcome: true);
         c7Settings = await _c7Welcome(
@@ -2176,6 +2207,8 @@ class NativeCryptoService
         resolvedMlsOutboxKey: item.idempotencyKey,
         c7Settings: <String, String?>{
           ...c7Settings,
+          if (direct != null)
+            directPersonSetting(conversationId): _directChatRecord(direct),
           newConversationSetting(conversationId): _newConversationRecord(
             _NewConversation(
               accounts: made.accounts,
@@ -2191,6 +2224,7 @@ class NativeCryptoService
       await _restorePrevious(previous);
       rethrow;
     }
+    if (direct != null) _directPeople[conversationId] = direct;
     // A crash before this leaves a joined group unjudged, which is judged
     // before anything is sent ([refreshApprovalHold]).
     await _saveApprovalLeaves(approval);
@@ -4176,6 +4210,9 @@ class NativeCryptoService
                   device.groupEpoch(message.conversationId).epoch,
                 )
               : null;
+          final direct = message.kind == 'welcome'
+              ? await _madeElsewhere(message.conversationId)
+              : null;
           checkCanCommit?.call();
           final next = _sealNext(previous);
           await localStore.commitMlsTransition(
@@ -4196,9 +4233,13 @@ class NativeCryptoService
                 ...c7Settings,
                 ...?welcomeC7,
                 ...commitSettings,
+                if (direct != null)
+                  directPersonSetting(message.conversationId):
+                      _directChatRecord(direct),
               },
             ),
           );
+          if (direct != null) _directPeople[message.conversationId] = direct;
           _rememberVerdicts(approval);
           try {
             await _learnDirectChat(
@@ -7199,16 +7240,26 @@ List<int> _randomBytes(int length) {
   return List<int>.generate(length, (_) => random.nextInt(256));
 }
 
-/// Whether a conversation is a direct chat, and with whom. [checked] when this
-/// device could tell the person by itself ([DirectChatCryptoService]);
-/// otherwise they are only a name to show.
-typedef _DirectChat = ({bool direct, String? person, bool checked});
+/// Whether a conversation is a direct chat, and with whom. [asked] when the
+/// person here chose them, so it is with them or with nobody. [checked] when
+/// this device is sure of it ([DirectChatCryptoService]). With neither they
+/// are only a name to show.
+typedef _DirectChat = ({
+  bool direct,
+  String? person,
+  bool asked,
+  bool checked,
+});
 
 const _DirectChat _noDirectChat = (
   direct: false,
   person: null,
+  asked: false,
   checked: false,
 );
+
+_DirectChat _askedFor(String person, {required bool checked}) =>
+    (direct: true, person: person, asked: true, checked: checked);
 
 /// What this device still owes a conversation it made. Kept for the device
 /// that made it: a relinked one owes nothing.

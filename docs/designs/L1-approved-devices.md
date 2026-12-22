@@ -401,25 +401,32 @@ name. The device now works both out itself, keeps the answer
 
 | Is it a DM? In this order | |
 | --- | --- |
-| This device is sure of the person (below) | Yes, for good |
+| The person here asked for it, or this device is sure of the person (below) | Yes, for good |
 | Its group has a role record | No, for good: no group gains a record later. |
 | This device made it as a group | No, for good |
 | What the server called it first (also: a private channel's group) | Kept: what it is called later changes nothing. |
 
-| With whom? In this order | Sure? |
+| With whom? In this order | Can it change? |
 | --- | --- |
-| Whom the person here asked for, or made the chat with | Yes, for good |
-| The only other account in the chat's group | Yes, for good, once a device of theirs is approved. Until then only a name to show. |
-| The first name the server listed | No: only a name to show |
+| Whom the person here asked for, or made the chat with | No: with them or with nobody |
+| The only other account in the chat's group | Not once a device of theirs is approved |
+| The first name the server listed | Yes, by the lines above |
+
+That is the name to show. The device is sure of it, for good, when it made the
+chat's group with them, or once an approved device of theirs is the only other
+one in the group. When it was still making the group and joins one that another
+own device made, it is not sure any more: whose chat that is, only the other
+device knows. Unless it is sure, nobody but this account is added and nothing
+is sent.
 
 | | Rule |
 | --- | --- |
-| Asking for a chat with someone | The server's answer is checked first. A group, a chat with someone else, or one that cannot be told on a device that was in it before: nothing is opened, listed, accepted, set up or changed, and the app says so. A DM is no answer to a request for a group either. |
+| Asking for a chat with someone | The server's answer is checked first. A group, a chat with someone else, or one that cannot be told (this device was in it before, or another own device made it, and nobody else is in it): nothing is opened, listed, accepted, set up or changed, and the app says so. A DM, or anything else this device was in before, is no answer to a request for a new group either. |
 | The list | Shows the known person, also when the server names another, calls the DM a group or gives it a title. A known group is never shown as a DM. |
 | A chat that was shown with another person, or turns out to be a group | Shows what it is at once. Nothing is sent in it until the person has opened it again under that name. |
-| Sending, forwarding, calling | Goes to the person who was shown when the button was pressed, or to nobody. Checked again right before each encryption, and only when the person is sure. |
+| Sending, forwarding, calling | Goes to the person who was shown when the button was pressed, or to nobody. Checked again right before each encryption, and only when this device is sure of the person. |
 | Accepting, blocking, "Finish setting up" | Likewise, only for the person who was shown. |
-| Adding devices | Only approved devices of the two people, whoever the server lists, both where the app looks for devices and in the crypto service right before the commit. While the other person is not sure, only this account's own. |
+| Adding devices | Only approved devices of the two people, whoever the server lists, both where the app looks for devices and in the crypto service right before the commit. While this device is not sure of the other person, only this account's own. |
 | Anyone else in the group | Their devices count as not approved: the chat is held, their messages are not shown, and a notice names them. With several others and nobody sure, that is all of them. |
 
 What it does not do:
@@ -429,12 +436,18 @@ What it does not do:
 - A chat this device was never in shows the server's first name until its group
   says who is in it. Nothing can be sent in it before then.
 - What the server calls a chat the very first time is kept when nothing here
-  says otherwise. A DM it calls a group from the start is a group here, and is
-  shown as one. A group without a role record that it calls a DM from the start
+  says otherwise. A DM it calls a group from the start, or never lists, is a
+  group here: it is shown as one, and whoever the server lists in it can be
+  added by this device. The other person's device then holds it. A group without a role record that it calls a DM from the start
   is a DM here, and is held once a third person is in it.
 - A server can still keep a chat from working. It cannot make it someone
   else's. When it answers a request for a chat with a group this device was
   never in, that group is not usable here afterwards.
+- While the other person has no device in a DM, only the device that made it
+  adds them. An own device that joined it shows it, but cannot send in it or
+  open it from "New chat" until then. If the device that made it is lost
+  first, or it was made before this rule, the chat stays like that: the other
+  devices know the person only from the server.
 - "New chat" does not open a DM that has messages here but no group, and whose
   person was never worked out (a restored backup, or a newly linked device that
   is not in the chat yet). It opens from the list, and nothing can be sent

@@ -170,9 +170,11 @@ extension AppStateL1Holds on AppState {
     final people = verdicts.isEmpty
         ? null
         : await _directChats?.directChatPeople(conversationId);
+    final person = _directChats?.directPerson(conversationId);
+    final fixed = _directChats?.directPersonFixed(conversationId) ?? false;
     final others = verdicts.keys.where((id) => id != current.accountId);
-    final outsiders = people != null && (people.length > 1 || others.length > 1)
-        ? others.where((id) => !people.contains(id)).toSet()
+    final outsiders = people != null && (fixed || others.length > 1)
+        ? others.where((id) => !fixed || id != person).toSet()
         : const <String>{};
     for (final entry in verdicts.entries) {
       final account = entry.key;
