@@ -12,6 +12,10 @@ encrypt/decrypt entry points still return `PM_CRYPTO_UNAVAILABLE`, so mobile cod
 treat the native core as production crypto before the full path is wired and
 reviewed.
 
+`TASK-nnn` and "bug-hunt" question numbers in this file come from the finished
+bug-hunt plan of October 2026: look them up at commit `315abb21`, in
+`.arbitra/plans/2026-10-25-e5546c4c/`.
+
 The server now reserves final account/device IDs before key generation and
 atomically verifies and consumes a signed enrollment proof covering the server
 challenge, the device's MLS signature public key (ML-DSA-87 since D145), and
