@@ -3643,6 +3643,12 @@ void main() {
       ),
       throwsA(isA<DirectChatAddRefusedException>()),
     );
+    // Nor is it made again as a chat with someone else.
+    await expectLater(
+      crypto.beginNewConversation('conv_1', {'acct_carol'}, dm: true),
+      throwsStateError,
+    );
+    expect(crypto.directPerson('conv_1'), 'acct_bob');
     expect(await devicesIn(crypto), {_own, 'dev_bob'});
   }, skip: skip);
 
