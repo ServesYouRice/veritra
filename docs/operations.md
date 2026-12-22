@@ -1486,8 +1486,11 @@ failure step and a count only.
 The last verified local backup, the last verified off-host copy and the last
 restore test of an off-host copy are recorded apart
 (`veritra_backup_local_*` and `veritra_backup_offhost_*`; `doctor` prints all
-three). A failed off-host copy leaves the local result green and the off-host
-one at its old time. For the restore test, run `verify-backup` on a copy in
+three). When no off-host copy is set up, `doctor` adds one warning; the backup
+still counts as done, and neither command's exit status changes. The warning
+also shows where something else copies the backups, as rclone does on k3s: the
+server does not see that copy. A failed off-host copy leaves the local result
+green and the off-host one at its old time. For the restore test, run `verify-backup` on a copy in
 the off-host directory, monthly and after any change to the storage:
 `docker compose --profile backup run --rm backup verify-backup
 /offsite/veritra-<UTC time>`.

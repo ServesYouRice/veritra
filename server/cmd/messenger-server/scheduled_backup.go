@@ -250,7 +250,7 @@ func recordStandaloneOffsiteDrill(cfg config.Config, path string, passed bool, n
 
 // reportBackups prints what backup-status.json holds, with the local backup,
 // the off-host copy and its restore test apart: only the last two say whether
-// this host can be lost.
+// this host can be lost. It warns when no off-host copy is set up at all.
 func reportBackups(cfg config.Config, stdout io.Writer) {
 	status, ok := backupstatus.Read(cfg.DataDir)
 	if !ok {
@@ -270,6 +270,11 @@ func reportBackups(cfg config.Config, stdout io.Writer) {
 		drill += " (FAILED)"
 	}
 	fmt.Fprintf(stdout, "last restore test of an off-host copy: %s\n", drill)
+	// Only a run that recorded its local backup also recorded whether it has an
+	// off-host directory. A warning, never an error: the backup itself is done.
+	if status.LastLocalSuccessAt != nil && !status.OffsiteConfigured {
+		fmt.Fprintln(stdout, "warning: no off-host copy is set up; if this host is lost, its backups are lost with it, unless something else copies them")
+	}
 }
 
 // recordStandaloneDrill records a `verify-backup` result in the status the

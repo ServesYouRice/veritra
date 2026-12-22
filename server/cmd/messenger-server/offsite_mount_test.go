@@ -261,6 +261,72 @@ func TestDoctorReportsBackupsByPlace(t *testing.T) {
 	}
 }
 
+// With no off-host copy set up, the status says once that the backups share
+// this host's fate. The run still counts as a success, and both commands still
+// end without an error: a timer or a monitor that watches them sees no change.
+func TestDoctorWarnsWithoutAnOffsiteCopy(t *testing.T) {
+	const warning = "warning: no off-host copy is set up"
+	live := seedInstance(t, "live")
+	warnings := func() int {
+		t.Helper()
+		var output bytes.Buffer
+		if err := doctor(context.Background(), live, &output); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(output.String(), warning)
+	}
+	clock := time.Date(2026, 12, 20, 3, 15, 0, 0, time.UTC)
+	options := scheduledBackupOptions{
+		LocalDir: filepath.Join(live.DataDir, "backups"), Keep: 2,
+		Now: func() time.Time { return clock },
+	}
+	run := func() {
+		t.Helper()
+		clock = clock.Add(time.Hour)
+		if err := scheduledBackup(context.Background(), live, options, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+		status, _ := backupstatus.Read(live.DataDir)
+		if status.LastSuccessAt == nil || !status.LastSuccessAt.Equal(clock) || status.ConsecutiveFailures != 0 {
+			t.Fatalf("the run does not count as done: %#v", status)
+		}
+	}
+	if got := warnings(); got != 0 {
+		t.Fatalf("before any backup: %d warnings", got)
+	}
+	run()
+	if got := warnings(); got != 1 {
+		t.Fatalf("after a local-only backup: %d warnings, want 1", got)
+	}
+	options.OffsiteDir = mountedOffsite(t)
+	run()
+	if got := warnings(); got != 0 {
+		t.Fatalf("with an off-host copy: %d warnings", got)
+	}
+	// Off on purpose is no copy either; the last one only gets older.
+	options.OffsiteDir, options.OffsiteOff = "", true
+	run()
+	if got := warnings(); got != 1 {
+		t.Fatalf("with the off-host copy turned off: %d warnings, want 1", got)
+	}
+}
+
+// A status file from before the places were recorded apart does not say
+// whether an off-host copy is set up, so nothing is claimed about it.
+func TestDoctorDoesNotGuessAboutTheOffsiteCopy(t *testing.T) {
+	live := seedInstance(t, "live")
+	if err := backupstatus.RecordSuccess(live.DataDir, time.Date(2026, 12, 20, 3, 15, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	var output bytes.Buffer
+	if err := doctor(context.Background(), live, &output); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output.String(), "no off-host copy is set up") {
+		t.Fatalf("doctor output=%q", output.String())
+	}
+}
+
 // Once a copy reached the off-host storage, a run without the off-host
 // directory (a cron entry or a manual run missing the variable) is a failure,
 // not a quiet local-only success that switches the off-host alert off
