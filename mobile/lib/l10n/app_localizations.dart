@@ -4725,6 +4725,12 @@ abstract class AppLocalizations {
   /// **'Can\'t add {name} yet. The server has an older list of their devices than this app has seen, usually after a server restore. Try again later.'**
   String errorDeviceListBehind(String name);
 
+  /// No description provided for @errorOwnDeviceListBehind.
+  ///
+  /// In en, this message translates to:
+  /// **'Your devices can\'t be changed right now. This server has an older list of them, usually after a server restore. Check your connection and try again later. If a device is lost, change your password and remove the passkeys it could use. That signs out your other devices, and the lost one can\'t sign in again.'**
+  String get errorOwnDeviceListBehind;
+
   /// No description provided for @errorDeviceListConflict.
   ///
   /// In en, this message translates to:

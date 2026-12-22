@@ -130,6 +130,16 @@ class LinkedDevicesScreen extends StatelessWidget {
     if (confirmed && context.mounted) {
       if (await promptReauthenticate(context, state)) {
         await state.revokeDevice(device.id);
+        // The device may still be signed in: say so here.
+        if (context.mounted && state.error != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(state.error!),
+              duration: const Duration(seconds: 12),
+              showCloseIcon: true,
+            ),
+          );
+        }
       }
     }
   }

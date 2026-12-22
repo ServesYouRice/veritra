@@ -1436,7 +1436,7 @@ themselves at the next start or sync; you do nothing. Two cases need a person:
 | Changed after the backup | What happens |
 |---|---|
 | A device was removed | It is signed in again. The removal comes back once the person signs in or types the password on another device. Ask people to check their device list after a restore |
-| A device was linked, or the recovery key was set | The server cannot take the newer list. The account stays closed to new chats and can link no device; there is no repair for this yet. Its existing chats go on, and removing a lost device still works |
+| A device was linked, or the recovery key was set | The server cannot take the newer list. The account stays closed to new chats and cannot change its devices; there is no repair for this yet. Its existing chats go on. To keep a lost device out, change the password and remove the passkeys it could use |
 
 `device_list_history_refused` (409) in an app's answer is the second case.
 

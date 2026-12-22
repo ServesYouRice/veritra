@@ -623,24 +623,40 @@ so it takes nothing here that another route asks more for:
 | A gap, another past, another account's, a broken rule or signature | Refuses the whole upload |
 | Franking key (7) | Takes it |
 | Removal (3) | Takes it. A device that is signed in here again is signed out in the same transaction, which needs recent auth |
-| Addition (2) | Takes it only when the same upload removes that device again. The server has lost that device's row and its session, and only a device link makes them |
+| Addition (2) | Takes it only when the same upload removes that device again, and only with recent auth, as at a link approval. The server has lost that device's row and its session, and only a device link makes them |
 | Recovery key (5), recovery (4), genesis (1, 6) | Stops there: the records beside the list (`rk_auth_pub`, `rk_id`, the recovery) went back too |
 
-It stores the longest run whose newest version it can stand behind: every
-listed device exists, is live and has that key, and the sending device is
-listed. With none, it answers 403 `recent_auth_required` when only the
-password was missing, else 409 `device_list_history_refused`. A device does
-not repeat a refused upload in the background until it gets a new session
-token, or a person types the password or changes the list. A 403 never makes
-the app ask for the password.
+It stores the longest run whose newest version it can stand behind: that
+version names no device the server's own head does not, every one of them exists,
+is live and has that key, and the sending device is listed. With no such run,
+the server answers 403 `recent_auth_required` when only the password was
+missing, else 409 `device_list_history_refused`. A device does not repeat a
+refused upload in the background until it gets a new session token, or a person
+types the password or changes the list. A 403 never makes the app ask for the
+password.
 
 **What stays open.** The server's list stays behind when a device was linked
 or the recovery key was set after the backup. The account is then closed to
-new chats and can link no device. The owner has still to decide on those.
-Meanwhile a lost device can be removed: with a list still behind, `DELETE /devices/{id}` is sent with no
-version, and the list is repaired once it is current. A device that was
-offline since before the lost versions and signs one of its own on the
-restored head makes a real fork; nothing is sent then either.
+new chats. The owner has still to decide on those.
+
+While the server's list is behind, the app signs no new version: the server
+could not store it. Removing or linking a device and setting the recovery key
+fail with a message that says why. The app does not fall back to a removal with
+no version. A sibling that never saw the lost versions would repair the older
+list on its own, and that is a fork for good.
+
+One older path is left as it was: a device this app's list no longer names is
+signed out with no version, since there is nothing to sign for it. If the
+upload before it failed and the server's list still names that device, a
+sibling as above can fork the list there too.
+
+To keep a lost device out meanwhile, change the password and remove the
+passkeys it could use. The new password ends every other session. "Sign out
+other devices" alone is not enough: the device still exists, so it can sign in
+again with the password or a passkey.
+
+A device that was offline since before the lost versions, and signs one of its
+own on the restored head, makes the same fork. Nothing is sent then either.
 
 ## Server
 

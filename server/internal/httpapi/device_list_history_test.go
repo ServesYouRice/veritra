@@ -359,6 +359,14 @@ func TestHistoryGivesAStolenDeviceNoWayAroundThePassword(t *testing.T) {
 	if status, body := w.sendHistory(stolen.token, add, remove); status != http.StatusForbidden || !jsonErrorIs(body, "recent_auth_required") {
 		t.Fatalf("added and removed status=%d body=%s", status, body)
 	}
+	// Nor does it write one the server never heard of into the chain, not
+	// even to take it off again: each would use up a version and an id for good.
+	unknown := newDLActor(t, "dev_"+strings.Repeat("8", 32))
+	add = dlSign(dlBodyAfter(w.owner.accountID, w.chain[1], t, devicelist.ChangeAdd, []devicelist.Entry{w.owner.entry(), stolen.entry(), unknown.entry()}, nil), stolen)
+	remove = dlSign(dlBodyAfter(w.owner.accountID, add, t, devicelist.ChangeRemove, []devicelist.Entry{w.owner.entry(), stolen.entry()}, nil), stolen)
+	if status, body := w.sendHistory(stolen.token, add, remove); status != http.StatusForbidden || !jsonErrorIs(body, "recent_auth_required") {
+		t.Fatalf("an unknown device added and removed status=%d body=%s", status, body)
+	}
 	w.wantServed(2)
 	if n := w.count(`SELECT COUNT(*) FROM devices WHERE account_id = ? AND revoked_at IS NOT NULL`, w.owner.accountID); n != 0 {
 		t.Fatalf("%d devices were revoked", n)
@@ -368,6 +376,30 @@ func TestHistoryGivesAStolenDeviceNoWayAroundThePassword(t *testing.T) {
 	if status, body := w.sendHistory(stolen.token, w.chain...); status != http.StatusForbidden || !jsonErrorIs(body, "forbidden") {
 		t.Fatalf("a session with no device status=%d body=%s", status, body)
 	}
+}
+
+// A device removed after the backup is signed in again on the restored server,
+// whose list still names it. It must not get a version of its own in before the
+// removal comes back.
+func TestHistoryDoesNotLetARemovedDeviceKeepItsRemovalOut(t *testing.T) {
+	w := newDLWorld(t, true)
+	removed := w.linkSignedIn()
+	backup := w.backup()
+	w.remove(removed, w.owner.entry())
+	w.restore(backup)
+	w.authLongAgo()
+	guest := newDLActor(t, "dev_"+strings.Repeat("9", 32))
+	add := dlSign(dlBodyAfter(w.owner.accountID, w.chain[1], t, devicelist.ChangeAdd, []devicelist.Entry{w.owner.entry(), removed.entry(), guest.entry()}, nil), removed)
+	drop := dlSign(dlBodyAfter(w.owner.accountID, add, t, devicelist.ChangeRemove, []devicelist.Entry{w.owner.entry(), removed.entry()}, nil), removed)
+	if status, body := w.sendHistory(removed.token, add, drop); status != http.StatusForbidden || !jsonErrorIs(body, "recent_auth_required") {
+		t.Fatalf("the removed device status=%d body=%s", status, body)
+	}
+	w.wantServed(2)
+	w.authNow()
+	if status, body := w.sendHistory(w.owner.token, w.chain[2]); status != http.StatusOK || historyVersion(t, body) != 3 {
+		t.Fatalf("the removal status=%d body=%s", status, body)
+	}
+	w.wantServed(3)
 }
 
 // The server's own recovery key record went back with the restore. A list

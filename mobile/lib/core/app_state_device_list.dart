@@ -493,6 +493,12 @@ extension AppStateDeviceList on AppState {
     for (var attempt = 1;; attempt++) {
       final head = await _ownPin(current, asked: asked);
       final body = head == null ? null : build(head);
+      if (body != null &&
+          (_deviceListPins?.isBehind(head!.accountId) ?? false)) {
+        // The server's list is still the older one: it could store nothing
+        // made on this head, so nothing is signed.
+        throw UserFacingException(l10n.errorOwnDeviceListBehind);
+      }
       final statement = body == null ? null : await crypto.signDeviceList(body);
       try {
         await send(statement);
@@ -549,11 +555,7 @@ extension AppStateDeviceList on AppState {
   }
 
   /// Revokes [deviceId] with the change-3 version that leaves it out. A
-  /// device not on the list, or the last one, is revoked with no version. So
-  /// is every device while the server's own list is still older than this
-  /// one: it could take no version made here, and a lost device must be
-  /// signed out all the same. The list is repaired once the server's is
-  /// current ([_repairDeviceList]).
+  /// device not on the list, or the last one, is revoked with no version.
   Future<void> _revokeWithDeviceList(
     ApiClient client,
     Session current,
@@ -562,7 +564,6 @@ extension AppStateDeviceList on AppState {
     await _signAndSend(
       current,
       (head) {
-        if (_deviceListPins?.isBehind(head.accountId) ?? false) return null;
         final listed = _listedPairs(head);
         final rest = [
           for (final pair in listed)

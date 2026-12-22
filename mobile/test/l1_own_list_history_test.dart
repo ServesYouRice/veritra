@@ -254,7 +254,7 @@ void main() {
     expect(server.devicesById[_tablet]!.revoked, isTrue);
   }, skip: skip);
 
-  test('a lost device can be removed while the server stays behind', () async {
+  test('nothing is signed while the server stays behind', () async {
     final (:phone, :tablet) = await twoDevices();
     // Linked after the backup: the restored server does not know it, so it
     // cannot take the list back.
@@ -266,15 +266,40 @@ void main() {
       ..restoreTo(2)
       ..recentAuth = true;
     phone.crypto.signed = 0;
+    // The person is told. The device is not signed out with no version: a
+    // third device could then sign a removal of its own on the older list.
+    await phone.state.revokeDevice(_tablet);
+    expect(phone.state.error, phone.state.l10n.errorOwnDeviceListBehind);
+    expect(server.devicesById[_tablet]!.revoked, isFalse);
+    await phone.state.refreshDevices();
+    await phone.settled();
+    expect(server.chain, signed.sublist(0, 2));
+    expect(server.published, 0);
+    expect(phone.crypto.signed, 0);
+  }, skip: skip);
+
+  test('a removal whose upload failed works when it is tried again', () async {
+    final (:phone, :tablet) = await twoDevices();
+    await phone.sees(2);
+    await frank(phone, [phone, tablet]);
+    await phone.sees(3);
+    final signed = List.of(server.chain);
+    server
+      ..restoreTo(2)
+      ..recentAuth = true
+      ..failUploads = 1;
+    await phone.state.revokeDevice(_tablet);
+    expect(phone.state.error, phone.state.l10n.errorOwnDeviceListBehind);
+    expect(server.devicesById[_tablet]!.revoked, isFalse);
+
     await phone.state.revokeDevice(_tablet);
     expect(phone.state.error, isNull);
     expect(server.devicesById[_tablet]!.revoked, isTrue);
-    expect(server.chain, signed.sublist(0, 2));
-    // Nothing was signed that the server could not take, then or later.
-    await phone.state.refreshDevices();
-    await phone.settled();
-    expect(server.published, 0);
-    expect(phone.crypto.signed, 0);
+    expect(server.chain.sublist(0, 3), signed);
+    final head =
+        bindings.checkDeviceListChain(idBytes(_account), server.chain).head;
+    expect(head.version, 4);
+    expect(head.entries.single.deviceId, idBytes(_phone));
   }, skip: skip);
 
   test('keeps the newest 64 versions, and each on its own check', () async {
@@ -299,7 +324,9 @@ void main() {
     expect(server.uploads, 0);
     // The oldest kept version follows this one: everything comes back, in as
     // many requests as the size limit needs.
-    server.chain.add(signed[version - 65]);
+    server
+      ..chain.add(signed[version - 65])
+      ..recentAuth = true;
     await phone.state.refreshDevices();
     await _until(() => server.chain.length == version, ticks: 1000);
     expect(server.chain, signed);
@@ -540,6 +567,9 @@ class _Server extends ApiClient with LegacySyncPageFake {
   bool offline = false;
   int? refuseHistory;
 
+  /// Uploads the server answers with 503, having stored nothing.
+  int failUploads = 0;
+
   /// Uploads that are stored, but whose answer never arrives.
   int loseAnswers = 0;
   int uploads = 0;
@@ -584,6 +614,10 @@ class _Server extends ApiClient with LegacySyncPageFake {
       }).length,
     );
     lastUpload = [for (final item in statements) Uint8List.fromList(item)];
+    if (failUploads > 0) {
+      failUploads--;
+      throw ApiException(503, '');
+    }
     if (refuseHistory == 404) throw ApiException(404, '404 page not found');
     if (refuseHistory != null) {
       _refuse(refuseHistory!, 'device_list_history_refused');
@@ -605,6 +639,7 @@ class _Server extends ApiClient with LegacySyncPageFake {
     }
     var keep = chain.length;
     var needsAuth = false;
+    var adds = false;
     final before = {
       for (final entry
           in bindings.checkDeviceListChain(account, chain).head.entries)
@@ -622,6 +657,7 @@ class _Server extends ApiClient with LegacySyncPageFake {
         _refuse(409, 'device_list_conflict');
       }
       final head = checked.head;
+      adds = adds || head.change == DeviceListChange.add;
       if (![
         DeviceListChange.add,
         DeviceListChange.remove,
@@ -637,7 +673,7 @@ class _Server extends ApiClient with LegacySyncPageFake {
           listed.any((id) => devicesById[id]?.revoked ?? true)) {
         continue;
       }
-      if (!recentAuth && _liveButOff(checked).isNotEmpty) {
+      if (!recentAuth && (adds || _liveButOff(checked).isNotEmpty)) {
         needsAuth = true;
         continue;
       }

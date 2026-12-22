@@ -23,8 +23,9 @@ var (
 	// server does not know, or a recovery key the server has no record of.
 	ErrDeviceListHistoryRefused = errors.New("device list history refused")
 	// ErrDeviceListHistoryNeedsAuth is a next part that takes a device off the
-	// list which is still signed in here. Only a person who just typed the
-	// password may do that, as on DELETE /devices/{id}.
+	// list which is still signed in here, or names a new one. Only a person who
+	// just typed the password may do that, as on DELETE /devices/{id} and at a
+	// link approval.
 	ErrDeviceListHistoryNeedsAuth = errors.New("device list history needs recent authentication")
 )
 
@@ -114,6 +115,7 @@ func (s *Store) RestoreDeviceListHistory(ctx context.Context, accountID, callerD
 		stored    int      // how many statements to store
 		off       []string // the devices they take off the list
 		revoke    []string // those of them that are still live here
+		adds      bool     // whether one of them so far names a new device
 		needsAuth bool
 	)
 	prev := &head.statement
@@ -128,6 +130,7 @@ func (s *Store) RestoreDeviceListHistory(ctx context.Context, accountID, callerD
 		if change := next.Body.Change; change != devicelist.ChangeAdd && change != devicelist.ChangeRemove && change != devicelist.ChangeFrankKey {
 			break
 		}
+		adds = adds || next.Body.Change == devicelist.ChangeAdd
 		off = append(off, devicelist.Removed(prev.Body, next.Body)...)
 		seen.add(next.Body)
 		prev = next
@@ -138,7 +141,7 @@ func (s *Store) RestoreDeviceListHistory(ctx context.Context, accountID, callerD
 		if !standing {
 			continue
 		}
-		if len(live) > 0 && !recentAuth {
+		if (adds || len(live) > 0) && !recentAuth {
 			needsAuth = true
 			continue
 		}
@@ -189,10 +192,10 @@ func sameStoredVersionTx(ctx context.Context, q rowQuerier, accountID string, st
 }
 
 // historyStandingTx reports whether the server can stand behind newest as the
-// account's head: every device on it exists here, is live and has that key, as
-// on every other upload; head lists them all already, since only a device link
-// puts a device on the list (the server lost the row of one linked after the
-// backup); the caller is one of them; and every device in off (taken off since
+// account's head: head lists every device on it already, since only a device
+// link puts one on the list (the server lost the row of one linked after the
+// backup); each exists here, is live and has that key, as on every other
+// upload; the caller is one of them; and every device in off (taken off since
 // head) can be signed out. live are those of off that still are signed in here.
 // A device both added and removed since the backup has no row and needs
 // nothing; one that head lists always has one.
