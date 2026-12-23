@@ -61,6 +61,7 @@ type benchDataset struct {
 
 func newBenchStore(tb testing.TB, ctx context.Context) *Store {
 	tb.Helper()
+	runBeside(tb)
 	dir := tb.TempDir()
 	cfg := config.Config{
 		Addr:         ":0",

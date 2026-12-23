@@ -561,6 +561,7 @@ func TestReadModelQueriesMatchLegacy(t *testing.T) {
 // the legacy query for the affected device, the other member's device
 // (never in the MLS group), no device and an unknown one.
 func TestSyncHiddenRunMatchesLegacy(t *testing.T) {
+	runBeside(t)
 	ctx := context.Background()
 	for _, mode := range []hiddenRunMode{hiddenJoinedLate, hiddenRemoved, hiddenBlocked} {
 		t.Run(string(mode), func(t *testing.T) {

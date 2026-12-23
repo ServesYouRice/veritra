@@ -89,7 +89,7 @@ func TestRecoveredDeviceNeverCoordinatesAPendingLegacyRevocation(t *testing.T) {
 // crypto/rand, once; later calls read it without the writer.
 func TestRecoveryDecoyKeyIsCreatedOnceAndReadWithoutTheWriter(t *testing.T) {
 	ctx := context.Background()
-	store, _ := newTestStore(t, ctx)
+	store, _ := newSerialTestStore(t, ctx)
 	defer store.Close()
 	createTestOwner(t, ctx, store)
 	if _, err := store.db.ExecContext(ctx, `UPDATE instances SET recovery_decoy_key = NULL WHERE id = 1`); err != nil {

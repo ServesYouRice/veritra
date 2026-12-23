@@ -54,6 +54,7 @@ func openBareStore(t *testing.T) *Store {
 
 func openBareStoreAt(t *testing.T) (*Store, string) {
 	t.Helper()
+	runBeside(t)
 	dir := t.TempDir()
 	store, err := Open(context.Background(), config.Config{
 		DataDir: dir, DatabasePath: filepath.Join(dir, "history.db"), StoragePath: filepath.Join(dir, "blobs"),
@@ -96,6 +97,7 @@ func seedHistorical(t *testing.T, store *Store) {
 }
 
 func TestHistoricalDatabasesUpgradeToCurrent(t *testing.T) {
+	runBeside(t)
 	ctx := context.Background()
 	for _, point := range []string{"0020", "0023", "0027"} {
 		t.Run(point, func(t *testing.T) {
