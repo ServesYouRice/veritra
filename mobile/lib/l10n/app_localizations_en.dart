@@ -533,6 +533,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get connectFreshInstanceAction => 'Set up this server';
 
   @override
+  String get connectRecoveryOffMessage =>
+      'Account recovery is off on this server, so an account cannot be recovered after losing every device, and history backups are off. To turn them on, set PRIVATE_MESSENGER_PUBLIC_ORIGIN on the server.';
+
+  @override
   String get connectInstanceUrl => 'Server address';
 
   @override

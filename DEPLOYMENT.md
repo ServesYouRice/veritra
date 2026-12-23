@@ -23,14 +23,17 @@ else, for any self-hoster, is in [`docs/operations.md`](docs/operations.md).
   the startup probe (up to 300 s).
 - **Rollback.** Reverting the release commit is safe only when every
   migration between the two releases is additive. The older binary's migrate
-  step leaves newer migrations alone
-  (`TestOlderBinaryMigrateIsANoOpOnANewerSchema`) and it passes `/readyz`,
-  but it answers 500 where a table changed. Across a non-additive migration
-  (0092 and 0094 are such contract steps) roll forward, or restore the
+  step leaves newer additive migrations alone
+  (`TestOlderBinaryMigrateIsANoOpOnANewerSchema`). Across a contract step
+  (operations.md, "The rollback rule", lists them) a binary that carries the
+  schema check refuses to start and names the migration, so the pod
+  crash-loops; a release built before the check starts, passes `/readyz` and
+  answers 500 where a table changed. Either way roll forward, or restore the
   pre-upgrade backup together with its binary (the `restore` admin run with
-  the older digest); never revert the release commit alone (operations.md,
-  "Upgrade and rollback", "The rollback rule"). Run `backup-now` before
-  promoting a release that adds a migration.
+  the older digest); never revert the release commit alone. `messenger-server
+  schema-range` on a release's binary prints its contract steps; a rollback
+  target must carry all of them. Run `backup-now` before promoting a release
+  that adds a migration.
 
 ## Ports and health
 

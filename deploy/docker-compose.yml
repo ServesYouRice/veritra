@@ -35,6 +35,10 @@ services:
       PRIVATE_MESSENGER_ADDR: ":8080"
       PRIVATE_MESSENGER_DATA_DIR: /data
       PRIVATE_MESSENGER_ENV: production
+      # The one permanent address clients use, e.g. https://chat.example.com
+      # (lower-case host, no path). Account recovery and the app's history
+      # backups need it. Set it to an empty value to run without them.
+      PRIVATE_MESSENGER_PUBLIC_ORIGIN: "${PRIVATE_MESSENGER_PUBLIC_ORIGIN?set it to the https address clients use, or to an empty value to run without account recovery and history backups}"
       # Required for the first owner only. Generate a strong random value in
       # the host environment (or a file named by the _FILE variant), complete
       # setup, then unset it and recreate this service; initialized
@@ -93,8 +97,13 @@ services:
 
   # Scheduled backup (card I45). Run it from the host scheduler, for example
   # a daily cron entry: `docker compose --profile backup run --rm backup`.
-  # Mount separately controlled storage at /offsite; its credentials belong
-  # to that mount, never to this service.
+  # Without PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH the backup stays on this
+  # host, and the run says so. Set it to a host directory where separately
+  # controlled storage is mounted (NFS or SMB, never an rclone or restic mount;
+  # see "Scheduled backups" in docs/operations.md), and create an empty file
+  # named veritra-off-host on that storage once. The job refuses a directory
+  # without that file or on the disk that holds the live data. The storage's
+  # credentials belong to its mount, never to this service.
   backup:
     <<: [*veritra-image, *hardening]
     profiles: ["backup"]
@@ -102,14 +111,16 @@ services:
     environment:
       PRIVATE_MESSENGER_DATA_DIR: /data
       PRIVATE_MESSENGER_ENV: production
-      PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR: /offsite
+      PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR: "${PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH:+/offsite}"
+      # "off" stops the off-host copy on purpose after one was configured.
+      PRIVATE_MESSENGER_BACKUP_OFFSITE: "${PRIVATE_MESSENGER_BACKUP_OFFSITE:-}"
       PRIVATE_MESSENGER_BACKUP_KEEP: "${PRIVATE_MESSENGER_BACKUP_KEEP:-7}"
       # The restore drill stages under /data/.veritra-restore-drill, not /tmp.
       # About 75% of mem_limit; change both together.
       GOMEMLIMIT: 384MiB
     volumes:
       - messenger-data:/data
-      - "${PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH:-./offsite-backups}:/offsite"
+      - "${PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH:-no-offsite-storage}:/offsite"
     restart: "no"
     mem_limit: 512m
     pids_limit: 64
@@ -155,5 +166,7 @@ networks:
 
 volumes:
   messenger-data:
+  # Stays empty: it only fills the /offsite mount while no off-host path is set.
+  no-offsite-storage:
   caddy-data:
   caddy-config:

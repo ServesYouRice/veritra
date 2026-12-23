@@ -76,6 +76,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           // Compact rows (48 dp) so the tab fits two screens (U18).
           body: ConstrainedBody(
+            maxWidth: BoneSpacing.maxSettingsWidth,
             child: ListTileTheme(
               data: ListTileTheme.of(
                 context,

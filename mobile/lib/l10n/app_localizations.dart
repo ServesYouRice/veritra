@@ -1017,6 +1017,12 @@ abstract class AppLocalizations {
   /// **'Set up this server'**
   String get connectFreshInstanceAction;
 
+  /// No description provided for @connectRecoveryOffMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Account recovery is off on this server, so an account cannot be recovered after losing every device, and history backups are off. To turn them on, set PRIVATE_MESSENGER_PUBLIC_ORIGIN on the server.'**
+  String get connectRecoveryOffMessage;
+
   /// No description provided for @connectInstanceUrl.
   ///
   /// In en, this message translates to:

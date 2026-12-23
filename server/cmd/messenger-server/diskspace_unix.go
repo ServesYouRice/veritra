@@ -13,3 +13,15 @@ func freeBytes(path string) (uint64, bool) {
 	}
 	return uint64(stat.Bavail) * uint64(stat.Bsize), true
 }
+
+// onSameFileSystem reports whether two existing paths are on one file system.
+func onSameFileSystem(a, b string) (bool, error) {
+	var first, second unix.Stat_t
+	if err := unix.Stat(a, &first); err != nil {
+		return false, err
+	}
+	if err := unix.Stat(b, &second); err != nil {
+		return false, err
+	}
+	return first.Dev == second.Dev, nil
+}

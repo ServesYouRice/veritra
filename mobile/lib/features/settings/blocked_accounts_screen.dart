@@ -7,6 +7,7 @@ import '../../core/app_state.dart';
 import '../../ui/avatar.dart';
 import '../../ui/format.dart';
 import '../../ui/tokens.dart';
+import '../../ui/widgets/constrained_body.dart';
 import '../../ui/widgets/empty_state.dart';
 import '../../ui/widgets/large_title_bar.dart';
 import '../../ui/widgets/refresh_action.dart';
@@ -54,83 +55,87 @@ class _BlockedAccountsScreenState extends State<BlockedAccountsScreen> {
           ),
           body: RefreshIndicator(
             onRefresh: state.refreshBlocks,
-            child: blocks.isEmpty
-                ? ListView(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    children: <Widget>[
-                      _InvitesFromStrangers(state: state),
-                      const SizedBox(height: 120),
-                      if (!state.blocksLoaded && state.isBusy(Ops.blocks))
-                        const Center(child: CircularProgressIndicator())
-                      else if (error != null)
-                        _ErrorState(
-                          message: error,
-                          onRetry: state.refreshBlocks,
-                        )
-                      else
-                        EmptyState(
-                          icon: Icons.block_outlined,
-                          title: context.l10n.blockedEmptyTitle,
-                          message: context.l10n.blockedEmptyMessage,
-                        ),
-                    ],
-                  )
-                // Dividers dropped for the same reason as the chat list:
-                // rows separate by spacing, not by a rule between them.
-                : ListView.builder(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: BoneSpacing.sm,
-                      vertical: BoneSpacing.sm,
-                    ),
-                    itemCount: blocks.length + 1,
-                    itemBuilder: (context, index) {
-                      if (index == 0)
-                        return _InvitesFromStrangers(state: state);
-                      final block = blocks[index - 1];
-                      final label = accountLabel(
-                        block.accountId,
-                        block.username,
-                      );
-                      final colors = avatarColorsFor(context, block.accountId);
-                      return MergeSemantics(
-                        child: ListTile(
-                          leading: ExcludeSemantics(
-                            child: Container(
-                              width: 40,
-                              height: 40,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: colors.fill,
-                                shape: BoxShape.circle,
-                                border: Border.all(color: colors.ring),
-                              ),
-                              child: Icon(
-                                Icons.person_off_outlined,
-                                size: 18,
-                                color: colors.glyph,
+            child: ConstrainedBody(
+              maxWidth: BoneSpacing.maxSettingsWidth,
+              child: blocks.isEmpty
+                  ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: <Widget>[
+                        _InvitesFromStrangers(state: state),
+                        const SizedBox(height: 120),
+                        if (!state.blocksLoaded && state.isBusy(Ops.blocks))
+                          const Center(child: CircularProgressIndicator())
+                        else if (error != null)
+                          _ErrorState(
+                            message: error,
+                            onRetry: state.refreshBlocks,
+                          )
+                        else
+                          EmptyState(
+                            icon: Icons.block_outlined,
+                            title: context.l10n.blockedEmptyTitle,
+                            message: context.l10n.blockedEmptyMessage,
+                          ),
+                      ],
+                    )
+                  // Dividers dropped for the same reason as the chat list:
+                  // rows separate by spacing, not by a rule between them.
+                  : ListView.builder(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: BoneSpacing.sm,
+                        vertical: BoneSpacing.sm,
+                      ),
+                      itemCount: blocks.length + 1,
+                      itemBuilder: (context, index) {
+                        if (index == 0)
+                          return _InvitesFromStrangers(state: state);
+                        final block = blocks[index - 1];
+                        final label = accountLabel(
+                          block.accountId,
+                          block.username,
+                        );
+                        final colors =
+                            avatarColorsFor(context, block.accountId);
+                        return MergeSemantics(
+                          child: ListTile(
+                            leading: ExcludeSemantics(
+                              child: Container(
+                                width: 40,
+                                height: 40,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: colors.fill,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(color: colors.ring),
+                                ),
+                                child: Icon(
+                                  Icons.person_off_outlined,
+                                  size: 18,
+                                  color: colors.glyph,
+                                ),
                               ),
                             ),
+                            title: Text(label),
+                            subtitle: Text(
+                              block.createdAt == null
+                                  ? context.l10n.blockedLabel
+                                  : context.l10n.blockedOn(
+                                      formatDate(context, block.createdAt!),
+                                    ),
+                            ),
+                            trailing: TextButton(
+                              onPressed: state.isBusy(Ops.blocks)
+                                  ? null
+                                  : () =>
+                                      _unblock(context, block.accountId, label),
+                              child: Text(context.l10n.blockedUnblock),
+                            ),
                           ),
-                          title: Text(label),
-                          subtitle: Text(
-                            block.createdAt == null
-                                ? context.l10n.blockedLabel
-                                : context.l10n.blockedOn(
-                                    formatDate(context, block.createdAt!),
-                                  ),
-                          ),
-                          trailing: TextButton(
-                            onPressed: state.isBusy(Ops.blocks)
-                                ? null
-                                : () =>
-                                    _unblock(context, block.accountId, label),
-                            child: Text(context.l10n.blockedUnblock),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
+                        );
+                      },
+                    ),
+            ),
           ),
         );
       },

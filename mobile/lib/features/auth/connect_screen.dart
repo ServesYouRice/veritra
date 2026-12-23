@@ -435,9 +435,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
         icon: Icons.rocket_launch_outlined,
         title: context.l10n.connectFreshInstanceTitle,
         message: context.l10n.connectFreshInstanceMessage,
-        // A new server has no accounts to sign in to or join yet.
+        // A new server has no accounts to sign in to or join yet. Whoever
+        // sets it up is the one who can turn account recovery on (C12).
         child: mode == AuthMode.owner
-            ? null
+            ? (_probeResult.accountRecovery == false
+                ? Padding(
+                    padding: const EdgeInsets.only(top: BoneSpacing.sm),
+                    child: Text(context.l10n.connectRecoveryOffMessage),
+                  )
+                : null)
             : Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton(

@@ -340,6 +340,9 @@ construction. Now an identity header (photo or initials avatar, display name /
 headers, and arrows only on rows that open another page (U18). State facts
 moved out of `' · '`-joined subtitles and onto pills.
 
+- **Width**: Settings and Blocked accounts are at most 480dp wide
+  (`BoneSpacing.maxSettingsWidth`), so on a wide window a switch stays near its
+  label. Phones held upright use their full width.
 - **Devices** open into a dedicated `LinkedDevicesScreen` rather than expanding
   inline in Settings; **Delete account** sits alone in a bottom `Danger
   zone` group, and **Sign out** follows in its own group, last, with a line

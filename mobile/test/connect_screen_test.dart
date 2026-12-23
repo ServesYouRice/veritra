@@ -79,6 +79,45 @@ void main() {
       findsOneWidget,
     );
   });
+  // C12: without the public origin the server cannot recover an account, and
+  // the person setting it up is the one who can change that. An older server
+  // does not say, so nothing is claimed about it.
+  for (final (said, warned) in <(bool?, bool)>[
+    (false, true),
+    (true, false),
+    (null, false),
+  ]) {
+    testWidgets('owner setup with account_recovery $said warns: $warned', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 3000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final state = _RecoveryStatusState(said);
+      addTearDown(state.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: veritraLightTheme(),
+          home: ConnectScreen(state: state),
+        ),
+      );
+      await openRoute(tester, 'welcome-set-up-server');
+      await tester.enterText(
+        find.byType(TextFormField).first,
+        'https://chat.example.org',
+      );
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('No owner account exists yet'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Account recovery is off on this server'),
+        warned ? findsOneWidget : findsNothing,
+      );
+    });
+  }
 
   group('submission', () {
     const one = 'https://one.example.org';
@@ -342,6 +381,34 @@ class _FreshInstanceState extends AppState {
   ) async {
     owners.add('$username/$setupToken');
   }
+}
+
+/// A fresh server whose setup status says (or, with null, does not say)
+/// whether account recovery works. The real probe reads it.
+class _RecoveryStatusState extends AppState {
+  _RecoveryStatusState(bool? accountRecovery)
+      : super(
+          apiClientFactory: (_) => _SetupStatusClient(accountRecovery),
+          cryptoService: TestOnlyCryptoService(),
+          localStore: MemoryLocalStore(),
+          syncServiceFactory: (_, __) => _QuietSync(),
+        );
+
+  @override
+  Future<bool> hasStoredDeviceIdentityForOrigin(String baseUrl) async => false;
+}
+
+class _SetupStatusClient extends ApiClient {
+  _SetupStatusClient(this.accountRecovery)
+      : super(baseUrl: 'https://chat.example.org');
+
+  final bool? accountRecovery;
+
+  @override
+  Future<Map<String, Object?>> setupStatus() async => <String, Object?>{
+        'setup_required': true,
+        if (accountRecovery != null) 'account_recovery': accountRecovery,
+      };
 }
 
 /// A server with users, on which this device is already linked: the form

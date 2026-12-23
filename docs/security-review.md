@@ -10,6 +10,13 @@ the crypto surface since the freeze is in [`crypto.md`](crypto.md).
 
 ## Frozen design surface
 
+The numbers below can fall behind the code. For the candidate under review,
+`dist/release-inventory.json` (written by `scripts/release-inventory.py`, and
+published with each release) gives the ABI version, local database version,
+server migrations, crypto crate versions, lock hashes, toolchains, server
+build flags and artifact hashes read from that commit; it wins where they
+differ. Sign it together with the commit it names.
+
 - MLS 1.0 through OpenMLS 0.10.0-rc.1 (0.9.2 until 2026-12-06, D144) using
   `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`.
 - Application marker `mls10-openmls-v1`; the server rejects other markers.

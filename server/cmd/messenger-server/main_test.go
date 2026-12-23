@@ -150,3 +150,32 @@ func commandConfig(dir string) config.Config {
 		Environment:  "development",
 	}
 }
+
+// doctor and init say whether account recovery works on this server, and
+// which address it is tied to (C12).
+func TestDoctorAndInitReportRecoveryAvailability(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct{ name, origin, want string }{
+		{"off", "", "account recovery and history backups: OFF (PRIVATE_MESSENGER_PUBLIC_ORIGIN is not set)"},
+		{"on", "https://chat.example.org", "account recovery and history backups: available for https://chat.example.org"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := commandConfig(t.TempDir())
+			cfg.PublicOrigin = tc.origin
+			var output bytes.Buffer
+			if err := initInstance(ctx, cfg, &output); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(output.String(), tc.want) {
+				t.Fatalf("init output=%q", output.String())
+			}
+			output.Reset()
+			if err := doctor(ctx, cfg, &output); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(output.String(), tc.want) {
+				t.Fatalf("doctor output=%q", output.String())
+			}
+		})
+	}
+}
