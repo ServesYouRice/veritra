@@ -174,12 +174,128 @@ extension AppStateDeviceList on AppState {
     if (raw != null && raw.isNotEmpty) await localStore.saveSetting(key, '');
   }
 
+  /// Looks after the server's copy of this account's own list. While it is
+  /// current, this app keeps its versions; when it is older, as after a
+  /// server restored from an older backup, the app sends what it lost
+  /// ([_sendLostListVersions]). One at a time. Never throws, and never
+  /// changes what is trusted here.
+  ///
+  /// [asked]: a person just acted on the list or typed the password, so what
+  /// the server refused before is tried again.
+  Future<void> _tendOwnDeviceList({bool asked = false}) async {
+    while (_ownListTending != null) {
+      await _ownListTending;
+      if (!asked) return;
+    }
+    final run = _trackBackground(() async {
+      final pins = _deviceListPins;
+      final account = session?.accountId;
+      if (pins == null || account == null) return;
+      try {
+        final status = await pins.refresh(account);
+        final pin = status.pin;
+        if (status.state != DeviceListState.ok || pin == null) return;
+        if (status.fresh) {
+          await _ownListHistory?.keep(pin);
+        } else if (pins.isBehind(account)) {
+          await _sendLostListVersions(account, pin, asked: asked);
+        }
+      } on Object catch (err) {
+        // Offline, or something unreadable: looked at again later.
+        developer.log(
+          'L1 own list not tended: ${err.runtimeType}',
+          name: 'veritra.l1',
+        );
+      }
+    });
+    _ownListTending = run;
+    try {
+      await run;
+    } finally {
+      _ownListTending = null;
+    }
+  }
+
+  /// Sends the versions after the server's newest one up to [pin], exactly as
+  /// they were signed. Nothing is signed here, and nothing is sent unless the
+  /// server's newest version is one [pin] grew from. The server decides what
+  /// it takes; this device has to be on the list.
+  Future<void> _sendLostListVersions(
+    String account,
+    DeviceListPin pin, {
+    required bool asked,
+  }) async {
+    final pins = _deviceListPins;
+    final crypto = _listCrypto;
+    final history = _ownListHistory;
+    final device = session?.deviceId;
+    if (pins == null || crypto == null || history == null || device == null) {
+      return;
+    }
+    final now = DateTime.now().toUtc();
+    final last = _ownListSentAt;
+    if (!asked &&
+        last != null &&
+        now.difference(last) < ownListRestoreInterval) {
+      return;
+    }
+    final own = await crypto.currentSigningKey();
+    if (pin.standing(idBytes(device), own) != PinStanding.approved) return;
+    int? reached;
+    for (var moved = 0; moved < _deviceListSignAttempts;) {
+      final current = session;
+      final client = api;
+      if (client == null || current?.accountId != account) return;
+      final token = current!.token;
+      if (!asked &&
+          _ownListRefused ==
+              (
+                token: token,
+                server: pins.behindVersion(account),
+                own: pin.version,
+              )) {
+        return;
+      }
+      _ownListSentAt = now;
+      final lost = await history.lostVersions(pin);
+      if (lost == null) break;
+      // Every answer has to bring the server's list further.
+      if (reached != null && lost.after <= reached) break;
+      try {
+        final version = await client.restoreDeviceListHistory(
+          token,
+          lost.statements,
+        );
+        if (version >= pin.version) break;
+        reached = lost.after;
+      } on ApiException catch (err) {
+        if (err.serverCode == 'device_list_conflict') {
+          // Another device was faster: read again what is still missing.
+          moved++;
+          continue;
+        }
+        if (err.statusCode < 500 && err.statusCode != 429) {
+          _ownListRefused =
+              (token: token, server: lost.after, own: pin.version);
+        }
+        break;
+      }
+    }
+    await pins.refresh(account, force: true);
+  }
+
   /// Refreshes this account's own pin (forced). Null when the account has no
-  /// list (an account from before L1) or it is unavailable.
-  Future<DeviceListPin?> _ownPin(Session current) async {
+  /// list (an account from before L1) or it is unavailable. For something a
+  /// person [asked] for, a server that lost versions gets them back first.
+  Future<DeviceListPin?> _ownPin(Session current, {bool asked = false}) async {
     final pins = _deviceListPins;
     if (pins == null) return null;
-    final status = await pins.refresh(current.accountId ?? '', force: true);
+    final account = current.accountId ?? '';
+    var status = await pins.refresh(account, force: true);
+    if (asked && pins.isBehind(account)) {
+      await _tendOwnDeviceList(asked: true);
+      status = await pins.refresh(account);
+    }
     if (status.state == DeviceListState.conflict) {
       throw UserFacingException(l10n.errorDeviceListConflict);
     }
@@ -348,6 +464,7 @@ extension AppStateDeviceList on AppState {
         if (statement == null) return;
         await client.publishDeviceList(current.token, statement);
       },
+      asked: false,
     );
   }
 
@@ -360,20 +477,28 @@ extension AppStateDeviceList on AppState {
   /// to [send]. When the head moved meanwhile (409 `device_list_conflict`)
   /// it refreshes, re-signs and retries without asking the user again.
   /// Returns the statement the server stored, or null when the account has
-  /// no list yet (nothing is signed; [send] gets null).
+  /// no list yet (nothing is signed; [send] gets null). [asked] is false for
+  /// a version no person asked for ([_ownPin]).
   Future<Uint8List?> _signAndSend(
     Session current,
     DeviceListBody? Function(DeviceListPin head) build,
-    Future<void> Function(Uint8List? statement) send,
-  ) async {
+    Future<void> Function(Uint8List? statement) send, {
+    bool asked = true,
+  }) async {
     final crypto = _listCrypto;
     if (crypto == null) {
       await send(null);
       return null;
     }
     for (var attempt = 1;; attempt++) {
-      final head = await _ownPin(current);
+      final head = await _ownPin(current, asked: asked);
       final body = head == null ? null : build(head);
+      if (body != null &&
+          (_deviceListPins?.isBehind(head!.accountId) ?? false)) {
+        // The server's list is still the older one: it could store nothing
+        // made on this head, so nothing is signed.
+        throw UserFacingException(l10n.errorOwnDeviceListBehind);
+      }
       final statement = body == null ? null : await crypto.signDeviceList(body);
       try {
         await send(statement);
@@ -504,6 +629,8 @@ extension AppStateDeviceList on AppState {
     if (revoked.isEmpty) return;
     final head = await _ownPin(current);
     if (head == null) return;
+    // A server with an older list takes no version made on this one.
+    if (_deviceListPins?.isBehind(head.accountId) ?? false) return;
     final listed = _listedPairs(head);
     final rest = [
       for (final pair in listed)
@@ -783,6 +910,7 @@ extension AppStateDeviceList on AppState {
       recoveryListNeedsRetype = retype;
       notifyListeners();
     }
+    await _tendOwnDeviceList();
   }
 
   /// A recovery key set before L1 (design, "Existing accounts"): the server

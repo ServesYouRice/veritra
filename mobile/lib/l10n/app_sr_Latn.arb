@@ -780,6 +780,7 @@
   "errorDeviceListNotApproved": "Taj uređaj još nije na odobrenoj listi svog vlasnika. Biće dodat kada bude.",
   "errorDeviceListsUnchecked": "Nismo mogli da proverimo uređaje korisnika {name}. Proverite vezu i pokušajte ponovo.",
   "errorDeviceListBehind": "Još ne možete da dodate korisnika {name}. Server ima stariji spisak uređaja tog korisnika nego što ga je ova aplikacija videla, obično posle vraćanja servera iz rezervne kopije. Pokušajte kasnije.",
+  "errorOwnDeviceListBehind": "Vaši uređaji trenutno ne mogu da se menjaju. Ovaj server ima njihov stariji spisak, obično posle vraćanja servera iz rezervne kopije. Proverite vezu i pokušajte ponovo kasnije. Ako ste izgubili uređaj, promenite lozinku i uklonite pristupne ključeve koje bi mogao da koristi. Tako se vaši drugi uređaji odjavljuju, a izgubljeni više ne može da se prijavi.",
   "errorDeviceListConflict": "Odobrena lista uređaja vašeg naloga promenjena je na način koji ne može da se proveri. Uporedite bezbednosne brojeve sa kontaktom pre nego što promenite uređaje.",
   "errorOutboxFull": "Vaš red šifrovanih poruka je pun. Pošaljite ili odbacite poruku na čekanju pre nego što napišete novu.",
   "errorCryptoStateFormatUnsupported": "Šifrovani podaci na ovom uređaju sačuvani su u formatu koji ova verzija aplikacije ne može da pročita. Ponovo povežite ovaj uređaj da biste nastavili da šaljete poruke.",

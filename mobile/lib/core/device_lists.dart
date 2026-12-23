@@ -138,7 +138,8 @@ class DeviceListResetPlan {
 /// The server's head for an account is older than this app's pin, as after
 /// a server restored from an older backup ([DeviceListPins.isBehind]).
 class _DeviceListBehind implements Exception {
-  const _DeviceListBehind();
+  const _DeviceListBehind(this.headVersion);
+  final int headVersion;
 }
 
 /// The server does not show a pinned account's list to this account
@@ -205,11 +206,14 @@ class DeviceListPins {
   /// Accounts whose newest check found the server's list older than the
   /// pin (owner, 2026-12-21: such an account is not added to new chats
   /// until the list catches up, and the person is told why).
-  final Set<String> _behind = <String>{};
+  final Map<String, int> _behind = <String, int>{};
 
   /// Whether [accountId]'s newest check found the server's list older than
   /// the one this app pinned.
-  bool isBehind(String accountId) => _behind.contains(accountId);
+  bool isBehind(String accountId) => _behind.containsKey(accountId);
+
+  /// The server's newest version then, while [isBehind]; null otherwise.
+  int? behindVersion(String accountId) => _behind[accountId];
 
   /// Accounts whose newest check got the server's 404 for a pinned list.
   final Set<String> _notShown = <String>{};
@@ -289,7 +293,7 @@ class DeviceListPins {
       if (_checks[accountId] == check) {
         _fresh.remove(accountId);
         err is _DeviceListBehind
-            ? _behind.add(accountId)
+            ? _behind[accountId] = err.headVersion
             : _behind.remove(accountId);
         err is _DeviceListNotShown
             ? _notShown.add(accountId)
@@ -306,7 +310,10 @@ class DeviceListPins {
     return status;
   }
 
-  Future<List<({int version, Uint8List statement})>?> _fetchFrom(
+  /// The versions the server shows after [after], in order and unverified.
+  /// Null when it does not show the list. Throws when its head is older than
+  /// [after] or its pages do not add up.
+  Future<List<({int version, Uint8List statement})>?> statementsAfter(
     String accountId,
     int after,
   ) async {
@@ -327,7 +334,8 @@ class DeviceListPins {
       }
       if (!page.more) {
         if (page.headVersion != cursor) {
-          if (page.headVersion < cursor) throw const _DeviceListBehind();
+          if (page.headVersion < cursor)
+            throw _DeviceListBehind(page.headVersion);
           throw const FormatException('device list head mismatch');
         }
         return out;
@@ -384,7 +392,7 @@ class DeviceListPins {
 
   /// Trust on first use: the whole chain from version 1, verified in Rust.
   Future<DeviceListStatus> _firstSight(String accountId) async {
-    final statements = await _fetchFrom(accountId, 0);
+    final statements = await statementsAfter(accountId, 0);
     if (statements == null) {
       return const DeviceListStatus(DeviceListState.unavailable, null);
     }
@@ -419,7 +427,7 @@ class DeviceListPins {
     required List<int> approverDeviceId,
     required List<int> approverSigningKey,
   }) async {
-    final fetched = await _fetchFrom(accountId, 0);
+    final fetched = await statementsAfter(accountId, 0);
     if (fetched == null || fetched.isEmpty) {
       throw StateError('linked account list unavailable');
     }
@@ -587,11 +595,11 @@ class DeviceListPins {
     // Ask from the version below the pin, so the server must show the
     // pinned head itself again: a different statement there is a fork.
     final after = pin.version - 1;
-    final statements = await _fetchFrom(accountId, after);
+    final statements = await statementsAfter(accountId, after);
     // A list not shown to this account, or a lower head: nothing changes,
     // and the pin is not fresh.
     if (statements == null) throw const _DeviceListNotShown();
-    if (statements.isEmpty) throw const _DeviceListBehind();
+    if (statements.isEmpty) throw _DeviceListBehind(after);
     if (!_same(statements.first.statement, pin.headStatement)) {
       return _maybeConflict(accountId, pin, statements.first.statement);
     }
@@ -646,7 +654,7 @@ class DeviceListPins {
     DeviceListPin pin,
     List<int> other,
   ) async {
-    final whole = await _fetchFrom(accountId, 0);
+    final whole = await statementsAfter(accountId, 0);
     if (whole == null || whole.length < pin.version) {
       return DeviceListStatus(DeviceListState.ok, pin);
     }
@@ -706,7 +714,7 @@ class DeviceListPins {
     _lastFetch[accountId] = _clock();
     final List<({int version, Uint8List statement})>? fetched;
     try {
-      fetched = await _fetchFrom(accountId, 0);
+      fetched = await statementsAfter(accountId, 0);
     } on Object {
       throw const DeviceListResetRefused('the list could not be read');
     }

@@ -1534,6 +1534,9 @@ class MemoryLocalStore implements LocalStore {
     _communityInviteAnchors.clear();
     _acceptedCommunityInfo.clear();
     _deviceListPins.clear();
+    _settings.removeWhere(
+      (name, _) => name.startsWith(ownDeviceListHistoryPrefix),
+    );
     _profileKeys.clear();
     _profiles.clear();
     _profileState.clear();
@@ -3130,6 +3133,9 @@ class MemoryLocalStore implements LocalStore {
     _communityInviteAnchors.clear();
     _acceptedCommunityInfo.clear();
     _deviceListPins.clear();
+    _settings.removeWhere(
+      (name, _) => name.startsWith(ownDeviceListHistoryPrefix),
+    );
     _deviceListConflicts.clear();
     _approvalLeaves.clear();
     _reportKeyPins.clear();

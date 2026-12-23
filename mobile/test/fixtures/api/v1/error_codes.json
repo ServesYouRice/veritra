@@ -35,6 +35,7 @@
     "device_link_limit_reached": "conflict",
     "device_link_status_failed": "server",
     "device_list_conflict": "conflict",
+    "device_list_history_refused": "conflict",
     "device_list_required": "invalidRequest",
     "device_recovery_required": "conflict",
     "device_required": "authentication",

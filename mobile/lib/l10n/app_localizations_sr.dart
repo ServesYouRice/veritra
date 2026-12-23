@@ -2964,6 +2964,10 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String get errorOwnDeviceListBehind =>
+      'Ваши уређаји тренутно не могу да се мењају. Овај сервер има њихов старији списак, обично после враћања сервера из резервне копије. Проверите везу и покушајте поново касније. Ако сте изгубили уређај, промените лозинку и уклоните приступне кључеве које би могао да користи. Тако се ваши други уређаји одјављују, а изгубљени више не може да се пријави.';
+
+  @override
   String get errorDeviceListConflict =>
       'Одобрена листа уређаја вашег налога промењена је на начин који не може да се провери. Упоредите безбедносне бројеве са контактом пре него што промените уређаје.';
 
@@ -8837,6 +8841,10 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   String errorDeviceListBehind(String name) {
     return 'Još ne možete da dodate korisnika $name. Server ima stariji spisak uređaja tog korisnika nego što ga je ova aplikacija videla, obično posle vraćanja servera iz rezervne kopije. Pokušajte kasnije.';
   }
+
+  @override
+  String get errorOwnDeviceListBehind =>
+      'Vaši uređaji trenutno ne mogu da se menjaju. Ovaj server ima njihov stariji spisak, obično posle vraćanja servera iz rezervne kopije. Proverite vezu i pokušajte ponovo kasnije. Ako ste izgubili uređaj, promenite lozinku i uklonite pristupne ključeve koje bi mogao da koristi. Tako se vaši drugi uređaji odjavljuju, a izgubljeni više ne može da se prijavi.';
 
   @override
   String get errorDeviceListConflict =>

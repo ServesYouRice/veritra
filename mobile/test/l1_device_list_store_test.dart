@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:private_messenger/core/models.dart' show Session;
 import 'package:private_messenger/storage/encrypted_database.dart';
 import 'package:private_messenger/storage/local_store.dart';
 import 'package:private_messenger/crypto/mls_limits.dart';
@@ -242,6 +243,45 @@ void main() {
       );
       await db.close();
     }
+  });
+
+  test('another identity drops the kept list versions with the pins', () async {
+    const session = '{"base_url":"https://a.example","account_id":"acct_a",'
+        '"device_id":"dev_1","token":"t"}';
+    const kept = 'setting:${ownDeviceListHistoryPrefix}acct_a';
+    final db = EncryptedLocalDatabase(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.writeSessionJson(session);
+    await db.writeDeviceListPin(_pin(1), expectedVersion: null);
+    await db.writeMetadata(kept, '{}');
+    await db.writeMetadata('setting:l1.own_historyX', 'other');
+    // The same device signs in again: its list is still its own.
+    await db.writeSessionJson(session.replaceFirst('"t"', '"t2"'));
+    expect(await db.readMetadata(kept), '{}');
+    await db.writeSessionJson(
+      session.replaceFirst('dev_1', 'dev_2'),
+      clearIdentityState: true,
+    );
+    expect(await db.readDeviceListPin('acct_a'), isNull);
+    expect(await db.readMetadata(kept), isNull);
+    expect(await db.readMetadata('setting:l1.own_historyX'), 'other');
+
+    final memory = MemoryLocalStore();
+    Session signedIn(String device) => Session(
+          baseUrl: 'https://a.example',
+          token: 't',
+          accountId: 'acct_a',
+          deviceId: device,
+        );
+    await memory.saveSession(signedIn('dev_1'));
+    await memory.saveSetting('${ownDeviceListHistoryPrefix}acct_a', '{}');
+    await memory.saveSetting('other', 'other');
+    await memory.saveSession(signedIn('dev_2'));
+    expect(
+      await memory.loadSetting('${ownDeviceListHistoryPrefix}acct_a'),
+      isNull,
+    );
+    expect(await memory.loadSetting('other'), 'other');
   });
 
   test('sign-out clears every L1 table', () async {
