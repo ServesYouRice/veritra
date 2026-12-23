@@ -95,6 +95,7 @@ class MessageRequestScreen extends StatelessWidget {
             onPressed: () async {
               final accepted = await state.acceptMessageRequest(
                 conversation.id,
+                from: conversation.isDm ? conversation.peerAccountId : null,
               );
               if (accepted && popOnResult && context.mounted) {
                 Navigator.of(context).pop(true);
@@ -127,7 +128,10 @@ class MessageRequestScreen extends StatelessWidget {
       destructive: true,
     );
     if (!confirmed) return;
-    final ok = await state.blockMessageRequest(conversation.id);
+    final ok = await state.blockMessageRequest(
+      conversation.id,
+      from: conversation.isDm ? conversation.peerAccountId : null,
+    );
     if (context.mounted) _finish(context, ok);
   }
 

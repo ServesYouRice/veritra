@@ -154,6 +154,43 @@ class Conversation {
     );
   }
 
+  /// Whether this is a direct chat with [accountId], under no other name.
+  bool isDirectWith(String? accountId) =>
+      isDm && peerAccountId == accountId && title == null;
+
+  /// This conversation as the direct chat with [accountId] that the device
+  /// knows it to be, whatever the server listed it as.
+  Conversation asDirectWith(String? accountId, {String? username}) =>
+      Conversation(
+        id: id,
+        kind: 'dm',
+        retentionSeconds: retentionSeconds,
+        createdAt: createdAt,
+        lastMessageAt: lastMessageAt,
+        unreadCount: unreadCount,
+        currentRole: currentRole,
+        peerAccountId: accountId,
+        peerUsername: username,
+        createdBy: createdBy,
+        postingRestricted: postingRestricted,
+        existedOnServer: existedOnServer,
+      );
+
+  /// This conversation as the group that the device knows it to be, though
+  /// the server listed it as a direct chat.
+  Conversation asGroup() => Conversation(
+        id: id,
+        kind: 'group',
+        retentionSeconds: retentionSeconds,
+        createdAt: createdAt,
+        lastMessageAt: lastMessageAt,
+        unreadCount: unreadCount,
+        currentRole: currentRole,
+        createdBy: createdBy,
+        postingRestricted: postingRestricted,
+        existedOnServer: existedOnServer,
+      );
+
   Conversation copyWith({int? unreadCount, bool? postingRestricted}) {
     return Conversation(
       id: id,

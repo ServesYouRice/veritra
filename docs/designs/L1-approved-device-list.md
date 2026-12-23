@@ -284,6 +284,15 @@ Dart from `local_device_list_keys`, in one transaction.
 | A validly signed version n+1 that differs from the pinned n+1, in a chain from the pinned version 1 | **Conflict**: both statements are kept as proof, and the account's state becomes `conflict` |
 | A chain from a version 1 that differs from the pinned list identity | Pin stays, as for "Nothing newer" (L1-3, owner 2026-11-08): the server alone can make one up, so it never becomes a sticky conflict |
 
+**New adds wait for a good check (review 2026-12-12).** The pin keeps
+judging what it already approved (history, leaves already in a group,
+franking keys). A device is newly added only on a pin that the account's
+last check confirmed as the newest version the server showed. After an
+unavailable result, an account the server no longer shows, or a chain from
+another version 1, adds for that account wait, also during the
+one-minute retry limit, until a check succeeds. Only the newest of
+overlapping checks decides this.
+
 A fork needs a signature from a key on the pinned list, so the server alone
 cannot make one for a pinned account: it takes a stolen device or a stolen
 RK. A conflict is sticky. The user clears it only by verifying the safety

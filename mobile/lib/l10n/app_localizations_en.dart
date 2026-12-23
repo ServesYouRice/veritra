@@ -293,6 +293,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsSignOut => 'Sign out';
 
   @override
+  String get settingsSignOutThisDevice =>
+      'Only this device. Your other devices stay signed in.';
+
+  @override
   String get settingsSignOutOthers => 'Sign out other devices';
 
   @override
@@ -739,7 +743,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get welcomeHaveAccount => 'I already have an account';
 
   @override
-  String get welcomeSetUpServer => 'Set up a new server';
+  String get welcomeSetUpServer => 'Create the first owner account';
+
+  @override
+  String get welcomeSetUpServerDetail =>
+      'Your Veritra server must already be running.';
 
   @override
   String get welcomeAccountTitle => 'How do you want to sign in?';
@@ -2349,6 +2357,13 @@ class AppLocalizationsEn extends AppLocalizations {
       'A message from a device that isn\'t approved was hidden.';
 
   @override
+  String get chatHiddenWhatHappened => 'What happened?';
+
+  @override
+  String get chatHiddenWhatHappenedDetail =>
+      'We couldn\'t confirm that this message came from one of the sender\'s approved devices, so it stays hidden and can\'t be shown. Compare safety numbers with them to check their devices.';
+
+  @override
   String get chatKeyRenewalNoAdmin =>
       'No admin or moderator in this channel can renew its key; ask one to join.';
 
@@ -2366,6 +2381,17 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get chatHoldNotSetUp =>
+      'This chat isn\'t ready on this device yet, so nothing can be sent.';
+
+  @override
+  String get chatHoldFinishSetUp => 'Finish setting up';
+
+  @override
+  String get chatHoldElsewhere =>
+      'This chat was set up on another device and isn\'t ready here yet. Until it is, nothing can be sent from this device.';
+
+  @override
   String chatHoldChecking(String name) {
     return 'Checking $name\'s devices. Sending in this chat is paused until they\'re checked.';
   }
@@ -2373,6 +2399,16 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String chatHoldWaiting(String name) {
     return 'Waiting for $name to open the app and approve their devices. Sending in this chat is paused.';
+  }
+
+  @override
+  String chatHoldJoining(String name) {
+    return '$name\'s devices haven\'t joined this chat yet. Sending in this chat is paused until one does.';
+  }
+
+  @override
+  String chatHoldBehind(String name) {
+    return 'The server has an older list of $name\'s devices than this app has seen, usually after a server restore. Sending in this chat is paused until the list catches up.';
   }
 
   @override
@@ -2403,6 +2439,11 @@ class AppLocalizationsEn extends AppLocalizations {
       'Your device list changed in a way that can\'t be verified. Sending in this chat is paused.';
 
   @override
+  String chatHoldOutsider(String name) {
+    return '$name is also in this chat, which should only have you and one other person. Sending stays paused while they are in it.';
+  }
+
+  @override
   String get chatHoldCheckAgain => 'Check again';
 
   @override
@@ -2419,6 +2460,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String chatHoldTrustBody(String name) {
     return 'One of $name\'s devices, or their recovery key, signed two different versions of their device list. Ask $name to check their devices and remove any they don\'t recognise. Matching safety numbers show that you both see the same devices in this chat, but not which version is real. Trust the list only after $name confirms the devices in this chat are theirs.';
+  }
+
+  @override
+  String chatHoldTrustBodyAbsent(String name) {
+    return 'One of $name\'s devices, or their recovery key, signed two different versions of their device list, and the app can\'t tell which one is real. Ask $name to check their devices and remove any they don\'t recognise. Trust the list only after $name confirms the devices on it are theirs.';
   }
 
   @override
@@ -2492,6 +2538,23 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chatCancelReply => 'Cancel reply';
+
+  @override
+  String get chatChannelChanged =>
+      'This channel changed. Check it and send again.';
+
+  @override
+  String chatPostingIn(String channel, String community) {
+    return 'Posting in #$channel · $community';
+  }
+
+  @override
+  String chatUnsentDraft(String preview) {
+    return 'Unsent text from before: $preview';
+  }
+
+  @override
+  String get chatUnsentDraftUse => 'Use here';
 
   @override
   String get chatSendingFile => 'Sending file';
@@ -2847,11 +2910,39 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get errorConversationApprovalHeld =>
-      'Sending is paused: a device in this chat isn\'t on its owner\'s approved list, or the list couldn\'t be checked yet.';
+      'Sending in this chat is paused because of someone\'s devices. The notice in the chat says whose and why.';
+
+  @override
+  String get errorDirectChatPerson =>
+      'This app couldn\'t confirm that this chat is with the person it was shown with, so nothing was sent. Go back to your chats, check the name and open it again.';
+
+  @override
+  String get errorDirectChatNotKnown =>
+      'This device can\'t tell yet who this chat is with, so nothing was sent. Try again later.';
+
+  @override
+  String errorDirectChatSomeoneElse(String name) {
+    return 'The server answered with a chat that isn\'t with $name, so it wasn\'t opened. Nothing was changed or sent.';
+  }
+
+  @override
+  String errorDirectChatUnsure(String name) {
+    return 'This device can\'t tell yet whether that chat is with $name, so it wasn\'t opened. Try again later.';
+  }
 
   @override
   String get errorDeviceListNotApproved =>
       'That device isn\'t on its owner\'s approved list yet. It will be added once it is.';
+
+  @override
+  String errorDeviceListsUnchecked(String name) {
+    return 'Couldn\'t check $name\'s devices. Check your connection and try again.';
+  }
+
+  @override
+  String errorDeviceListBehind(String name) {
+    return 'Can\'t add $name yet. The server has an older list of their devices than this app has seen, usually after a server restore. Try again later.';
+  }
 
   @override
   String get errorDeviceListConflict =>

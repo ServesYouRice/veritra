@@ -13,6 +13,7 @@ import 'package:private_messenger/features/settings/invite_screen.dart';
 import 'package:private_messenger/l10n/l10n.dart';
 import 'package:private_messenger/storage/local_store.dart';
 import 'package:private_messenger/sync/sync_service.dart';
+import 'package:private_messenger/ui/theme.dart';
 
 import 'test_crypto_service.dart';
 
@@ -54,8 +55,11 @@ Invite _invite(String id, String code) =>
 Future<(AppState, _InviteApi)> _open(
   WidgetTester tester, {
   List<Invite> invites = const <Invite>[],
+  Size size = const Size(900, 2400),
+  double textScale = 1,
+  ThemeData? theme,
 }) async {
-  tester.view.physicalSize = const Size(900, 2400);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
   final api = _InviteApi();
@@ -78,8 +82,14 @@ Future<(AppState, _InviteApi)> _open(
   addTearDown(state.dispose);
   await tester.pumpWidget(
     MaterialApp(
+      theme: theme,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       home: InviteScreen(state: state),
     ),
   );
@@ -107,6 +117,29 @@ Future<void> _pullToRefresh(WidgetTester tester) async {
 
 void main() {
   final unreachable = englishL10n.errorUnreachable;
+
+  for (final MapEntry(key: name, value: theme) in <String, ThemeData>{
+    'light': veritraLightTheme(),
+    'dark': veritraDarkTheme(),
+  }.entries) {
+    for (final width in <double>[320, 360]) {
+      testWidgets(
+          'review 2026-12-12: the create card fits at 200% text, '
+          '$width dp, $name', (tester) async {
+        await _open(
+          tester,
+          size: Size(width, 800),
+          textScale: 2,
+          theme: theme,
+        );
+        expect(tester.takeException(), isNull);
+        expect(
+            find.text(englishL10n.inviteMaxUses.toUpperCase()), findsOneWidget);
+        expect(
+            find.text(englishL10n.inviteExpires.toUpperCase()), findsOneWidget);
+      });
+    }
+  }
 
   testWidgets('a failed revoke is shown and the invite stays', (tester) async {
     final (state, api) = await _open(

@@ -576,7 +576,15 @@ extension AppStateDeviceList on AppState {
       if (statement == null) {
         final status = await pins.refresh(account, force: true);
         final head = status.pin;
-        if (status.state != DeviceListState.ok || head == null) return;
+        // Only on a head the server just showed: a seed spent on an older
+        // one is refused. An unchecked list keeps the seed for the next
+        // device refresh ([_retryRecoveryDeviceList]).
+        if (status.state != DeviceListState.ok ||
+            head == null ||
+            !status.fresh) {
+          unawaited(_refreshOwnListState().catchError((Object _) {}));
+          return;
+        }
         final own = await crypto.currentSigningKey();
         if (head.standing(idBytes(device), own) == PinStanding.approved) {
           return;
@@ -598,14 +606,19 @@ extension AppStateDeviceList on AppState {
             for (final key in head.keys)
               DeviceListPair(key.deviceId, key.signingKey),
           ],
+          // Stored with the seed's drop: a stop before the write below
+          // must not cost the only signature.
+          keep: (signed) => {
+            _recoveryStatementSetting: _recoveryStatementValue(
+              account,
+              device,
+              signed,
+            ),
+          },
         );
         await localStore.saveSetting(
           _recoveryStatementSetting,
-          jsonEncode(<String, Object?>{
-            'account_id': account,
-            'device_id': device,
-            'statement': base64Encode(statement),
-          }),
+          _recoveryStatementValue(account, device, statement),
         );
       }
       await _sendRecoveryStatement(recovered, statement);
@@ -627,7 +640,22 @@ extension AppStateDeviceList on AppState {
     final device = current?.deviceId;
     if (current == null || account == null || device == null) return;
     final statement = await _storedRecoveryStatement(account, device);
-    if (statement == null) return;
+    if (statement == null) {
+      // A held seed that was never spent (the completion could not read
+      // the list, or stopped before signing): try it again. Without a
+      // held seed this changes nothing and Settings asks for the key.
+      await _loadRecoveredMark();
+      final pins = _deviceListPins;
+      final own =
+          _recoveredDevice ? await _listCrypto?.currentSigningKey() : null;
+      if (pins == null || own == null) return;
+      final pin = await pins.store.loadDeviceListPin(account);
+      if (pin == null ||
+          pin.standing(idBytes(device), own) != PinStanding.approved) {
+        await _postRecoveryDeviceList(current);
+      }
+      return;
+    }
     try {
       await _sendRecoveryStatement(current, statement);
     } on Object catch (err) {
@@ -692,6 +720,17 @@ extension AppStateDeviceList on AppState {
     }
     return same == 0;
   }
+
+  static String _recoveryStatementValue(
+    String account,
+    String device,
+    Uint8List statement,
+  ) =>
+      jsonEncode(<String, Object?>{
+        'account_id': account,
+        'device_id': device,
+        'statement': base64Encode(statement),
+      });
 
   Future<Uint8List?> _storedRecoveryStatement(
     String account,
@@ -851,6 +890,7 @@ extension AppStateDeviceList on AppState {
         if (head.standing(idBytes(device), own) == PinStanding.approved) {
           return; // Done already (another attempt landed).
         }
+        if (!status.fresh) throw UserFacingException(l10n.errorUnreachable);
         final frankKeys = await _ownFrankKeys(crypto, api, idBytes(device));
         final Uint8List statement;
         try {

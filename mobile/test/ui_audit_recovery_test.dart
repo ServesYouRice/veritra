@@ -721,6 +721,24 @@ void main() {
       state.dispose();
     });
 
+    testWidgets('second review: the retype step also goes Back to restore',
+        (tester) async {
+      phone(tester);
+      crypto = K0RestoringCrypto();
+      final state = signedIn()
+        ..recoveryFollowUp = RecoveryFollowUpStep.recoveryKey
+        ..recoveryListNeedsRetype = true;
+      await tester.pumpWidget(app(RecoveryFollowUpScreen(state: state)));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey<String>('follow-up-retype')),
+          findsOneWidget);
+      expect(back(), findsOneWidget);
+      await tester.tap(back());
+      await tester.pumpAndSettle();
+      expect(state.recoveryFollowUp, RecoveryFollowUpStep.restore);
+      state.dispose();
+    });
+
     testWidgets('no step Back while a new key is held', (tester) async {
       phone(tester);
       crypto = K0RestoringCrypto();

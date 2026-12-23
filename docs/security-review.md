@@ -22,8 +22,10 @@ the crypto surface since the freeze is in [`crypto.md`](crypto.md).
   MLS state, rollback counter, affected ciphertext rows, decrypted history,
   dedupe marker, and sync cursor commit atomically. Local schema v12.
 - Other readable copies, all inside the same encrypted database and nowhere
-  else: unsent composer drafts (`local_drafts`, W6; deleted in the transaction
-  that queues the message), the full-text index of message text
+  else: unsent composer drafts (`local_drafts`, W6, and one row per channel
+  of a community's shared group in `local_metadata` under
+  `composer.channel_draft.`; deleted in the transaction that queues the
+  message), the full-text index of message text
   (`local_message_search`, W10; FTS5 with secure-delete, kept equal to
   `local_messages` by triggers, so an edit, delete, expiry or wipe leaves it at
   once) and the device's copy of conversation mutes. None goes in a backup

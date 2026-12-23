@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/app_state.dart';
 import '../../core/attachments.dart';
+import '../../core/owner_only.dart';
 import '../../ui/format.dart';
 import '../../ui/motion.dart';
 import '../../ui/tokens.dart';
@@ -71,11 +72,20 @@ void useOpenedFilesScope(String? folder) {
   _openedScope = clean.isEmpty ? 'primary' : clean;
 }
 
-/// Folder in the app cache that holds files decrypted for other apps, for
-/// every slot.
+const String _openedFolderName = 'veritra-open';
+
+/// Folder in the per-user app cache that holds decrypted files (big images,
+/// voice notes, files for other apps), for every slot. Not the shared
+/// temporary directory, which can be /tmp on Linux.
 Future<Directory> _openedFilesRoot() async {
-  final cache = await getTemporaryDirectory();
-  return Directory('${cache.path}${Platform.pathSeparator}veritra-open');
+  final cache = await getApplicationCacheDirectory();
+  return Directory('${cache.path}${Platform.pathSeparator}$_openedFolderName');
+}
+
+/// Where earlier versions put decrypted copies; purged with the rest.
+Future<Directory> _legacyOpenedFilesRoot() async {
+  final temp = await getTemporaryDirectory();
+  return Directory('${temp.path}${Platform.pathSeparator}$_openedFolderName');
 }
 
 /// Folder in the app cache that holds this slot's decrypted files.
@@ -96,6 +106,20 @@ Future<void> purgeOpenedAttachments({bool thisSlotOnly = false}) async {
     if (await directory.exists()) await directory.delete(recursive: true);
   } on FileSystemException {
     // Best effort: the cache is cleared by the system.
+  } on MissingPluginException {
+    // No path provider (a test host).
+  }
+  if (thisSlotOnly) return;
+  try {
+    // Where the two folders are the same (Android, iOS, macOS) this is
+    // already done; elsewhere it clears what an older version left.
+    final legacy = await _legacyOpenedFilesRoot();
+    if (legacy.path != (await _openedFilesRoot()).path &&
+        await legacy.exists()) {
+      await legacy.delete(recursive: true);
+    }
+  } on FileSystemException {
+    // Best effort.
   } on MissingPluginException {
     // No path provider (a test host).
   }
@@ -144,6 +168,14 @@ Future<File> newOpenedCopy(Directory root, String fileName) async {
   ).join();
   final folder = Directory('${root.path}${Platform.pathSeparator}$id');
   await folder.create(recursive: true);
+  // Owner-only (0700) before any plaintext or partial file is written; a
+  // folder that cannot be made private throws, and nothing is written.
+  if (root.parent.path.split(Platform.pathSeparator).last ==
+      _openedFolderName) {
+    restrictDirectoryToOwner(root.parent);
+  }
+  restrictDirectoryToOwner(root);
+  restrictDirectoryToOwner(folder);
   return File('${folder.path}${Platform.pathSeparator}$fileName');
 }
 

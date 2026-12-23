@@ -135,6 +135,18 @@ class DeviceListResetPlan {
   final List<Uint8List> _statements;
 }
 
+/// The server's head for an account is older than this app's pin, as after
+/// a server restored from an older backup ([DeviceListPins.isBehind]).
+class _DeviceListBehind implements Exception {
+  const _DeviceListBehind();
+}
+
+/// The server does not show a pinned account's list to this account
+/// ([DeviceListPins.isNotShown]).
+class _DeviceListNotShown implements Exception {
+  const _DeviceListNotShown();
+}
+
 /// Why a conflict reset ([DeviceListPins.trustServedBranch]) changed
 /// nothing. The conflict stays as it was.
 class DeviceListResetRefused implements Exception {
@@ -146,9 +158,15 @@ class DeviceListResetRefused implements Exception {
 }
 
 class DeviceListStatus {
-  const DeviceListStatus(this.state, this.pin);
+  const DeviceListStatus(this.state, this.pin, {this.fresh = false});
   final DeviceListState state;
   final DeviceListPin? pin;
+
+  /// Whether the last check with the server verified and left [pin] as the
+  /// newest version it showed. False after a failed check, and until the next
+  /// good one: the pin still judges what it already approved, but nothing new
+  /// is added on it ([DeviceListPins.approvedKey]).
+  final bool fresh;
 }
 
 /// The longest chain fetched in one refresh, independent of the native
@@ -180,11 +198,56 @@ class DeviceListPins {
   final Map<String, DateTime> _lastFetch = <String, DateTime>{};
   final Map<String, DeviceListState> _lastState = <String, DeviceListState>{};
 
+  /// Accounts whose last check succeeded ([DeviceListStatus.fresh]). Dropped
+  /// when a check starts, so one that hangs or fails leaves the account out.
+  final Set<String> _fresh = <String>{};
+
+  /// Accounts whose newest check found the server's list older than the
+  /// pin (owner, 2026-12-21: such an account is not added to new chats
+  /// until the list catches up, and the person is told why).
+  final Set<String> _behind = <String>{};
+
+  /// Whether [accountId]'s newest check found the server's list older than
+  /// the one this app pinned.
+  bool isBehind(String accountId) => _behind.contains(accountId);
+
+  /// Accounts whose newest check got the server's 404 for a pinned list.
+  final Set<String> _notShown = <String>{};
+
+  /// Whether [accountId]'s newest check was answered "unknown or not
+  /// readable" (404): an honest server says so for every account this one
+  /// shares no conversation with. It approves nothing: the pin is not fresh,
+  /// so no device is added until a later check succeeds.
+  bool isNotShown(String accountId) => _notShown.contains(accountId);
+
+  /// Whether [accountId]'s newest check succeeded ([DeviceListStatus.fresh]).
+  bool isFresh(String accountId) => _fresh.contains(accountId);
+
+  /// Whether [accountId]'s newest check confirmed a list that names a
+  /// device, so its devices may be added now ([approvedKey]). No network.
+  Future<bool> isConfirmed(String accountId) async {
+    final status = await _stored(accountId);
+    return status.state == DeviceListState.ok &&
+        status.fresh &&
+        (status.pin?.listed.isNotEmpty ?? false);
+  }
+
+  /// Bumped by each check and [invalidate]: only the newest check of an
+  /// account may set or clear [_fresh], so an older one that lands late
+  /// counts for nothing.
+  final Map<String, int> _checks = <String, int>{};
+  int _nextCheck(String accountId) =>
+      _checks[accountId] = (_checks[accountId] ?? 0) + 1;
+
   int get _nowMs => _clock().millisecondsSinceEpoch;
 
   /// Forgets the rate limit for [accountId] (a `device_list.updated` event,
   /// or this device just published a version).
-  void invalidate(String accountId) => _lastFetch.remove(accountId);
+  void invalidate(String accountId) {
+    _lastFetch.remove(accountId);
+    _nextCheck(accountId);
+    _fresh.remove(accountId);
+  }
 
   /// Refreshes [accountId]'s pin from the server, at most once per
   /// [minRefresh] unless [force]. Never throws for anything the server
@@ -205,23 +268,41 @@ class DeviceListPins {
             ? (_lastState[accountId] ?? DeviceListState.unavailable)
             : DeviceListState.ok,
         pin,
+        fresh: _fresh.contains(accountId),
       );
     }
     _lastFetch[accountId] = now;
+    final check = _nextCheck(accountId);
+    _fresh.remove(accountId);
     final DeviceListStatus status;
     try {
       status = pin == null
           ? await _firstSight(accountId)
           : await _advance(accountId, pin);
-    } on Object {
+    } on Object catch (err) {
       // The network, a bad page or a verify failure: the server can always
-      // deny service, so this is not treated as an attack.
+      // deny service, so this is not treated as an attack. A pin is kept for
+      // what it already approved, but it is not fresh.
       final state =
           pin == null ? DeviceListState.unavailable : DeviceListState.ok;
       _lastState[accountId] = state;
+      if (_checks[accountId] == check) {
+        _fresh.remove(accountId);
+        err is _DeviceListBehind
+            ? _behind.add(accountId)
+            : _behind.remove(accountId);
+        err is _DeviceListNotShown
+            ? _notShown.add(accountId)
+            : _notShown.remove(accountId);
+      }
       return DeviceListStatus(state, pin);
     }
     _lastState[accountId] = status.state;
+    if (_checks[accountId] == check) {
+      status.fresh ? _fresh.add(accountId) : _fresh.remove(accountId);
+      _behind.remove(accountId);
+      _notShown.remove(accountId);
+    }
     return status;
   }
 
@@ -246,6 +327,7 @@ class DeviceListPins {
       }
       if (!page.more) {
         if (page.headVersion != cursor) {
+          if (page.headVersion < cursor) throw const _DeviceListBehind();
           throw const FormatException('device list head mismatch');
         }
         return out;
@@ -322,9 +404,10 @@ class DeviceListPins {
                 ? DeviceListState.conflict
                 : DeviceListState.ok,
         stored,
+        fresh: stored != null && stored.version >= pin.version,
       );
     }
-    return DeviceListStatus(DeviceListState.ok, pin);
+    return DeviceListStatus(DeviceListState.ok, pin, fresh: true);
   }
 
   /// Verifies a linked device's authenticated add without writing any pin.
@@ -505,14 +588,15 @@ class DeviceListPins {
     // pinned head itself again: a different statement there is a fork.
     final after = pin.version - 1;
     final statements = await _fetchFrom(accountId, after);
-    if (statements == null || statements.isEmpty) {
-      // A lower head, or the account vanished: nothing changes.
-      return DeviceListStatus(DeviceListState.ok, pin);
-    }
+    // A list not shown to this account, or a lower head: nothing changes,
+    // and the pin is not fresh.
+    if (statements == null) throw const _DeviceListNotShown();
+    if (statements.isEmpty) throw const _DeviceListBehind();
     if (!_same(statements.first.statement, pin.headStatement)) {
       return _maybeConflict(accountId, pin, statements.first.statement);
     }
     var next = pin;
+    var complete = true;
     for (final item in statements.skip(1)) {
       final DeviceListSummary summary;
       try {
@@ -527,13 +611,14 @@ class DeviceListPins {
         );
       } on NativeCryptoException {
         // A bad step after the pin: keep what verified so far.
+        complete = false;
         break;
       }
       next = _step(accountId, next, item.statement, checked: summary);
     }
     if (next.version == pin.version) {
       await store.touchDeviceListPin(accountId, _nowMs);
-      return DeviceListStatus(DeviceListState.ok, pin);
+      return DeviceListStatus(DeviceListState.ok, pin, fresh: complete);
     }
     if (!await store.saveDeviceListPin(next, expectedVersion: pin.version)) {
       final stored = await store.loadDeviceListPin(accountId);
@@ -542,9 +627,10 @@ class DeviceListPins {
             ? DeviceListState.conflict
             : DeviceListState.ok,
         stored ?? pin,
+        fresh: complete && stored != null && stored.version >= next.version,
       );
     }
-    return DeviceListStatus(DeviceListState.ok, next);
+    return DeviceListStatus(DeviceListState.ok, next, fresh: complete);
   }
 
   /// The server showed another statement at the pinned version. It is a
@@ -745,12 +831,15 @@ class DeviceListPins {
     return DeviceListStatus(
       pin.conflict ? DeviceListState.conflict : DeviceListState.ok,
       pin,
+      fresh: _fresh.contains(accountId),
     );
   }
 
   /// The key the pin lists now for [deviceId] of [accountId], after a
   /// refresh, or null (not approved, no list, unavailable or in conflict).
-  /// The add gate stages only with this key, never one the server sent.
+  /// The add gate stages only with this key, never one the server sent. An
+  /// older pin is not enough here: while the last check failed, the list may
+  /// have dropped the device, so the add waits for a good one.
   Future<Uint8List?> approvedKey(String accountId, String deviceId) async {
     final device = utf8.encode(deviceId);
     final status = await _refreshFor(
@@ -758,7 +847,9 @@ class DeviceListPins {
       (pin) => pin.listedKey(device) != null,
     );
     final pin = status.pin;
-    if (status.state != DeviceListState.ok || pin == null) return null;
+    if (status.state != DeviceListState.ok || !status.fresh || pin == null) {
+      return null;
+    }
     return pin.listedKey(device);
   }
 

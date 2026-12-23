@@ -341,8 +341,9 @@ headers, and arrows only on rows that open another page (U18). State facts
 moved out of `' · '`-joined subtitles and onto pills.
 
 - **Devices** open into a dedicated `LinkedDevicesScreen` rather than expanding
-  inline in Settings; **Delete account** and **Sign out** sit together in a
-  bottom `Danger zone` group (Sign out last).
+  inline in Settings; **Delete account** sits alone in a bottom `Danger
+  zone` group, and **Sign out** follows in its own group, last, with a line
+  saying it signs out only this device (review 2026-12-12).
 - **Communities** on wide desktop viewports (`>= 840dp`) open a 3-pane
   `CommunityWorkspace` (community icon rail, elevated collapsible channel
   sidebar, and live channel thread), paired with a local-only `Ctrl+K` / `Cmd+K`

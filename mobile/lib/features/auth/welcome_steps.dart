@@ -58,8 +58,16 @@ class WelcomeChoices extends StatelessWidget {
           child: TextButton(
             key: const ValueKey<String>('welcome-set-up-server'),
             onPressed: onSetUpServer,
-            child: Text(l10n.welcomeSetUpServer),
+            child: Text(l10n.welcomeSetUpServer, textAlign: TextAlign.center),
           ),
+        ),
+        // Review 2026-12-12: this creates an account; it starts no server.
+        Text(
+          l10n.welcomeSetUpServerDetail,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
         ),
       ],
     );

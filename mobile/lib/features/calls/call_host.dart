@@ -559,22 +559,26 @@ class _RoundButton extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         // A tooltip would need an Overlay, which this host's routes lack;
-        // the label is spoken through Semantics instead.
-        Semantics(
-          container: true,
-          label: label,
-          child: IconButton.filled(
-            iconSize: 28,
-            style: IconButton.styleFrom(
-              minimumSize: const Size(64, 64),
-              backgroundColor: color ??
-                  (selected ? scheme.primary : scheme.surfaceContainerHighest),
-              foregroundColor: color != null
-                  ? Colors.white
-                  : (selected ? scheme.onPrimary : scheme.onSurface),
+        // the label is spoken through Semantics instead, merged with the
+        // button so each one is a single named, tappable node.
+        MergeSemantics(
+          child: Semantics(
+            label: label,
+            child: IconButton.filled(
+              iconSize: 28,
+              style: IconButton.styleFrom(
+                minimumSize: const Size(64, 64),
+                backgroundColor: color ??
+                    (selected
+                        ? scheme.primary
+                        : scheme.surfaceContainerHighest),
+                foregroundColor: color != null
+                    ? Colors.white
+                    : (selected ? scheme.onPrimary : scheme.onSurface),
+              ),
+              onPressed: onPressed,
+              icon: Icon(icon),
             ),
-            onPressed: onPressed,
-            icon: Icon(icon),
           ),
         ),
         const SizedBox(height: BoneSpacing.xs),

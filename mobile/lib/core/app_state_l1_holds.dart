@@ -11,12 +11,28 @@ part of 'app_state.dart';
 
 /// Why a conversation is held for one account's devices, most serious last.
 enum ApprovalHoldReason {
+  /// A DM nobody has set up, as far as this device can tell: nothing can be
+  /// encrypted in it until a device does ([AppStateL1Joins.finishChatSetup]).
+  notSetUp,
+
+  /// The server says another device set this DM up; this one waits to be
+  /// added by it.
+  elsewhere,
+
+  /// The account's list is confirmed, but none of its devices is in the
+  /// group yet (no key package, or the server kept it out).
+  joining,
+
   /// The account's list could not be read or verified yet.
   checking,
 
   /// The account has no list yet (from before L1): its devices wait until
   /// it reviews them once.
   waiting,
+
+  /// The server shows an older list than this app has pinned, as after a
+  /// server restore (owner 2026-12-21): nothing is added on it.
+  behind,
 
   /// A device the list approved once and removed since is still a leaf.
   removed,
@@ -26,30 +42,38 @@ enum ApprovalHoldReason {
 
   /// A validly signed statement forked the pinned list (sticky).
   conflict,
+
+  /// A device of someone who is not one of the two people of this direct
+  /// chat is a leaf, whatever that account's list says.
+  outsider,
 }
 
 /// One account that holds a conversation, with the most serious reason
-/// among its held leaves. [own] is this device's own account.
+/// among its held leaves. [own] is this device's own account. [absent] is an
+/// account a new chat was made with that has no device in the group yet.
 class ApprovalHoldAccount {
   const ApprovalHoldAccount({
     required this.accountId,
     required this.reason,
     required this.own,
+    this.absent = false,
   });
 
   final String accountId;
   final ApprovalHoldReason reason;
   final bool own;
+  final bool absent;
 
   @override
   bool operator ==(Object other) =>
       other is ApprovalHoldAccount &&
       other.accountId == accountId &&
       other.reason == reason &&
-      other.own == own;
+      other.own == own &&
+      other.absent == absent;
 
   @override
-  int get hashCode => Object.hash(accountId, reason, own);
+  int get hashCode => Object.hash(accountId, reason, own, absent);
 }
 
 /// How long "Check again" waits before it fetches the same lists again.
@@ -83,6 +107,14 @@ extension AppStateL1Holds on AppState {
       await body();
     } on ConversationApprovalHeldException {
       unawaited(refreshApprovalHoldSummary(conversationId));
+      rethrow;
+    } on NativeCryptoException {
+      // No group to encrypt to: say so when that is why.
+      await refreshApprovalHoldSummary(conversationId);
+      if (approvalHoldAccounts(conversationId)
+          .any((hold) => hold.reason == ApprovalHoldReason.notSetUp)) {
+        throw UserFacingException(l10n.chatHoldNotSetUp);
+      }
       rethrow;
     }
   }
@@ -133,11 +165,24 @@ extension AppStateL1Holds on AppState {
       verdicts.putIfAbsent(account, () => <LeafVerdict>{}).add(leaf.verdict);
     }
     final out = <ApprovalHoldAccount>[];
+    // Who does not belong in a direct chat: anyone but its two people. While
+    // the other one is not known, everyone else when there are several.
+    final people = verdicts.isEmpty
+        ? null
+        : await _directChats?.directChatPeople(conversationId);
+    final person = _directChats?.directPerson(conversationId);
+    final fixed = _directChats?.directPersonFixed(conversationId) ?? false;
+    final others = verdicts.keys.where((id) => id != current.accountId);
+    final outsiders = people != null && (fixed || others.length > 1)
+        ? others.where((id) => !fixed || id != person).toSet()
+        : const <String>{};
     for (final entry in verdicts.entries) {
       final account = entry.key;
       final pin = await localStore.loadDeviceListPin(account);
       final ApprovalHoldReason reason;
-      if (pin != null && pin.conflict) {
+      if (outsiders.contains(account)) {
+        reason = ApprovalHoldReason.outsider;
+      } else if (pin != null && pin.conflict) {
         reason = ApprovalHoldReason.conflict;
       } else if (entry.value.contains(LeafVerdict.unapproved)) {
         reason = ApprovalHoldReason.unapproved;
@@ -155,6 +200,45 @@ extension AppStateL1Holds on AppState {
         own: account == current.accountId,
       ));
     }
+    // A chat made here that still waits for someone it was made with.
+    final waiting = await _newConversations?.waitingAccounts(conversationId) ??
+        const <String>{};
+    final elsewhere = waiting.isNotEmpty &&
+        ((await _newConversations?.unfinishedNewConversation(conversationId))
+                ?.elsewhere ??
+            false);
+    for (final account in waiting) {
+      if (verdicts.containsKey(account)) continue;
+      final pin = await localStore.loadDeviceListPin(account);
+      out.add(ApprovalHoldAccount(
+        accountId: account,
+        reason: pin != null && pin.conflict
+            ? ApprovalHoldReason.conflict
+            : elsewhere
+                ? ApprovalHoldReason.elsewhere
+                : pins.isBehind(account)
+                    ? ApprovalHoldReason.behind
+                    : await pins.isConfirmed(account)
+                        ? ApprovalHoldReason.joining
+                        : pin == null &&
+                                pins.lastState(account) == DeviceListState.empty
+                            ? ApprovalHoldReason.waiting
+                            : ApprovalHoldReason.checking,
+        own: false,
+        absent: true,
+      ));
+    }
+    // A DM nobody set up holds itself: there is nothing to encrypt with.
+    final peer = out.isEmpty ? _repairPeer(conversationId) : null;
+    if (peer != null &&
+        (await _newConversations?.neverSetUp(conversationId) ?? false)) {
+      out.add(ApprovalHoldAccount(
+        accountId: peer,
+        reason: ApprovalHoldReason.notSetUp,
+        own: false,
+        absent: true,
+      ));
+    }
     out.sort((a, b) {
       final byReason = b.reason.index.compareTo(a.reason.index);
       return byReason != 0 ? byReason : a.accountId.compareTo(b.accountId);
@@ -162,13 +246,15 @@ extension AppStateL1Holds on AppState {
     return out;
   }
 
-  /// Refreshes the shown holds of every held conversation and of every one
-  /// shown before (a hold that cleared). Called at the end of a sync pass.
+  /// Refreshes the shown holds of every held conversation, of every one
+  /// shown before (a hold that cleared) and of the open one. Called at the
+  /// end of a sync pass.
   Future<void> _refreshApprovalHoldSummaries() async {
     if (_deviceListPins == null) return;
     final ids = <String>{
       ...await localStore.loadHeldConversations(),
       ..._l1Holds.shown.keys,
+      if (selectedConversationId case final String open) open,
     };
     for (final id in ids) {
       await refreshApprovalHoldSummary(id);
@@ -179,7 +265,9 @@ extension AppStateL1Holds on AppState {
   /// [conversationId] past the usual one-minute limit (at most every few
   /// seconds) and judges the group again. A list that now approves or
   /// removes a leaf, or an MLS removal already applied, releases the hold;
-  /// nothing else does.
+  /// nothing else does. For an account a new chat still waits for, a list
+  /// that is confirmed now gets its devices added; the hold ends once one of
+  /// them is in the group.
   Future<void> recheckApprovalHold(String conversationId) async {
     final pins = _deviceListPins;
     final crypto = _listCrypto;
@@ -191,7 +279,11 @@ extension AppStateL1Holds on AppState {
       final last = _l1Holds.lastRecheck[conversationId];
       if (last == null || now.difference(last) >= _l1RecheckSpacing) {
         _l1Holds.lastRecheck[conversationId] = now;
+        final waiting =
+            await _newConversations?.waitingAccounts(conversationId) ??
+                const <String>{};
         final accounts = <String>{
+          ...waiting,
           for (final leaf in await localStore.loadApprovalLeaves(
             conversationId,
           ))
@@ -205,10 +297,17 @@ extension AppStateL1Holds on AppState {
             // Unreadable: the judgment below keeps it "checking".
           }
         }
+        await _finishNewConversationSetup(conversationId);
         try {
           await crypto.refreshApprovalHold(conversationId);
         } on Object {
           // Judged again before the next send.
+        }
+        for (final account in waiting) {
+          if (await pins.isConfirmed(account)) {
+            _requestWaitingJoins(<String>[conversationId]);
+            break;
+          }
         }
       }
       await refreshApprovalHoldSummary(conversationId);
@@ -216,6 +315,26 @@ extension AppStateL1Holds on AppState {
       _l1Holds.rechecking.remove(conversationId);
       notifyListeners();
     }
+  }
+
+  /// Sets up the group of a conversation this device made and stopped before
+  /// it had one, with everyone it was made with. Does nothing for any other.
+  Future<void> _finishNewConversationSetup(String conversationId) async {
+    final record = _newConversations;
+    if (await record?.unfinishedNewConversation(conversationId) == null) return;
+    await _runScoped(Ops.send, () async {
+      final conversation =
+          conversations.where((item) => item.id == conversationId).firstOrNull;
+      // Read again in the queue: another try may have finished it.
+      final unfinished =
+          await record?.unfinishedNewConversation(conversationId);
+      if (conversation == null || unfinished == null) return;
+      await _setUpNewConversation(
+        conversation,
+        unfinished.accounts,
+        dm: unfinished.dm,
+      );
+    });
   }
 
   /// Step one of resetting [accountId]'s sticky list conflict: reads and
@@ -266,6 +385,13 @@ extension AppStateL1Holds on AppState {
         // Judged again before the next send.
       }
     }
+    _requestWaitingJoins(<String>[
+      for (final entry in _l1Holds.shown.entries)
+        if (entry.value.any(
+          (hold) => hold.absent && hold.accountId == plan.accountId,
+        ))
+          entry.key,
+    ]);
     await _refreshApprovalHoldSummaries();
     return true;
   }

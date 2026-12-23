@@ -7,6 +7,8 @@ import 'api_client.dart';
 import '../crypto/crypto_service.dart'
     show
         ConversationApprovalHeldException,
+        ConversationNotNewException,
+        DirectChatPersonException,
         CryptoRecordLimitExceeded,
         CryptoStateFormatUnsupported,
         DeviceListNotApprovedException;
@@ -102,6 +104,14 @@ String describeError(
   }
   if (error is ConversationApprovalHeldException) {
     return strings.errorConversationApprovalHeld;
+  }
+  if (error is DirectChatPersonException) {
+    return error.unsure
+        ? strings.errorDirectChatNotKnown
+        : strings.errorDirectChatPerson;
+  }
+  if (error is ConversationNotNewException) {
+    return strings.errorUnexpectedResponse;
   }
   if (error is DeviceListNotApprovedException) {
     return strings.errorDeviceListNotApproved;

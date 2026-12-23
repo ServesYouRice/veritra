@@ -38,6 +38,7 @@ class _PeopleState extends AppState {
 
   int starts = 0;
   Completer<Conversation?>? pending;
+  Map<String, String> names = const <String, String>{};
 
   @override
   Future<List<MetadataSearchResult>> searchMetadata(String query) async =>
@@ -52,9 +53,11 @@ class _PeopleState extends AppState {
     String? communityId,
     String? channelId,
     List<String> memberAccountIds = const <String>[],
+    Map<String, String> memberNames = const <String, String>{},
     int? retentionSeconds,
   }) {
     starts++;
+    names = memberNames;
     return (pending = Completer<Conversation?>()).future;
   }
 }
@@ -110,6 +113,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ChatScreen), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('check N4: the start is told the name the row shows', (
+    tester,
+  ) async {
+    final state = await _openSearch(tester);
+    await tester.tap(find.text('Samuel'));
+    await tester.pump();
+    expect(state.names, {'acct_sam': 'Samuel'});
+    state.pending!.complete(null);
+    await tester.pumpAndSettle();
   });
 
   testWidgets('the row works again after a failed start', (tester) async {

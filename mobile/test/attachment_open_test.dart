@@ -106,6 +106,90 @@ void main() {
     expect(await opened.exists(), isFalse);
   });
 
+  group('the decrypted-copy cache', () {
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    late Directory cache;
+    late Directory temp;
+    final sep = Platform.pathSeparator;
+
+    setUp(() {
+      cache = Directory.systemTemp.createTempSync('open_cache');
+      temp = Directory.systemTemp.createTempSync('open_temp');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'getApplicationCacheDirectory':
+            return cache.path;
+          case 'getTemporaryDirectory':
+            return temp.path;
+        }
+        return null;
+      });
+    });
+
+    tearDown(() {
+      useOpenedFilesScope(null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+      cache.deleteSync(recursive: true);
+      temp.deleteSync(recursive: true);
+    });
+
+    test('is in the per-user cache, one folder per account slot', () async {
+      useOpenedFilesScope('alice');
+      final alice = await newOpenedCopy(await openedFilesDirectory(), 'a.jpg');
+      useOpenedFilesScope('bob');
+      final bob = await newOpenedCopy(await openedFilesDirectory(), 'a.jpg');
+      expect(alice.path, startsWith('${cache.path}${sep}veritra-open${sep}'));
+      expect(alice.path, isNot(startsWith(temp.path)));
+      expect(alice.parent.parent.path, isNot(bob.parent.parent.path));
+    });
+
+    test(
+      'its folders are private to their owner before anything is written',
+      () async {
+        // As a permissive umask or an older version left them.
+        final parent = Directory('${cache.path}${sep}veritra-open');
+        final slot = Directory('${parent.path}${sep}primary')
+          ..createSync(recursive: true);
+        for (final path in <String>[parent.path, slot.path]) {
+          expect(
+              (await Process.run('chmod', <String>['777', path])).exitCode, 0);
+        }
+        final copy = await newOpenedCopy(await openedFilesDirectory(), 'a.m4a');
+        expect(await copy.exists(), isFalse);
+        for (final directory in <Directory>[parent, slot, copy.parent]) {
+          expect(
+            directory.statSync().mode & 0x1ff,
+            0x1c0,
+            reason: '${directory.path} is 0700',
+          );
+        }
+      },
+      skip: Platform.isLinux || Platform.isMacOS ? false : 'POSIX modes',
+    );
+
+    test('a slot purge keeps other slots where both folders are one', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (_) async => cache.path);
+      useOpenedFilesScope('alice');
+      final alice = await newOpenedCopy(await openedFilesDirectory(), 'a.jpg');
+      useOpenedFilesScope('bob');
+      await newOpenedCopy(await openedFilesDirectory(), 'b.jpg');
+      await purgeOpenedAttachments(thisSlotOnly: true);
+      expect(alice.parent.existsSync(), isTrue);
+    });
+
+    test('the startup purge also clears copies an older version left',
+        () async {
+      final legacy = Directory('${temp.path}${sep}veritra-open${sep}primary')
+        ..createSync(recursive: true);
+      File('${legacy.path}${sep}left.jpg').writeAsStringSync('x');
+      await purgeOpenedAttachments();
+      expect(Directory('${temp.path}${sep}veritra-open').existsSync(), isFalse);
+    });
+  });
+
   group('a big file for another app', () {
     Future<void> gone(File copy) async {
       for (var i = 0; i < 100 && copy.parent.existsSync(); i++) {

@@ -53,6 +53,33 @@ void main() {
     expect(state.owners, <String>['owner/setup-token']);
   });
 
+  testWidgets(
+      'review 2026-12-12: the first-run choice names the owner account and '
+      'says the server must already run', (tester) async {
+    final state = _FreshInstanceState();
+    addTearDown(state.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: veritraLightTheme(),
+        home: ConnectScreen(state: state),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final choice = find.byKey(const ValueKey<String>('welcome-set-up-server'));
+    expect(
+      find.descendant(
+        of: choice,
+        matching: find.text('Create the first owner account'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Set up a new server'), findsNothing);
+    expect(
+      find.text('Your Veritra server must already be running.'),
+      findsOneWidget,
+    );
+  });
+
   group('submission', () {
     const one = 'https://one.example.org';
     const two = 'https://two.example.org';

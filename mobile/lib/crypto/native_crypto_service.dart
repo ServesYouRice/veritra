@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:io' show Directory, File, FileMode, Platform;
 import 'dart:math';
 import 'dart:typed_data';
@@ -88,6 +89,8 @@ class NativeCryptoService
         SealedSendingCryptoService,
         SealedReportCryptoService,
         ApprovedDeviceDiscoveryCryptoService,
+        NewConversationCryptoService,
+        DirectChatCryptoService,
         OwnDeviceAlertCryptoService,
         DeviceSigningKeyCryptoService,
         EnrollmentPromotionCryptoService,
@@ -769,6 +772,13 @@ class NativeCryptoService
   /// not cached (it would hold the rows from before that write).
   final Map<String, int> _verdictWrites = <String, int>{};
 
+  /// Another identity, or a state read again: what was kept in memory about
+  /// the groups is read again too.
+  void _forgetJudgments() {
+    _verdictCache.clear();
+    _directPeople.clear();
+  }
+
   Future<void> _warmVerdicts(String conversationId) async {
     final writes = _verdictWrites[conversationId] ?? 0;
     try {
@@ -803,6 +813,7 @@ class NativeCryptoService
   Future<void> _saveApprovalLeaves(ApprovalLeafChange change) async {
     await localStore.saveApprovalLeaves(change);
     _rememberVerdicts(change);
+    await _learnDirectChat(change.conversationId, leaves: change.leaves);
   }
 
   /// The rollback counter of the state [_device] holds in memory.
@@ -885,7 +896,7 @@ class NativeCryptoService
           reservation.deviceId,
         );
         _device = device;
-        _verdictCache.clear();
+        _forgetJudgments();
         // The fresh device holds no stored state yet (C-b5dfd921d890).
         _deviceCounter = null;
         _accountId = reservation.accountId;
@@ -1237,6 +1248,7 @@ class NativeCryptoService
     required DeviceListBody body,
     required List<DeviceListPair> history,
     Uint8List? entropy,
+    Map<String, String> Function(Uint8List statement)? keep,
   }) =>
       _serial(() async {
         final previous = await _requiredState();
@@ -1247,12 +1259,14 @@ class NativeCryptoService
             history: history,
             entropy: entropy,
           );
-          // A held seed was dropped by the signing: store that at once.
+          // A held seed was dropped by the signing: store that at once,
+          // together with what [keep] needs to post the signature later.
           if (entropy == null) {
             await localStore.commitLocalMlsState(
               expectedCounter: previous.counter,
               expectedCursor: await localStore.loadSyncCursor(),
               state: _sealNext(previous),
+              c7Settings: keep?.call(statement) ?? const <String, String>{},
             );
           }
           return statement;
@@ -1566,6 +1580,31 @@ class NativeCryptoService
         ),
       );
     }
+    // A direct chat has two people. Anyone else's device is not approved in
+    // it, whatever their list says, whoever added it. While this device does
+    // not know which of several others is the right one, none of them is.
+    final direct = await _directChat(conversationId, leaves: rows);
+    if (direct != null && direct.direct) {
+      final known = direct.checked ||
+          direct.asked ||
+          (await _othersInGroup(conversationId)).length == 1;
+      for (var i = 0; i < rows.length; i++) {
+        final account = utf8.decode(rows[i].accountId, allowMalformed: true);
+        if (rows[i].verdict != LeafVerdict.approved ||
+            account == _accountId ||
+            (known && account == direct.person)) {
+          continue;
+        }
+        rows[i] = ApprovalLeaf(
+          conversationId: conversationId,
+          accountId: rows[i].accountId,
+          deviceId: rows[i].deviceId,
+          signingKey: rows[i].signingKey,
+          verdict: LeafVerdict.unapproved,
+          updatedAt: now,
+        );
+      }
+    }
     // L2-5: a leaf of this device's own account that its own list does not
     // approve (never listed, listed after its removal, or a twin of this
     // device with another key) is reported to the group.
@@ -1593,20 +1632,688 @@ class NativeCryptoService
     return {...members, if (_accountId != null) _accountId!};
   }
 
+  // Who a direct chat is with ([DirectChatCryptoService]).
+
+  /// The setting holding the other person of a direct chat.
+  static String directPersonSetting(String conversationId) =>
+      'l1.direct_person.$conversationId';
+
+  /// What is stored, as far as it was read; null for a conversation nothing
+  /// is stored about.
+  final Map<String, _DirectChat?> _directPeople = <String, _DirectChat?>{};
+
+  @override
+  bool? knownDirect(String conversationId) =>
+      _directPeople[conversationId]?.direct;
+
+  @override
+  String? directPerson(String conversationId) =>
+      _directPeople[conversationId]?.person;
+
+  @override
+  bool directPersonChecked(String conversationId) =>
+      _directPeople[conversationId]?.checked ?? false;
+
+  @override
+  bool directPersonFixed(String conversationId) =>
+      directPersonChecked(conversationId) ||
+      (_directPeople[conversationId]?.asked ?? false);
+
+  Future<_DirectChat?> _storedDirectChat(String conversationId) async {
+    if (_directPeople.containsKey(conversationId)) {
+      return _directPeople[conversationId];
+    }
+    final raw = await localStore.loadSetting(
+      directPersonSetting(conversationId),
+    );
+    final value = raw == null || raw.isEmpty
+        ? null
+        : jsonDecode(raw) as Map<String, Object?>;
+    return _directPeople[conversationId] =
+        value == null || value['account'] != _accountId
+            ? null
+            : (
+                direct: value['direct'] == true,
+                person: value['person'] as String?,
+                asked: value['asked'] == true,
+                checked: value['checked'] == true,
+              );
+  }
+
+  String _directChatRecord(_DirectChat chat) => jsonEncode(<String, Object?>{
+        'account': _accountId,
+        'direct': chat.direct,
+        if (chat.person != null) 'person': chat.person,
+        'asked': chat.asked,
+        'checked': chat.checked,
+      });
+
+  Future<void> _saveDirectChat(String conversationId, _DirectChat chat) async {
+    await localStore.saveSetting(
+      directPersonSetting(conversationId),
+      _directChatRecord(chat),
+    );
+    _directPeople[conversationId] = chat;
+    final Object? authority = _authority;
+    if (authority is DirectChatSource) {
+      authority.directPersonLearned(conversationId);
+    }
+  }
+
+  /// What [conversationId] is, judged now; null when nothing says so.
+  ///
+  /// Whether it is a direct chat at all, in this order: one whose person is
+  /// checked or was asked for stays one; a role record says no, for good (no
+  /// group gains one later); what is stored; what the server called it first
+  /// ([listed], or a private channel's group), which it cannot change
+  /// afterwards.
+  ///
+  /// With whom: who is stored as checked or asked for; the one other account
+  /// in its group; the first name the server listed. They are checked when
+  /// this device made the chat with them ([_bindDirectPerson]), or once an
+  /// approved device of theirs is the only other one in it.
+  ///
+  /// [leaves] are the group's judged leaves, the stored ones when not given.
+  Future<_DirectChat?> _directChat(
+    String conversationId, {
+    Iterable<ApprovalLeaf>? leaves,
+    ListedChat? listed,
+  }) async {
+    final stored = await _storedDirectChat(conversationId);
+    if (stored != null && stored.checked) return stored;
+    final asked = stored?.asked ?? false;
+    if (!asked) {
+      // Which group is a private channel's is the server's word too, so it is
+      // asked only while nothing is known.
+      if (governanceOf(conversationId) != null ||
+          (stored == null && await _isPrivateChannelGroup(conversationId))) {
+        return _noDirectChat;
+      }
+      if (stored != null && !stored.direct) return stored;
+      if (stored == null) {
+        if (listed == null &&
+            _authority?.conversationKind(conversationId) != 'dm') {
+          return null;
+        }
+        if (!(listed?.direct ?? true)) return _noDirectChat;
+      }
+    }
+    final others = await _othersInGroup(conversationId);
+    final first = stored?.person ?? listed?.person;
+    final person = others.length == 1 && !asked
+        ? others.single
+        : first == _accountId
+            ? null
+            : first;
+    return (
+      direct: true,
+      person: person,
+      asked: asked,
+      checked: person != null &&
+          others.length == 1 &&
+          others.single == person &&
+          (leaves ?? await localStore.loadApprovalLeaves(conversationId)).any(
+            (leaf) =>
+                leaf.verdict == LeafVerdict.approved &&
+                _sameBytes(leaf.accountId, idBytes(person)) &&
+                _inGroup(conversationId, leaf),
+          ),
+    );
+  }
+
+  /// Every other account with a device in [conversationId]'s group, approved
+  /// or not.
+  Future<Set<String>> _othersInGroup(String conversationId) async => <String>{
+        if (await _hasGroup(conversationId))
+          for (final leaf in _requiredDevice().groupMembers(conversationId))
+            utf8.decode(leaf.accountId, allowMalformed: true),
+      }..remove(_accountId);
+
+  bool _inGroup(String conversationId, ApprovalLeaf row) =>
+      _requiredDevice().groupMembers(conversationId).any(
+            (leaf) =>
+                row.sameLeaf(leaf.accountId, leaf.deviceId) &&
+                _sameBytes(row.signingKey, leaf.signingKey),
+          );
+
+  /// Keeps what [_directChat] says. Not atomic with the group's state: what a
+  /// crash loses is worked out again before the group next changes or is
+  /// used.
+  Future<void> _learnDirectChat(
+    String conversationId, {
+    Iterable<ApprovalLeaf>? leaves,
+    ListedChat? listed,
+  }) async {
+    final stored = await _storedDirectChat(conversationId);
+    final now = await _directChat(
+      conversationId,
+      leaves: leaves,
+      listed: listed,
+    );
+    if (now == null || now == stored) return;
+    // Of a group nobody ever took for a direct chat nothing is kept until
+    // the app lists it.
+    if (stored == null && listed == null && !now.direct) return;
+    await _saveDirectChat(conversationId, now);
+  }
+
+  @override
+  Future<void> learnDirectChats(Iterable<ListedChat> listed) =>
+      _serial(() async {
+        if (_accountId == null) return;
+        for (final chat in listed) {
+          // One chat that cannot be read leaves every other one its person.
+          try {
+            final stored = await _storedDirectChat(chat.id);
+            if (stored != null && (!stored.direct || stored.checked)) continue;
+            if (_device == null) continue;
+            await _learnDirectChat(chat.id, listed: chat);
+          } on Object catch (err) {
+            developer.log(
+              'direct_chat_not_read ${err.runtimeType}',
+              name: 'veritra.l1',
+            );
+          }
+        }
+      });
+
+  @override
+  Future<DirectChatMatch> claimDirectChat(
+    String conversationId,
+    String accountId, {
+    String? listed,
+  }) =>
+      _serial(() async {
+        // The app lists it as something else.
+        final kind = _authority?.conversationKind(conversationId);
+        if (kind != null && kind != 'dm') return DirectChatMatch.someoneElse;
+        final chat = await _directChat(
+          conversationId,
+          listed: (id: conversationId, direct: true, person: listed),
+        );
+        if (chat == null ||
+            !chat.direct ||
+            (chat.person != null && chat.person != accountId)) {
+          return DirectChatMatch.someoneElse;
+        }
+        if (!chat.checked) {
+          // Everyone in the group counts here, approved or not.
+          final others = await _othersInGroup(conversationId);
+          if (others.any((other) => other != accountId)) {
+            return DirectChatMatch.someoneElse;
+          }
+          // In use before, or made by another device of this account, and
+          // nobody else is in it: this device cannot tell whose it is.
+          if (others.isEmpty && await _everSetUp(conversationId)) {
+            return DirectChatMatch.unsure;
+          }
+        }
+        final claimed = _askedFor(accountId, checked: chat.checked);
+        if (claimed != await _storedDirectChat(conversationId)) {
+          await _saveDirectChat(conversationId, claimed);
+        }
+        return DirectChatMatch.theirs;
+      });
+
+  /// What is left to know about a direct chat this device was still making
+  /// when it joined another device's group of it: whom it was asked for, but
+  /// no longer that the group is with them. Null when nothing changes.
+  Future<_DirectChat?> _madeElsewhere(String conversationId) async {
+    final made = await _newConversation(conversationId);
+    final stored = await _storedDirectChat(conversationId);
+    final person = stored?.person;
+    return made == null || !made.dm || person == null || !stored!.checked
+        ? null
+        : _askedFor(person, checked: false);
+  }
+
+  /// This device makes the group of [conversationId] for [accountId], so it
+  /// is with them; refused when the chat is with someone else.
+  Future<DirectChatMatch> _bindDirectPerson(
+    String conversationId,
+    String accountId,
+  ) async {
+    final stored = await _storedDirectChat(conversationId);
+    if (stored != null &&
+        (!stored.direct ||
+            (stored.person != null && stored.person != accountId))) {
+      return DirectChatMatch.someoneElse;
+    }
+    if (stored == null || !stored.checked) {
+      await _saveDirectChat(
+        conversationId,
+        _askedFor(accountId, checked: true),
+      );
+    }
+    return DirectChatMatch.theirs;
+  }
+
+  @override
+  Future<Set<String>?> directChatPeople(String conversationId) =>
+      _serial(() => _directChatPeople(conversationId));
+
+  Future<Set<String>?> _directChatPeople(String conversationId) async {
+    await _learnDirectChat(conversationId);
+    final chat = await _directChat(conversationId);
+    if (chat == null || !chat.direct) return null;
+    // A name this device is not sure of adds nobody.
+    return <String>{
+      _requiredAccount(),
+      if (chat.checked && chat.person != null) chat.person!,
+    };
+  }
+
+  /// A direct chat this device makes now, of which nothing says yet who it is
+  /// with, is with the one other person whose devices it is made with.
+  Future<void> _learnMadeWith(
+    String conversationId,
+    List<DeviceKeyPackage> packages,
+  ) async {
+    final others = {for (final package in packages) package.accountId}
+      ..remove(_accountId);
+    if (others.length != 1) return;
+    final chat = await _directChat(conversationId);
+    if (chat != null && chat.direct && chat.person == null) {
+      await _bindDirectPerson(conversationId, others.single);
+    }
+  }
+
+  /// [adds] without the devices of anyone who is not one of the two people of
+  /// a direct chat. Every other conversation keeps them all.
+  Future<List<({DeviceKeyPackage package, Uint8List signingKey})>>
+      _directChatAdds(
+    String conversationId,
+    List<({DeviceKeyPackage package, Uint8List signingKey})> adds,
+  ) async {
+    if (adds.isEmpty) return adds;
+    final people = await _directChatPeople(conversationId);
+    if (people == null) return adds;
+    return [
+      for (final add in adds)
+        if (people.contains(add.package.accountId)) add,
+    ];
+  }
+
+  /// Refuses to encrypt to a direct chat that the app shows with anyone but
+  /// the person it is with, or whose person is not known.
+  Future<void> _requireShownPerson(String conversationId) async {
+    final Object? authority = _authority;
+    // Without a group there is nothing to encrypt with anyway.
+    if (authority is! DirectChatSource || !await _hasGroup(conversationId)) {
+      return;
+    }
+    final person = directPerson(conversationId);
+    final shown = authority.shownDirectPerson(conversationId);
+    final direct = person != null ||
+        shown != null ||
+        _authority?.conversationKind(conversationId) == 'dm';
+    if (authority.nameOutOfDate(conversationId) || person != shown) {
+      throw DirectChatPersonException(conversationId);
+    }
+    if (direct && !directPersonChecked(conversationId)) {
+      throw DirectChatPersonException(conversationId, unsure: true);
+    }
+  }
+
   /// Whether [conversationId] is held for an unapproved, removed or
   /// undecided leaf (the approval hold, D94). A group never judged (from
   /// before L1, or whose rows a crash lost) is judged now; all leaves are
   /// judged again, so a list that now removes or approves them, or a
   /// commit that removed them, releases the hold from local evidence only.
+  /// Held as well: a conversation this device made that still waits for an
+  /// account it was made with ([waitingAccounts]).
   @override
   Future<bool> refreshApprovalHold(String conversationId) =>
       _serial(() => _refreshApprovalHold(conversationId));
 
   Future<bool> _refreshApprovalHold(String conversationId) async {
-    if (!await _hasGroup(conversationId)) return false;
+    if (!await _hasGroup(conversationId)) {
+      return (await _waitingAccounts(conversationId, null)).isNotEmpty;
+    }
     final change = await _judgeGroup(conversationId);
     await _saveApprovalLeaves(change);
-    return change.leaves.any((row) => row.verdict != LeafVerdict.approved);
+    final waiting = await _waitingAccounts(conversationId, change.leaves);
+    return waiting.isNotEmpty ||
+        change.leaves.any((row) => row.verdict != LeafVerdict.approved);
+  }
+
+  /// The setting holding what this device still owes a conversation it made
+  /// ([NewConversationCryptoService], [_NewConversation]); empty once nothing
+  /// is owed.
+  static String newConversationSetting(String conversationId) =>
+      'l1.new_conversation.$conversationId';
+
+  /// Set for good when this device drops a conversation's group, so a DM it
+  /// was once in never looks like one nobody set up ([neverSetUp]).
+  static String droppedGroupSetting(String conversationId) =>
+      'l1.dropped_group.$conversationId';
+
+  Future<_NewConversation?> _newConversation(String conversationId) async {
+    final raw = await localStore.loadSetting(
+      newConversationSetting(conversationId),
+    );
+    if (raw == null || raw.isEmpty) return null;
+    final value = jsonDecode(raw) as Map<String, Object?>;
+    if (value['account'] != _accountId || value['device'] != _deviceId) {
+      return null;
+    }
+    return _NewConversation.fromJson(value);
+  }
+
+  Future<void> _saveNewConversation(
+    String conversationId,
+    _NewConversation made,
+  ) =>
+      localStore.saveSetting(
+        newConversationSetting(conversationId),
+        _newConversationRecord(made),
+      );
+
+  String _newConversationRecord(_NewConversation made) => made.isSettled
+      ? ''
+      : jsonEncode(<String, Object?>{
+          'account': _accountId,
+          'device': _deviceId,
+          ...made.toJson(),
+        });
+
+  @override
+  Future<void> beginNewConversation(
+    String conversationId,
+    Set<String> accountIds, {
+    required bool dm,
+  }) =>
+      _serial(() async {
+        if (dm && accountIds.length == 1) {
+          if (await _bindDirectPerson(conversationId, accountIds.single) !=
+              DirectChatMatch.theirs) {
+            throw StateError('this direct chat is with someone else');
+          }
+        } else if (!dm) {
+          final stored = await _storedDirectChat(conversationId);
+          if ((stored?.direct ?? false) ||
+              (await _newConversation(conversationId) == null &&
+                  await _everSetUp(conversationId))) {
+            throw ConversationNotNewException(conversationId);
+          }
+          if (stored != _noDirectChat) {
+            await _saveDirectChat(conversationId, _noDirectChat);
+          }
+        }
+        await _saveNewConversation(
+          conversationId,
+          _NewConversation(accounts: accountIds, dm: dm, settingUp: true),
+        );
+      });
+
+  @override
+  Future<bool> everSetUp(String conversationId) =>
+      _serial(() => _everSetUp(conversationId));
+
+  // Cheapest first: almost every chat stops at its group.
+  Future<bool> _everSetUp(String conversationId) async =>
+      await _hasGroup(conversationId) ||
+      await _newConversation(conversationId) != null ||
+      (await localStore.loadApprovalLeaves(conversationId)).isNotEmpty ||
+      ((await localStore.loadSetting(droppedGroupSetting(conversationId))) ??
+              '')
+          .isNotEmpty ||
+      (await localStore.loadNewestMessages(conversationId, limit: 1))
+          .isNotEmpty ||
+      await localStore.loadConversationPause(conversationId) != null;
+
+  @override
+  Future<bool> neverSetUp(String conversationId) =>
+      _serial(() => _neverSetUp(conversationId));
+
+  // A group that is stored but failed to load is not a missing one.
+  Future<bool> _neverSetUp(String conversationId) async =>
+      !await _everSetUp(conversationId) &&
+      await _groupGone(await _requiredState(), conversationId);
+
+  @override
+  Future<bool> beginRepair(String conversationId, String accountId) =>
+      _serial(() async {
+        if (!await _neverSetUp(conversationId) ||
+            await _bindDirectPerson(conversationId, accountId) !=
+                DirectChatMatch.theirs) {
+          return false;
+        }
+        await _saveNewConversation(
+          conversationId,
+          _NewConversation(
+            accounts: <String>{accountId},
+            dm: true,
+            settingUp: true,
+          ),
+        );
+        return true;
+      });
+
+  @override
+  Future<void> newConversationElsewhere(String conversationId) =>
+      _serial(() async {
+        final made = await _newConversation(conversationId);
+        if (made == null ||
+            !made.settingUp ||
+            await _hasGroup(conversationId)) {
+          return;
+        }
+        await _saveNewConversation(
+          conversationId,
+          _NewConversation(
+            accounts: made.accounts,
+            dm: made.dm,
+            settingUp: true,
+            elsewhere: true,
+          ),
+        );
+      });
+
+  /// The record of [conversationId] while its group here is a half set-up: a
+  /// DM this device made or repaired, still at the group's first epoch and
+  /// with no leaf but this device's. Nobody else was ever in that group, and
+  /// nothing was encrypted in it (the hold waits for the peer), so giving it
+  /// up for another device's loses nothing. Null for every other group.
+  Future<_NewConversation?> _halfSetUp(String conversationId) async {
+    final made = await _newConversation(conversationId);
+    if (made == null || !made.dm || made.accounts.isEmpty) return null;
+    final device = _requiredDevice();
+    try {
+      return device.groupEpoch(conversationId).epoch == 0 &&
+              device.groupMembers(conversationId).length == 1
+          ? made
+          : null;
+    } on NativeCryptoException {
+      return null;
+    }
+  }
+
+  /// Whether the group just joined, judged as [joined], may be the one
+  /// another device set up for the same DM with [accounts]: someone else is
+  /// in it, and nobody but those accounts and this one.
+  bool _isSameDirectChat(ApprovalLeafChange joined, Set<String> accounts) {
+    final people = [
+      for (final account in <String>{...accounts, _requiredAccount()})
+        idBytes(account),
+    ];
+    return joined.leaves.length > 1 &&
+        joined.leaves.every(
+          (leaf) =>
+              people.any((account) => _sameBytes(account, leaf.accountId)),
+        );
+  }
+
+  @override
+  Future<bool> abandonNewConversation(
+    PendingMlsMessage item, {
+    required bool added,
+  }) =>
+      _serial(() async {
+        await _requireNotPaused(item.conversationId);
+        // First, so the group judged below is the stored one.
+        await _requiredState();
+        if (!await _isQueuedBundle(item)) return false;
+        final made = await _halfSetUp(item.conversationId);
+        if (made == null) return false;
+        final welcome = added ? made.welcome : null;
+        if (welcome != null) {
+          try {
+            await _giveUpHalf(item, made, added: added, welcome: welcome);
+            return true;
+          } on NativeCryptoException {
+            // It cannot be opened after all: only the group goes.
+          }
+        }
+        await _giveUpHalf(item, made, added: added);
+        return true;
+      });
+
+  /// Drops the half set-up [made] of [item] and settles [item], in one step,
+  /// so a crash cannot leave the chat without both its group and the way to
+  /// one. With [welcome] (one kept by [_processMlsMessage]) the same step
+  /// joins the other device's group instead, under the usual hold.
+  Future<void> _giveUpHalf(
+    PendingMlsMessage item,
+    _NewConversation made, {
+    required bool added,
+    List<int>? welcome,
+  }) async {
+    final conversationId = item.conversationId;
+    final previous = await _requiredState();
+    // The verdict on this device's own leaf, in a group that is gone.
+    var approval = ApprovalLeafChange(
+      conversationId: conversationId,
+      leaves: const [],
+      replaceAll: true,
+    );
+    var c7Settings = const <String, String?>{};
+    _DirectChat? direct;
+    try {
+      final device = _requiredDevice()..deleteGroup(conversationId);
+      if (welcome != null) {
+        direct = await _madeElsewhere(conversationId);
+        device.joinGroup(conversationId, welcome);
+        approval = await _judgeGroup(conversationId, welcome: true);
+        c7Settings = await _c7Welcome(
+          conversationId,
+          device.groupEpoch(conversationId).epoch,
+        );
+      }
+      await localStore.commitLocalMlsState(
+        expectedCounter: previous.counter,
+        expectedCursor: await localStore.loadSyncCursor(),
+        state: _sealNext(previous),
+        resolvedMlsOutboxKey: item.idempotencyKey,
+        c7Settings: <String, String?>{
+          ...c7Settings,
+          if (direct != null)
+            directPersonSetting(conversationId): _directChatRecord(direct),
+          newConversationSetting(conversationId): _newConversationRecord(
+            _NewConversation(
+              accounts: made.accounts,
+              dm: true,
+              settingUp: welcome == null,
+              elsewhere: true,
+              added: added,
+            ),
+          ),
+        },
+      );
+    } catch (_) {
+      await _restorePrevious(previous);
+      rethrow;
+    }
+    if (direct != null) _directPeople[conversationId] = direct;
+    // A crash before this leaves a joined group unjudged, which is judged
+    // before anything is sent ([refreshApprovalHold]).
+    await _saveApprovalLeaves(approval);
+  }
+
+  @override
+  Future<UnfinishedConversation?> unfinishedNewConversation(
+    String conversationId,
+  ) =>
+      _serial(() async {
+        final made = await _newConversation(conversationId);
+        if (made == null ||
+            !made.settingUp ||
+            await _hasGroup(conversationId)) {
+          return null;
+        }
+        return (
+          accounts: made.accounts,
+          dm: made.dm,
+          elsewhere: made.elsewhere,
+          added: made.added,
+        );
+      });
+
+  @override
+  Future<void> finishNewConversation(
+    String conversationId, {
+    required Set<String> waitFor,
+  }) =>
+      _serial(() async {
+        final made = await _newConversation(conversationId);
+        if (made == null || !await _hasGroup(conversationId)) return;
+        await _saveNewConversation(
+          conversationId,
+          _NewConversation(
+            accounts: made.accounts.intersection(waitFor),
+            dm: made.dm,
+            settingUp: false,
+            welcome: made.welcome,
+          ),
+        );
+      });
+
+  @override
+  Future<Set<String>> waitingAccounts(String conversationId) => _serial(
+        () async => _waitingAccounts(
+          conversationId,
+          await _hasGroup(conversationId)
+              ? await localStore.loadApprovalLeaves(conversationId)
+              : null,
+        ),
+      );
+
+  /// The recorded accounts with no approved leaf among [leaves] (null while
+  /// there is no group). One that has one is dropped from the record for
+  /// good: the usual rules cover it from then on. So is the note that the
+  /// group is still to be set up once there is one: a group lost later is
+  /// never made again here. A group no longer waits for someone its member
+  /// list leaves out. A DM always has its peer, so there nothing the server
+  /// says releases the hold, also not calling the DM a group.
+  Future<Set<String>> _waitingAccounts(
+    String conversationId,
+    List<ApprovalLeaf>? leaves,
+  ) async {
+    final made = await _newConversation(conversationId);
+    if (made == null) return const <String>{};
+    final joined = <String>{
+      for (final row in leaves ?? const <ApprovalLeaf>[])
+        if (row.verdict == LeafVerdict.approved)
+          utf8.decode(row.accountId, allowMalformed: true),
+    };
+    final waiting = made.accounts.difference(joined);
+    final settingUp = made.settingUp && leaves == null;
+    if (waiting.length != made.accounts.length || settingUp != made.settingUp) {
+      await _saveNewConversation(
+        conversationId,
+        _NewConversation(
+          accounts: waiting,
+          dm: made.dm,
+          settingUp: settingUp,
+          elsewhere: made.elsewhere,
+          added: made.added,
+          welcome: made.welcome,
+        ),
+      );
+    }
+    if (made.dm) return waiting;
+    final members = _participantsOf(conversationId);
+    return members == null ? waiting : waiting.intersection(members);
   }
 
   Future<bool> _hasGroup(String conversationId) async {
@@ -1623,6 +2330,7 @@ class NativeCryptoService
     if (await _refreshApprovalHold(conversationId)) {
       throw ConversationApprovalHeldException(conversationId);
     }
+    await _requireShownPerson(conversationId);
   }
 
   /// What the sender leaf of a received message was judged (D94). A group
@@ -1726,7 +2434,7 @@ class NativeCryptoService
         _device?.close();
         _closeCallGroups();
         _device = restored.device;
-        _verdictCache.clear();
+        _forgetJudgments();
         _deviceCounter = null;
         _accountId = accountId;
         _deviceId = deviceId;
@@ -1740,7 +2448,7 @@ class NativeCryptoService
         _device?.close();
         _closeCallGroups();
         _device = null;
-        _verdictCache.clear();
+        _forgetJudgments();
         _deviceCounter = null;
         final first = _firstState;
         if (first != null) {
@@ -1813,10 +2521,10 @@ class NativeCryptoService
           _device?.close();
           _closeCallGroups();
           _device = null;
-          _verdictCache.clear();
+          _forgetJudgments();
           final restored = await _openStored(accountId, deviceId, stored);
           _device = restored.device;
-          _verdictCache.clear();
+          _forgetJudgments();
           _deviceCounter = restored.counter;
         }
         _adoptNoticeOrigin(origin, accountId, deviceId);
@@ -1873,7 +2581,7 @@ class NativeCryptoService
           _device?.close();
           _closeCallGroups();
           _device = null;
-          _verdictCache.clear();
+          _forgetJudgments();
           _deviceCounter = null;
           first.stateKey.fillRange(0, first.stateKey.length, 0);
           _firstState = null;
@@ -1884,7 +2592,7 @@ class NativeCryptoService
           }
           final restored = await _openStored(accountId, deviceId, stored);
           _device = restored.device;
-          _verdictCache.clear();
+          _forgetJudgments();
           _deviceCounter = restored.counter;
         }
         _adoptNoticeOrigin(origin, accountId, deviceId);
@@ -1943,7 +2651,7 @@ class NativeCryptoService
           _device?.close();
           _closeCallGroups();
           _device = restored.device;
-          _verdictCache.clear();
+          _forgetJudgments();
           _deviceCounter = restored.counter;
           _adoptNoticeOrigin(origin, accountId, deviceId);
           _accountId = accountId;
@@ -1995,9 +2703,13 @@ class NativeCryptoService
   ) =>
       _gateAdds(claimedPackages).then(
         (gated) => _serial(() async {
+          await _learnMadeWith(conversationId, claimedPackages);
           // C3: a private channel's group starts with its creator's own
           // devices; the members its admin picks join by later commits.
-          final approved = await _privateChannelAdds(conversationId, gated);
+          final approved = await _directChatAdds(
+            conversationId,
+            await _privateChannelAdds(conversationId, gated),
+          );
           final previous = await _requiredState();
           try {
             final device = _requiredDevice();
@@ -2070,9 +2782,14 @@ class NativeCryptoService
           if (picked.isEmpty && removes.isEmpty) {
             throw PrivateChannelAddRefusedException(conversationId);
           }
+          // Only the two people are ever in a direct chat.
+          final invited = await _directChatAdds(conversationId, picked);
+          if (invited.isEmpty && removes.isEmpty) {
+            throw DirectChatAddRefusedException(conversationId);
+          }
           // C5: never an account the group's record bans (every member's
           // app would refuse the commit); it stays pending on the server.
-          final allowed = _unbannedAdds(conversationId, picked);
+          final allowed = _unbannedAdds(conversationId, invited);
           if (allowed.isEmpty && removes.isEmpty) {
             throw BannedAddRefusedException(conversationId);
           }
@@ -2346,6 +3063,12 @@ class NativeCryptoService
         final previous = await _requiredState();
         final bool deleted;
         try {
+          // Before the group goes: a crash in between only keeps a chat
+          // that still has its group from being set up again.
+          await localStore.saveSetting(
+            droppedGroupSetting(conversationId),
+            '1',
+          );
           deleted = _requiredDevice().deleteGroup(conversationId);
           if (deleted) await _commitLocalMutation(previous);
         } catch (_) {
@@ -2360,6 +3083,11 @@ class NativeCryptoService
             await localStore.removePendingMlsMessage(queued.idempotencyKey);
           }
         }
+        // A conversation this device left is never set up again.
+        await localStore.saveSetting(
+          newConversationSetting(conversationId),
+          '',
+        );
         return deleted;
       });
 
@@ -3136,6 +3864,11 @@ class NativeCryptoService
             !await _mayReplay(message.conversationId, message.syncEventId)) {
           throw StateError('unrecorded MLS message is behind the sync cursor');
         }
+        // Whom a direct chat is with is settled before a commit can change
+        // who is in its group.
+        if (message.kind == 'commit') {
+          await _learnDirectChat(message.conversationId);
+        }
         try {
           checkCanCommit?.call();
           if (message.senderDeviceId == _deviceId) {
@@ -3238,10 +3971,29 @@ class NativeCryptoService
           GovernanceObservationChange? commitObservation;
           var commitSettings = const <String, String?>{};
           var c7Settings = const <String, String?>{};
+          String? givenUpBundle;
+          ApprovalLeafChange? joined;
           switch (message.kind) {
             case 'welcome':
               if (message.recipientDeviceId != _deviceId) {
                 throw StateError('MLS Welcome recipient mismatch');
+              }
+              // Two devices set this DM up at once and the other one's came
+              // first: this device's half, which nobody else is in, makes way
+              // ([abandonNewConversation] when the refusal arrives first).
+              // Joined or not, this is one step: whatever fails below
+              // restores the group. The hold for the peer stays.
+              final half = await _halfSetUp(message.conversationId);
+              if (half != null) {
+                givenUpBundle = (await localStore.pendingMlsMessages())
+                    .where(
+                      (item) =>
+                          item.kind == MlsCommitBundle.kind &&
+                          item.conversationId == message.conversationId,
+                    )
+                    .firstOrNull
+                    ?.idempotencyKey;
+                device.deleteGroup(message.conversationId);
               }
               try {
                 device.joinGroup(message.conversationId, message.payload);
@@ -3288,11 +4040,70 @@ class NativeCryptoService
                     senderApproved: false,
                   );
                 }
+                if (half != null) {
+                  // Until its first commit is answered this device cannot
+                  // tell whether its own group was taken and the contact is
+                  // already in it, so only a group with nobody but approved
+                  // devices of the two people replaces it: one the server
+                  // made up would cost this device the chat.
+                  final alerted =
+                      _ownAlertsDue.contains(message.conversationId);
+                  final judged = await _judgeGroup(
+                    message.conversationId,
+                    welcome: true,
+                  );
+                  final same = _isSameDirectChat(judged, half.accounts);
+                  if (same &&
+                      judged.leaves.every(
+                        (leaf) => leaf.verdict == LeafVerdict.approved,
+                      )) {
+                    joined = judged;
+                  } else {
+                    // Said of a group this device does not join now.
+                    if (!alerted) _ownAlertsDue.remove(message.conversationId);
+                    final keep = same && record == null;
+                    await _restorePrevious(previous);
+                    // Nothing is given up, and sync moves on. An honest
+                    // device of the two people can still be one this device
+                    // has not seen approved yet (linked a moment ago), so
+                    // that Welcome is kept: once the server says the other
+                    // group came first, it is joined under the hold
+                    // ([abandonNewConversation]).
+                    await localStore.commitMlsTransition(
+                      MlsStateTransition(
+                        checkCanCommit: checkCanCommit,
+                        messageId: marker,
+                        conversationId: message.conversationId,
+                        expectedCounter: previous.counter,
+                        expectedCursor: previousCursor,
+                        state: _sealNext(previous),
+                        cursor: message.syncEventId,
+                        c7Settings: <String, String?>{
+                          if (keep)
+                            newConversationSetting(message.conversationId):
+                                _newConversationRecord(
+                              _NewConversation(
+                                accounts: half.accounts,
+                                dm: half.dm,
+                                settingUp: half.settingUp,
+                                elsewhere: half.elsewhere,
+                                added: half.added,
+                                welcome: message.payload,
+                              ),
+                            ),
+                        },
+                      ),
+                    );
+                    return;
+                  }
+                }
               } on NativeCryptoException catch (error) {
                 if (error.kind !=
                     NativeCryptoError.welcomeKeyPackageUnavailable) {
                   rethrow;
                 }
+                // Nothing to join, so nothing is given up for it.
+                if (half != null) await _restorePrevious(previous);
                 // The Welcome is for a key package this device no longer
                 // holds, or one that expired (D74). Nothing was consumed
                 // and nothing can be: sync moves on, and the chat says to
@@ -3380,10 +4191,11 @@ class NativeCryptoService
           // merged group unjudged. A group this device left has no leaves.
           final ApprovalLeafChange approval;
           if (await _hasGroup(message.conversationId)) {
-            approval = await _judgeGroup(
-              message.conversationId,
-              welcome: message.kind == 'welcome',
-            );
+            approval = joined ??
+                await _judgeGroup(
+                  message.conversationId,
+                  welcome: message.kind == 'welcome',
+                );
           } else {
             approval = ApprovalLeafChange(
               conversationId: message.conversationId,
@@ -3398,6 +4210,9 @@ class NativeCryptoService
                   device.groupEpoch(message.conversationId).epoch,
                 )
               : null;
+          final direct = message.kind == 'welcome'
+              ? await _madeElsewhere(message.conversationId)
+              : null;
           checkCanCommit?.call();
           final next = _sealNext(previous);
           await localStore.commitMlsTransition(
@@ -3409,6 +4224,7 @@ class NativeCryptoService
               expectedCursor: previousCursor,
               state: next,
               cursor: message.syncEventId,
+              resolvedMlsOutboxKey: givenUpBundle,
               approvalLeaves: approval,
               infoRemovalEpoch: infoRemovalEpoch,
               governanceObservation: commitObservation,
@@ -3417,10 +4233,23 @@ class NativeCryptoService
                 ...c7Settings,
                 ...?welcomeC7,
                 ...commitSettings,
+                if (direct != null)
+                  directPersonSetting(message.conversationId):
+                      _directChatRecord(direct),
               },
             ),
           );
+          if (direct != null) _directPeople[message.conversationId] = direct;
           _rememberVerdicts(approval);
+          try {
+            await _learnDirectChat(
+              message.conversationId,
+              leaves: approval.leaves,
+            );
+          } on Object {
+            // The message is applied and stored; this is worked out again
+            // before the group next changes or is used.
+          }
         } catch (_) {
           await _restorePrevious(previous);
           rethrow;
@@ -6387,7 +7216,7 @@ class NativeCryptoService
         _device?.close();
         _closeCallGroups();
         _device = null;
-        _verdictCache.clear();
+        _forgetJudgments();
         _deviceCounter = null;
         _firstState = null;
         _accountId = null;
@@ -6409,6 +7238,84 @@ CryptoRecordLimitExceeded recordLimitFromNative(
 List<int> _randomBytes(int length) {
   final random = Random.secure();
   return List<int>.generate(length, (_) => random.nextInt(256));
+}
+
+/// Whether a conversation is a direct chat, and with whom. [asked] when the
+/// person here chose them, so it is with them or with nobody. [checked] when
+/// this device is sure of it ([DirectChatCryptoService]). With neither they
+/// are only a name to show.
+typedef _DirectChat = ({
+  bool direct,
+  String? person,
+  bool asked,
+  bool checked,
+});
+
+const _DirectChat _noDirectChat = (
+  direct: false,
+  person: null,
+  asked: false,
+  checked: false,
+);
+
+_DirectChat _askedFor(String person, {required bool checked}) =>
+    (direct: true, person: person, asked: true, checked: checked);
+
+/// What this device still owes a conversation it made. Kept for the device
+/// that made it: a relinked one owes nothing.
+class _NewConversation {
+  const _NewConversation({
+    required this.accounts,
+    required this.dm,
+    required this.settingUp,
+    this.elsewhere = false,
+    this.added = false,
+    this.welcome,
+  });
+
+  factory _NewConversation.fromJson(Map<String, Object?> value) =>
+      _NewConversation(
+        accounts: {...(value['accounts']! as List<Object?>).cast<String>()},
+        dm: value['dm'] == true,
+        settingUp: value['setting_up'] == true,
+        elsewhere: value['elsewhere'] == true,
+        added: value['added'] == true,
+        welcome: switch (value['welcome']) {
+          final String payload => base64Decode(payload),
+          _ => null,
+        },
+      );
+
+  /// The accounts it waits for.
+  final Set<String> accounts;
+
+  /// Whether it was asked for as a DM.
+  final bool dm;
+
+  /// Whether its group is still to be set up.
+  final bool settingUp;
+
+  /// Whether the server said that another device set it up, and that it added
+  /// this one. Only while there is no group here: joining one ends both.
+  final bool elsewhere;
+  final bool added;
+
+  /// The Welcome to another device's group of the same DM, kept while this
+  /// device's own set-up is unanswered. Encrypted to this device's key
+  /// package; gone once nothing is owed.
+  final List<int>? welcome;
+
+  bool get isSettled => !settingUp && accounts.isEmpty;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'accounts': accounts.toList(),
+        'dm': dm,
+        'setting_up': settingUp,
+        if (settingUp && elsewhere) 'elsewhere': true,
+        if (settingUp && elsewhere && added) 'added': true,
+        if (welcome case final List<int> payload)
+          'welcome': base64Encode(payload),
+      };
 }
 
 /// Native refused the downloaded ciphertext itself: its digest, header or a

@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart' show listEquals, visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../core/composer_drafts.dart' show draftKeyFor, isChannelDraftKey;
 import '../core/models.dart';
 import '../core/server_origin.dart' show canonicalizeServerOrigin;
 import '../crypto/message_format.dart' show pinLimitPerChat;
@@ -1169,6 +1170,15 @@ abstract class LocalStore {
 
   /// Decrypted history for one conversation, oldest first (D23).
   Future<List<LocalMessage>> loadMessages(String conversationId);
+
+  /// Up to [limit] unexpired rows of one conversation, newest first (by
+  /// creation time, then key ascending), after skipping [offset]. For a
+  /// chat-list preview, which needs only the newest row it may quote.
+  Future<List<LocalMessage>> loadNewestMessages(
+    String conversationId, {
+    required int limit,
+    int offset = 0,
+  });
 
   /// One decrypted row by its key, or null.
   Future<LocalMessage?> loadMessage(String key);
@@ -2573,11 +2583,14 @@ class MemoryLocalStore implements LocalStore {
     }
     _setCryptoState(transition.state);
     final sentText = transition.draftText;
-    final draft = _drafts[transition.envelope.conversationId];
-    if (sentText != null &&
-        draft != null &&
-        draft.text.trim() == sentText.trim()) {
-      _drafts.remove(transition.envelope.conversationId);
+    final sentFrom = transition.envelope.conversationId;
+    // The draft it was sent from: the channel's, for a post to a channel.
+    final sentKey = draftKeyFor(
+      sentFrom,
+      sentChannelOf(transition.messageEffects, sentFrom),
+    );
+    if (sentText != null && _drafts[sentKey]?.text.trim() == sentText.trim()) {
+      _drafts.remove(sentKey);
     }
     if (transition.replacesSealedEntry) {
       final index = _outbox.indexWhere((item) => item.idempotencyKey == key);
@@ -3234,6 +3247,20 @@ class MemoryLocalStore implements LocalStore {
       _history.messages(conversationId);
 
   @override
+  Future<List<LocalMessage>> loadNewestMessages(
+    String conversationId, {
+    required int limit,
+    int offset = 0,
+  }) async {
+    final rows = _history.messages(conversationId)
+      ..sort((a, b) {
+        final byTime = b.createdAt.compareTo(a.createdAt);
+        return byTime != 0 ? byTime : a.key.compareTo(b.key);
+      });
+    return rows.skip(offset).take(limit).toList();
+  }
+
+  @override
   Future<LocalMessage?> loadMessage(String key) async => _history.message(key);
 
   @override
@@ -3775,6 +3802,8 @@ class _MemoryMessageHistory {
           senderAccountId: item.senderAccountId,
           createdAt: item.createdAt,
           snippet: snippetFor(item.body!, terms),
+          expiresAt: item.expiresAt,
+          channelId: item.channelId,
         ),
     ];
   }
@@ -5049,26 +5078,40 @@ class SecureLocalStore implements LocalStore {
       );
 
   @override
-  Future<Map<String, StoredDraft>> loadDrafts() async => {
-        for (final row in await (await _database()).readDrafts())
-          row.conversationId: StoredDraft(text: row.body, replyTo: row.replyTo),
-      };
+  Future<Map<String, StoredDraft>> loadDrafts() async {
+    final database = await _database();
+    return {
+      for (final row in await database.readDrafts())
+        row.conversationId: StoredDraft(text: row.body, replyTo: row.replyTo),
+      for (final entry in (await database.readChannelDrafts()).entries)
+        entry.key: StoredDraft(
+          text: entry.value.text,
+          replyTo: entry.value.replyTo,
+        ),
+    };
+  }
 
+  /// A channel's draft ([isChannelDraftKey]) goes in the metadata table, so
+  /// the drafts table keeps one row per conversation, as before.
   @override
   Future<void> saveDraft(
     String conversationId,
     String text, {
     String? replyTo,
   }) async =>
-      (await _database()).saveDraft(
-        conversationId: conversationId,
-        body: text,
-        replyTo: replyTo,
-      );
+      isChannelDraftKey(conversationId)
+          ? (await _database()).saveChannelDraft(conversationId, text, replyTo)
+          : (await _database()).saveDraft(
+              conversationId: conversationId,
+              body: text,
+              replyTo: replyTo,
+            );
 
   @override
   Future<void> deleteDraft(String conversationId) async =>
-      (await _database()).deleteDraft(conversationId);
+      isChannelDraftKey(conversationId)
+          ? (await _database()).deleteChannelDraft(conversationId)
+          : (await _database()).deleteDraft(conversationId);
 
   @override
   Future<Map<String, DateTime?>> loadConversationMutes() async => {
@@ -5108,6 +5151,18 @@ class SecureLocalStore implements LocalStore {
   @override
   Future<List<LocalMessage>> loadMessages(String conversationId) async =>
       (await _database()).readMessages(conversationId);
+
+  @override
+  Future<List<LocalMessage>> loadNewestMessages(
+    String conversationId, {
+    required int limit,
+    int offset = 0,
+  }) async =>
+      (await _database()).readNewestMessages(
+        conversationId,
+        limit: limit,
+        offset: offset,
+      );
 
   @override
   Future<LocalMessage?> loadMessage(String key) async =>

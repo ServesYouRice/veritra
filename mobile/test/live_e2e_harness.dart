@@ -6,6 +6,7 @@ import 'package:private_messenger/core/app_state.dart';
 import 'package:private_messenger/core/client_config.dart';
 import 'package:private_messenger/core/transport_policy.dart';
 import 'package:private_messenger/crypto/attachment_crypto.dart';
+import 'package:private_messenger/crypto/mls_commit_bundle.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:private_messenger/crypto/native_crypto_service.dart';
 import 'package:private_messenger/storage/encrypted_database.dart';
@@ -134,6 +135,36 @@ class LiveServer {
       );
 }
 
+/// The real client; [LiveClient.beforeCommit] runs before each commit it
+/// sends, so a run can make several devices send theirs at the same moment.
+class _LiveApi extends ApiClient {
+  _LiveApi(this.owner, String url)
+      : super(baseUrl: url, transport: TransportPolicy.demo);
+
+  final LiveClient owner;
+
+  @override
+  Future<int> sendMlsCommitBundle(
+    String token,
+    String conversationId, {
+    required String idempotencyKey,
+    required MlsCommitBundle bundle,
+  }) async {
+    await owner.beforeCommit?.call(conversationId);
+    try {
+      return await super.sendMlsCommitBundle(
+        token,
+        conversationId,
+        idempotencyKey: idempotencyKey,
+        bundle: bundle,
+      );
+    } on ApiException catch (err) {
+      owner.refusedCommits.add((conversationId, err.serverCode));
+      rethrow;
+    }
+  }
+}
+
 class LiveClient {
   LiveClient(this.bindings, this.baseUrl, {MemoryLocalStore? store})
       : store = store ?? MemoryLocalStore() {
@@ -141,8 +172,7 @@ class LiveClient {
       'veritra-live-e2e-attachments-',
     );
     state = AppState(
-      apiClientFactory: (url) =>
-          ApiClient(baseUrl: url, transport: TransportPolicy.demo),
+      apiClientFactory: (url) => _LiveApi(this, url),
       cryptoService: NativeCryptoService(
         bindings: bindings,
         localStore: this.store,
@@ -168,6 +198,12 @@ class LiveClient {
 
   final NativeCryptoBindings bindings;
   final String baseUrl;
+
+  /// Awaited before this client sends a commit of a conversation.
+  Future<void> Function(String conversationId)? beforeCommit;
+
+  /// The commits the server refused this client: conversation, error code.
+  final List<(String, String?)> refusedCommits = <(String, String?)>[];
 
   /// Survives [restart]: the app's data on disk.
   final MemoryLocalStore store;

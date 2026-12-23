@@ -69,11 +69,99 @@ class _SearchScreenState extends State<SearchScreen> {
   bool searched = false;
   int _generation = 0;
 
+  // Results show message text, so Search holds the screen guard itself,
+  // whatever is open behind it.
+  @override
+  void initState() {
+    super.initState();
+    widget.state.enterChatView();
+    widget.state.addListener(_historyMayHaveChanged);
+  }
+
+  @override
+  void didUpdateWidget(SearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.state, widget.state)) {
+      oldWidget.state.leaveChatView();
+      oldWidget.state.removeListener(_historyMayHaveChanged);
+      widget.state.enterChatView();
+      widget.state.addListener(_historyMayHaveChanged);
+    }
+  }
+
   @override
   void dispose() {
+    widget.state.leaveChatView();
+    widget.state.removeListener(_historyMayHaveChanged);
     _debounce?.cancel();
+    _expiry?.cancel();
     query.dispose();
     super.dispose();
+  }
+
+  /// The account the shown message hits belong to.
+  String? _hitsAccount;
+
+  /// Fires when the next shown hit expires.
+  Timer? _expiry;
+
+  /// A delete, edit, hide, expiry or account change may have changed what
+  /// the shown hits may say, so they are asked for again; also while Search
+  /// is behind an open chat. Hits from another account go at once.
+  void _historyMayHaveChanged() {
+    // The session ended (sign-out, or the server's 401): nothing of it stays
+    // on screen, nothing is searched again, and Search closes.
+    if (widget.state.session == null) {
+      _generation++;
+      _debounce?.cancel();
+      _expiry?.cancel();
+      if (messageHits.isNotEmpty || results.isNotEmpty || searched) {
+        setState(() {
+          messageHits = <MessageSearchHit>[];
+          results = <MetadataSearchResult>[];
+          searched = false;
+        });
+      }
+      final route = ModalRoute.of(context);
+      if (route != null && route.isActive && !route.isFirst) {
+        Navigator.of(context).removeRoute(route);
+      }
+      return;
+    }
+    if (mode != _SearchMode.messages || !searched) return;
+    if (widget.state.session?.accountId != _hitsAccount) {
+      _generation++;
+      setState(() => messageHits = <MessageSearchHit>[]);
+    }
+    if (_refreshQueued) return;
+    _refreshQueued = true;
+    scheduleMicrotask(() {
+      _refreshQueued = false;
+      if (mounted && mode == _SearchMode.messages && searched) {
+        unawaited(_search(query.text));
+      }
+    });
+  }
+
+  bool _refreshQueued = false;
+
+  /// [hits] without those past their expiry, and a timer for the next one.
+  List<MessageSearchHit> _unexpired(List<MessageSearchHit> hits) {
+    _expiry?.cancel();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final live = hits
+        .where((hit) => hit.expiresAt == null || hit.expiresAt! > now)
+        .toList(growable: false);
+    final next = live
+        .map((hit) => hit.expiresAt)
+        .whereType<int>()
+        .fold<int?>(null, (a, b) => a == null || b < a ? b : a);
+    if (next != null) {
+      _expiry = Timer(Duration(milliseconds: next - now), () {
+        if (mounted) setState(() => messageHits = _unexpired(messageHits));
+      });
+    }
+    return live;
   }
 
   void _onChanged(String value) {
@@ -147,6 +235,8 @@ class _SearchScreenState extends State<SearchScreen> {
       return;
     }
     if (mode == _SearchMode.messages) {
+      // No session, no search of its database.
+      if (widget.state.session == null) return;
       try {
         // "This chat" is asked of the store, before its result limit.
         final hits = await widget.state.searchMessages(
@@ -155,7 +245,8 @@ class _SearchScreenState extends State<SearchScreen> {
         );
         if (!mounted || generation != _generation) return;
         setState(() {
-          messageHits = hits;
+          messageHits = _unexpired(hits);
+          _hitsAccount = widget.state.session?.accountId;
           searched = true;
         });
       } catch (_) {
@@ -486,9 +577,60 @@ class _SearchScreenState extends State<SearchScreen> {
     return TextSpan(style: style, children: spans);
   }
 
-  void _openMessage(MessageSearchHit hit) {
+  /// Set while a result is being opened, so a double tap opens one chat.
+  bool _opening = false;
+
+  Future<void> _openMessage(MessageSearchHit hit) async {
+    if (_opening) return;
+    _opening = true;
+    try {
+      await _openMessageOnce(hit);
+    } finally {
+      _opening = false;
+    }
+  }
+
+  Future<void> _openMessageOnce(MessageSearchHit hit) async {
+    // The message may have gone since the list was drawn.
+    final row = await widget.state.localStore.loadMessage(hit.key);
+    if (!mounted) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (row == null ||
+        row.deletedAt != null ||
+        row.hiddenAt != null ||
+        (row.expiresAt != null && row.expiresAt! <= now)) {
+      unawaited(_search(query.text));
+      return;
+    }
+    // A shared group shows one channel: the one the message was posted in,
+    // while it is still an open or announcement channel of that group.
+    final conversation = widget.state.conversations
+        .where((item) => item.id == hit.conversationId)
+        .firstOrNull;
+    final channel = conversation?.communityId == null
+        ? null
+        : widget.state.channelsByCommunity[conversation!.communityId]
+            ?.where(
+              (item) =>
+                  item.id == hit.channelId &&
+                  item.conversationId == hit.conversationId &&
+                  item.isRouted &&
+                  item.kind != 'private',
+            )
+            .firstOrNull;
+    // The channel shown before is shown again when that chat closes, so a
+    // chat open underneath goes back to its own channel, files and draft.
+    final previous = widget.state.selectedChannelFor(hit.conversationId);
+    final selected = conversation != null &&
+            conversation.isCommunityShared &&
+            channel != null
+        ? channel.id
+        : null;
+    if (selected != null) {
+      widget.state.selectChannel(hit.conversationId, selected);
+    }
     widget.state.selectAndPrepare(hit.conversationId);
-    Navigator.of(context).push(
+    final closed = Navigator.of(context).push(
       sharedAxisRoute<void>(
         (_) => ChatScreen(
           state: widget.state,
@@ -497,6 +639,15 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
       ),
     );
+    // Waiting here also keeps a second tap from opening another chat.
+    await closed;
+    final state = widget.state;
+    if (selected != null &&
+        previous != selected &&
+        state.session != null &&
+        state.selectedChannelFor(hit.conversationId) == selected) {
+      state.selectChannel(hit.conversationId, previous);
+    }
   }
 
   Widget _peopleResults(BuildContext context) {
@@ -604,6 +755,7 @@ class _SearchScreenState extends State<SearchScreen> {
           final conversation = await widget.state.startConversation(
             kind: 'dm',
             memberAccountIds: <String>[result.id],
+            memberNames: <String, String>{result.id: result.label},
           );
           if (!mounted) return;
           if (conversation == null) {

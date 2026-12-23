@@ -188,11 +188,15 @@ abstract interface class DeviceListCryptoService implements DeviceListVerifier {
   Future<void> holdRecoveryListSeed(Uint8List entropy);
 
   /// Signs change 4 from the held seed, or from [entropy] when given.
+  /// [keep] names settings, made from the signed statement, that are stored
+  /// in the same write that drops a held seed, so a stop in between never
+  /// loses both the seed and the signature.
   Future<Uint8List> signRecoveryDeviceList({
     required List<int> prev,
     required DeviceListBody body,
     required List<DeviceListPair> history,
     Uint8List? entropy,
+    Map<String, String> Function(Uint8List statement)? keep,
   });
 
   /// Drops a held recovery list seed. Returns whether one was held.
@@ -230,6 +234,188 @@ abstract interface class ApprovedDeviceDiscoveryCryptoService {
     Iterable<String> accountIds, {
     Set<String> excluding = const <String>{},
   });
+}
+
+/// A conversation this device made and has not set up: the accounts it was
+/// made with, whether it was asked for as a DM, whether the server answered
+/// that another device set it up, and whether it said that device added this
+/// one, so that its Welcome is all there is to wait for.
+typedef UnfinishedConversation = ({
+  Set<String> accounts,
+  bool dm,
+  bool elsewhere,
+  bool added,
+});
+
+/// What this device still owes a conversation it made. The server creates a
+/// conversation before its MLS group exists, so a stop in between leaves a
+/// conversation only this device can set up. And an account it was made with
+/// may have no device that can be added yet: what is sent then, that person
+/// could never read, so the conversation is held until one of its devices
+/// is in the group. Kept apart from [MlsConversationCryptoService] so a
+/// service that cannot store it is simply never asked.
+abstract interface class NewConversationCryptoService {
+  /// Records durably, before the group is made, that this device made
+  /// [conversationId] with [accountIds] and sets its group up now. Until
+  /// [finishNewConversation] it waits for every one of them. [dm] is what
+  /// the person asked for, never what the server calls it. Throws
+  /// [ConversationNotNewException] for a group that would be a direct chat or
+  /// anything else this device was in before.
+  Future<void> beginNewConversation(
+    String conversationId,
+    Set<String> accountIds, {
+    required bool dm,
+  });
+
+  /// Whether something here shows that [conversationId] was set up before:
+  /// the evidence [neverSetUp] looks for. A new conversation has none, so one
+  /// the server calls new is not set up again when it has.
+  Future<bool> everSetUp(String conversationId);
+
+  /// Whether nothing here shows that [conversationId] was ever set up: this
+  /// device holds no group for it and never did, has no message of it, no
+  /// invitation it could not open, no pause and no record of making it. Local
+  /// evidence only. The server's word is not asked, and when unsure the
+  /// answer is no.
+  Future<bool> neverSetUp(String conversationId);
+
+  /// As [beginNewConversation] for a DM with [accountId] that exists and that
+  /// the person asked this device to set up now, because nobody did (the
+  /// answer to "create" was lost, say). Decided and recorded in one step;
+  /// false, with nothing recorded, unless [neverSetUp].
+  Future<bool> beginRepair(String conversationId, String accountId);
+
+  /// The server answered that another device set [conversationId] up, so this
+  /// one waits for that device's Welcome. The hold stays as it is.
+  Future<void> newConversationElsewhere(String conversationId);
+
+  /// The server refused [item], the first commit of a DM set up here, because
+  /// another device's came first. Gives up this device's group, so the other
+  /// device's Welcome can be joined, and settles [item]; the hold stays.
+  /// Only a DM group still at its first epoch goes: nobody else was ever in
+  /// it and nothing was sent in it. False, with nothing changed, for any
+  /// other. [added] is whether the server said the other device added this
+  /// one: a Welcome of it that this device kept is then joined at once.
+  Future<bool> abandonNewConversation(
+    PendingMlsMessage item, {
+    required bool added,
+  });
+
+  /// What [conversationId] was made with, when this device made it and
+  /// stopped before its group was there. Null for any other, also one
+  /// another device of the account made.
+  Future<UnfinishedConversation?> unfinishedNewConversation(
+    String conversationId,
+  );
+
+  /// The group of [conversationId] is set up, and only the accounts of
+  /// [waitFor] still hold it. Nothing changes while this device has no such
+  /// group.
+  Future<void> finishNewConversation(
+    String conversationId, {
+    required Set<String> waitFor,
+  });
+
+  /// The accounts [conversationId] was made with that hold it because none
+  /// of their approved devices is in the group (local state only). While any
+  /// is left, nothing is encrypted to it, as in
+  /// [DeviceListCryptoService.refreshApprovalHold].
+  Future<Set<String>> waitingAccounts(String conversationId);
+}
+
+/// A conversation as the server lists it: whether it calls it a direct chat,
+/// and whom it names as the other person.
+typedef ListedChat = ({String id, bool direct, String? person});
+
+/// What this device can tell about a direct chat and the person asked for.
+enum DirectChatMatch {
+  /// It is with that person, or nobody was ever in it: from now on it is with
+  /// them or with nobody.
+  theirs,
+
+  /// It is with someone else, or it is no direct chat.
+  someoneElse,
+
+  /// It was in use before, or another device of this account made it, and
+  /// nothing here shows with whom.
+  unsure,
+}
+
+/// Who each direct chat is with, as this device can tell by itself. It is
+/// sure when it made the chat with them, or once an approved device of theirs
+/// is the only other one in the chat's group. Until then the person asked for
+/// here, or else the first name the server lists, is only shown: they are not
+/// added, and nothing is sent. A person asked for or sure never changes, and
+/// neither does whether a conversation is a direct chat. Only the two people
+/// are ever added to a direct chat; anyone else in its group holds it.
+/// Kept apart from [MlsConversationCryptoService] so a service without it is
+/// simply never asked.
+abstract interface class DirectChatCryptoService {
+  /// The other person of [conversationId], or null when it is not known here
+  /// to be a direct chat (nothing is read; see [learnDirectChats]).
+  String? directPerson(String conversationId);
+
+  /// Whether this device is sure whom [conversationId] is with, so
+  /// [directPerson] can be added and sent to.
+  bool directPersonChecked(String conversationId);
+
+  /// Whether [directPerson] never changes: this device is sure of them, or
+  /// the person here asked for them.
+  bool directPersonFixed(String conversationId);
+
+  /// Whether [conversationId] is a direct chat, or null while nothing is
+  /// known about it here (nothing is read; see [learnDirectChats]).
+  bool? knownDirect(String conversationId);
+
+  /// Finds out which conversations of [listed] are direct chats and with
+  /// whom, before they are shown.
+  Future<void> learnDirectChats(Iterable<ListedChat> listed);
+
+  /// The person asked for a chat with [accountId] and the server answered
+  /// with [conversationId], naming [listed] as its other person if anyone.
+  /// Nothing is changed unless the answer is [DirectChatMatch.theirs].
+  Future<DirectChatMatch> claimDirectChat(
+    String conversationId,
+    String accountId, {
+    String? listed,
+  });
+
+  /// The accounts whose devices may be added to [conversationId]: the two
+  /// people of a direct chat (this one alone while this device is not sure of
+  /// the other), or null for any other conversation.
+  Future<Set<String>?> directChatPeople(String conversationId);
+}
+
+/// Encryption to a direct chat was refused because the app shows it with
+/// someone other than the person it is with or, when [unsure], because this
+/// device cannot tell yet who that is. Nothing was encrypted.
+class DirectChatPersonException implements Exception {
+  const DirectChatPersonException(this.conversationId, {this.unsure = false});
+  final String conversationId;
+  final bool unsure;
+
+  @override
+  String toString() => 'DirectChatPersonException';
+}
+
+/// The server answered a request for a new group with a conversation this
+/// device already knows. Nothing was changed.
+class ConversationNotNewException implements Exception {
+  const ConversationNotNewException(this.conversationId);
+  final String conversationId;
+
+  @override
+  String toString() => 'ConversationNotNewException';
+}
+
+/// A membership change named only people who are not in the direct chat.
+/// Nothing was staged.
+class DirectChatAddRefusedException implements Exception {
+  const DirectChatAddRefusedException(this.conversationId);
+  final String conversationId;
+
+  @override
+  String toString() => 'DirectChatAddRefusedException';
 }
 
 /// A membership change named only devices that are not on their accounts'
@@ -608,6 +794,21 @@ abstract interface class ConversationAuthority {
   Set<String> memberAccounts(String conversationId);
   String? conversationKind(String conversationId);
   String? conversationChannel(String conversationId);
+}
+
+/// Whom the app shows each direct chat with. An authority that is one is
+/// asked right before anything is encrypted to a direct chat, so nothing goes
+/// to a person under someone else's name ([DirectChatPersonException]).
+abstract interface class DirectChatSource {
+  /// The other person shown for [conversationId]; null when it shows none.
+  String? shownDirectPerson(String conversationId);
+
+  /// Whether [conversationId] is shown as something else than when the person
+  /// last opened it. Nothing is encrypted to it then.
+  bool nameOutOfDate(String conversationId);
+
+  /// What is known about the person of [conversationId] just changed.
+  void directPersonLearned(String conversationId);
 }
 
 /// Sends into one channel of a community's shared group (C0). Kept apart

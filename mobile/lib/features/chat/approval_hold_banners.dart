@@ -11,7 +11,8 @@ import 'safety_number_screen.dart';
 /// contact's list in conflict also offers the safety number and, after a
 /// warning that says how many devices it approves, trusting the list the
 /// server shows now (one of the two signed versions only;
-/// [AppState.prepareContactDeviceListTrust]).
+/// [AppState.prepareContactDeviceListTrust]). A DM nobody set up offers to
+/// finish that instead ([AppState.finishChatSetup]).
 class ApprovalHoldBanners extends StatelessWidget {
   const ApprovalHoldBanners({
     required this.state,
@@ -40,23 +41,38 @@ class ApprovalHoldBanners extends StatelessWidget {
             key: ValueKey<String>('l1-hold-${hold.accountId}'),
             leading: Icon(
               hold.reason == ApprovalHoldReason.conflict ||
-                      hold.reason == ApprovalHoldReason.unapproved
+                      hold.reason == ApprovalHoldReason.unapproved ||
+                      hold.reason == ApprovalHoldReason.outsider
                   ? Icons.gpp_maybe_outlined
                   : Icons.devices_other_outlined,
             ),
             content: Text(_text(context, hold)),
             actions: <Widget>[
               if (hold.reason == ApprovalHoldReason.conflict && !hold.own) ...[
-                if (state.safetyNumbersAvailable)
+                // With none of their devices in the chat, its number says
+                // nothing about them.
+                if (state.safetyNumbersAvailable && !hold.absent)
                   TextButton(
                     onPressed: () => _compare(context),
                     child: Text(l10n.chatHoldCompare),
                   ),
                 TextButton(
-                  onPressed: () => _trust(context, hold.accountId),
+                  onPressed: () => _trust(context, hold),
                   child: Text(l10n.chatHoldTrust),
                 ),
-              ] else
+              ] else if (hold.reason == ApprovalHoldReason.notSetUp)
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => unawaited(
+                            state.finishChatSetup(
+                              conversationId,
+                              name: memberName(hold.accountId),
+                            ),
+                          ),
+                  child: Text(l10n.chatHoldFinishSetUp),
+                )
+              else
                 TextButton(
                   onPressed: busy
                       ? null
@@ -75,6 +91,10 @@ class ApprovalHoldBanners extends StatelessWidget {
     final l10n = context.l10n;
     final name = memberName(hold.accountId);
     return switch (hold.reason) {
+      ApprovalHoldReason.notSetUp => l10n.chatHoldNotSetUp,
+      ApprovalHoldReason.elsewhere => l10n.chatHoldElsewhere,
+      ApprovalHoldReason.joining => l10n.chatHoldJoining(name),
+      ApprovalHoldReason.behind => l10n.chatHoldBehind(name),
       ApprovalHoldReason.checking => l10n.chatHoldChecking(name),
       ApprovalHoldReason.waiting => l10n.chatHoldWaiting(name),
       ApprovalHoldReason.removed =>
@@ -83,6 +103,7 @@ class ApprovalHoldBanners extends StatelessWidget {
         hold.own ? l10n.chatHoldOwnUnapproved : l10n.chatHoldUnapproved(name),
       ApprovalHoldReason.conflict =>
         hold.own ? l10n.chatHoldOwnConflict : l10n.chatHoldConflict(name),
+      ApprovalHoldReason.outsider => l10n.chatHoldOutsider(name),
     };
   }
 
@@ -101,9 +122,9 @@ class ApprovalHoldBanners extends StatelessWidget {
     ));
   }
 
-  Future<void> _trust(BuildContext context, String accountId) async {
+  Future<void> _trust(BuildContext context, ApprovalHoldAccount hold) async {
     final l10n = context.l10n;
-    final name = memberName(accountId);
+    final name = memberName(hold.accountId);
     final messenger = ScaffoldMessenger.maybeOf(context);
     void answer(String text) => messenger
       // A new answer replaces the last one rather than queueing behind it.
@@ -111,7 +132,7 @@ class ApprovalHoldBanners extends StatelessWidget {
       ..showSnackBar(SnackBar(content: Text(text)));
     // The branch is read and verified first, so the warning can say what
     // trusting it approves, and the confirmation pins exactly that branch.
-    final plan = await state.prepareContactDeviceListTrust(accountId);
+    final plan = await state.prepareContactDeviceListTrust(hold.accountId);
     if (plan == null) {
       answer(l10n.chatHoldTrustRefused);
       return;
@@ -126,7 +147,11 @@ class ApprovalHoldBanners extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(l10n.chatHoldTrustBody(name)),
+              Text(
+                hold.absent
+                    ? l10n.chatHoldTrustBodyAbsent(name)
+                    : l10n.chatHoldTrustBody(name),
+              ),
               const SizedBox(height: 12),
               Text(
                 l10n.chatHoldTrustNewDevices(name, plan.newDevices),

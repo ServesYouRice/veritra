@@ -96,6 +96,7 @@ void main() {
       String conversation = 'conv_1',
       String kind = LocalMessageKind.text,
       int? expiresAt,
+      String? channelId,
     }) =>
         InsertMessageEffect(
           key: 'dev_peer:$id',
@@ -108,6 +109,7 @@ void main() {
           createdAt: at,
           state: LocalMessageState.received,
           expiresAt: expiresAt,
+          channelId: channelId,
         );
 
     Future<List<String>> found(SecureLocalStore store, String query) async => [
@@ -274,12 +276,49 @@ void main() {
         message('kept', 'permanent words'),
       ]);
       expect(await found(store, 'ephemeralsecret'), <String>['dev_peer:gone']);
+      // A hit says when it expires, so a shown result can leave on time.
+      expect(
+        (await store.searchMessages('ephemeralsecret')).single.expiresAt,
+        soon.millisecondsSinceEpoch,
+      );
       await store.purgeExpiredMessages(
         now: soon.add(const Duration(seconds: 1)),
       );
       expect(await found(store, 'ephemeralsecret'), isEmpty);
       expect(await found(store, 'words'), <String>['dev_peer:kept']);
       expect(await indexedTerms(database), <String>{'permanent', 'words'});
+    });
+
+    test('a hit names the channel its message was posted in', () async {
+      final store = createStore();
+      final database = await open(store);
+      await database.applyMessageEffects(<MessageEffect>[
+        message('a', 'channel words', channelId: 'chan_a'),
+      ]);
+      final hit = (await store.searchMessages('channel')).single;
+      expect(hit.channelId, 'chan_a');
+    });
+
+    test('the newest rows come a page at a time, newest first', () async {
+      final store = createStore();
+      final database = await open(store);
+      final later = DateTime.now().toUtc().add(const Duration(hours: 1));
+      await database.applyMessageEffects(<MessageEffect>[
+        message('a', 'one', at: 1),
+        message('c', 'three', at: 3),
+        message('b', 'two', at: 2),
+        message('d', 'gone', at: 4, expiresAt: 5),
+        message('e', 'other chat', at: 9, conversation: 'conv_2'),
+        message('f', 'tie', at: 3, expiresAt: later.millisecondsSinceEpoch),
+      ]);
+      Future<List<String>> keys(int limit, int offset) async => [
+            for (final row in await store.loadNewestMessages('conv_1',
+                limit: limit, offset: offset))
+              row.key,
+          ];
+      expect(await keys(2, 0), <String>['dev_peer:c', 'dev_peer:f']);
+      expect(await keys(2, 2), <String>['dev_peer:b', 'dev_peer:a']);
+      expect(await keys(2, 4), isEmpty);
     });
 
     test('signing out and resetting empty the index', () async {
@@ -521,7 +560,7 @@ void main() {
     late _SearchApi api;
     late AppState state;
 
-    Future<void> start() async {
+    Future<void> start({String? channelId, int? expiresAt}) async {
       store = MemoryLocalStore();
       await store.saveSession(
         const Session(
@@ -552,13 +591,15 @@ void main() {
           ),
           cursor: 1,
           messageEffects: <MessageEffect>[
-            const InsertMessageEffect(
+            InsertMessageEffect(
               key: 'dev_peer:a',
               conversationId: 'conv_1',
               senderAccountId: 'acct_peer',
               senderDeviceId: 'dev_peer',
               kind: LocalMessageKind.text,
               body: 'The launch code is swordfish',
+              channelId: channelId,
+              expiresAt: expiresAt,
               createdAt: 1,
               state: LocalMessageState.received,
             ),
@@ -648,6 +689,247 @@ void main() {
       state.dispose();
     });
 
+    testWidgets('search holds the screen guard while it is open',
+        (tester) async {
+      await start();
+      // Previews off: nothing behind Search asks for the guard.
+      await state.setShowChatPreviews(false);
+      expect(state.screenGuardChats, isTrue);
+      expect(state.isScreenGuardActive, isFalse);
+      await tester.pumpWidget(app(SearchScreen(state: state)));
+      await tester.enterText(find.byType(TextField), 'swordfish');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('launch code', findRichText: true),
+          findsOneWidget);
+      expect(state.isScreenGuardActive, isTrue);
+      await tester.pumpWidget(const SizedBox());
+      expect(state.isScreenGuardActive, isFalse);
+      state.dispose();
+    });
+
+    Future<void> showHit(WidgetTester tester) async {
+      await tester.pumpWidget(app(SearchScreen(state: state)));
+      await tester.enterText(find.byType(TextField), 'swordfish');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('launch code', findRichText: true),
+          findsOneWidget);
+    }
+
+    Finder snippet() => find.textContaining('launch code', findRichText: true);
+
+    testWidgets('a deleted message leaves shown results', (tester) async {
+      await start();
+      await showHit(tester);
+      final msg = (await store.loadMessages('conv_1')).single;
+      expect(await state.deleteMessageForMe(msg), isTrue);
+      await state.finishDeleteForMe(msg.key);
+      await tester.pumpAndSettle();
+      expect(await state.searchMessages('swordfish'), isEmpty);
+      expect(snippet(), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('a message hidden for Undo leaves shown results at once',
+        (tester) async {
+      await start();
+      await showHit(tester);
+      final msg = (await store.loadMessages('conv_1')).single;
+      expect(await state.deleteMessageForMe(msg), isTrue);
+      await tester.pumpAndSettle();
+      expect(snippet(), findsNothing);
+      await state.finishDeleteForMe(msg.key);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('an edited message shows its new text', (tester) async {
+      await start();
+      await showHit(tester);
+      await store.commitMlsTransition(
+        MlsStateTransition(
+          messageId: 'm2',
+          conversationId: 'conv_1',
+          expectedCounter: 2,
+          expectedCursor: 1,
+          state: StoredCryptoState(
+            counter: 3,
+            stateKey: List<int>.filled(32, 1),
+            sealedState: <int>[3],
+          ),
+          cursor: 2,
+          messageEffects: const <MessageEffect>[
+            EditMessageEffect(
+              targetKey: 'dev_peer:a',
+              editorAccountId: 'acct_peer',
+              body: 'Nothing to see',
+              at: 2,
+            ),
+          ],
+        ),
+      );
+      await state.refreshHistory('conv_1');
+      await tester.pumpAndSettle();
+      expect(snippet(), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('an expired message leaves shown results when it expires',
+        (tester) async {
+      final at = DateTime.now().millisecondsSinceEpoch + 500;
+      await start(expiresAt: at);
+      await showHit(tester);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 600)),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(snippet(), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('a result gone before it is tapped does not open',
+        (tester) async {
+      await start();
+      await showHit(tester);
+      // Deleted without telling the app state: only the tap's check sees it.
+      await store.hideMessage('conv_1', 'dev_peer:a');
+      await tester.tap(snippet().last);
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatScreen), findsNothing);
+      expect(snippet(), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('a result opens the channel it was posted in', (tester) async {
+      await start(channelId: 'chan_a');
+      state.conversations = [
+        Conversation(
+            id: 'conv_1', kind: 'community_shared', communityId: 'comm')
+      ];
+      state.channelsByCommunity = {
+        'comm': [
+          for (final id in ['chan_a', 'chan_b'])
+            Channel(
+                id: id,
+                name: id,
+                communityId: 'comm',
+                kind: 'open',
+                conversationId: 'conv_1',
+                layoutGeneration: 1)
+        ]
+      };
+      state.selectChannel('conv_1', 'chan_b');
+      await showHit(tester);
+      await tester.tap(snippet().last);
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatScreen), findsOneWidget);
+      expect(state.selectedChannelFor('conv_1'), 'chan_a');
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('closing a result\'s chat shows the earlier channel again',
+        (tester) async {
+      await start(channelId: 'chan_a');
+      state.conversations = [
+        Conversation(
+            id: 'conv_1', kind: 'community_shared', communityId: 'comm')
+      ];
+      state.channelsByCommunity = {
+        'comm': [
+          for (final id in ['chan_a', 'chan_b'])
+            Channel(
+                id: id,
+                name: id,
+                communityId: 'comm',
+                kind: 'open',
+                conversationId: 'conv_1',
+                layoutGeneration: 1)
+        ]
+      };
+      state.selectChannel('conv_1', 'chan_b');
+      await showHit(tester);
+      // A fast double tap opens one chat.
+      await tester.tap(snippet().last);
+      await tester.tap(snippet().last, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatScreen), findsOneWidget);
+      expect(state.selectedChannelFor('conv_1'), 'chan_a');
+      Navigator.of(tester.element(find.byType(ChatScreen))).pop();
+      await tester.pumpAndSettle();
+      expect(find.byType(ChatScreen), findsNothing);
+      expect(state.selectedChannelFor('conv_1'), 'chan_b');
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('an ended session clears and closes Search', (tester) async {
+      await start();
+      await tester.pumpWidget(MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => SearchScreen(state: state),
+              ),
+            ),
+            child: const Text('open search'),
+          ),
+        ),
+      ));
+      await tester.tap(find.text('open search'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'swordfish');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(snippet(), findsOneWidget);
+      api.unauthorized = true;
+      unawaited(state.refreshConversations());
+      for (var i = 0; i < 20 && state.session != null; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)));
+      }
+      await tester.pump(const Duration(seconds: 1));
+      expect(state.session, isNull);
+      expect(snippet(), findsNothing);
+      expect(find.byType(SearchScreen), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
+    testWidgets('a result whose channel is gone leaves the selection',
+        (tester) async {
+      await start(channelId: 'chan_gone');
+      state.conversations = [
+        Conversation(
+            id: 'conv_1', kind: 'community_shared', communityId: 'comm')
+      ];
+      state.channelsByCommunity = {
+        'comm': [
+          Channel(
+              id: 'chan_b',
+              name: 'chan_b',
+              communityId: 'comm',
+              kind: 'open',
+              conversationId: 'conv_1',
+              layoutGeneration: 1)
+        ]
+      };
+      state.selectChannel('conv_1', 'chan_b');
+      await showHit(tester);
+      await tester.tap(snippet().last);
+      await tester.pumpAndSettle();
+      expect(state.selectedChannelFor('conv_1'), 'chan_b');
+      await tester.pumpWidget(const SizedBox());
+      state.dispose();
+    });
+
     testWidgets('tapping a result opens that chat at the message', (
       tester,
     ) async {
@@ -680,9 +962,16 @@ class _SearchApi extends ApiClient {
 
   final List<String> metadataQueries = <String>[];
 
+  /// When set, the server answers 401: the session has ended.
+  bool unauthorized = false;
+
   @override
-  Future<List<Conversation>> conversations(String token) async =>
-      <Conversation>[Conversation(id: 'conv_1', kind: 'group', title: 'Team')];
+  Future<List<Conversation>> conversations(String token) async {
+    if (unauthorized) throw ApiException(401);
+    return <Conversation>[
+      Conversation(id: 'conv_1', kind: 'group', title: 'Team'),
+    ];
+  }
 
   @override
   Future<List<Device>> devices(String token) async => <Device>[];
