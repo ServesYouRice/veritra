@@ -103,6 +103,10 @@ jobs:
       - name: Check, scan, build and smoke-test the image (no push)
         id: release
         shell: bash
+        env:
+          # The smoke's off-host copy must not share Docker's file system, and
+          # this runner is not root, so it cannot mount one itself.
+          SMOKE_TMPDIR: /dev/shm
         run: |
           test "$(trivy --version | sed -n 's/^Version: //p')" = "0.77.0"
           test "$(git rev-parse --verify 'HEAD^{commit}')" = "$GITHUB_SHA"
