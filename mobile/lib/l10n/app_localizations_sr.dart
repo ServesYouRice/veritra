@@ -295,6 +295,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get settingsSignOut => 'Одјави се';
 
   @override
+  String get settingsSignOutThisDevice =>
+      'Само овај уређај. Остали уређаји остају пријављени.';
+
+  @override
   String get settingsSignOutOthers => 'Одјави друге уређаје';
 
   @override
@@ -529,6 +533,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get connectFreshInstanceAction => 'Подеси овај сервер';
 
   @override
+  String get connectRecoveryOffMessage =>
+      'Опоравак налога је искључен на овом серверу, па се налог не може вратити након губитка свих уређаја, а резервне копије историје су искључене. Да бисте их укључили, подесите PRIVATE_MESSENGER_PUBLIC_ORIGIN на серверу.';
+
+  @override
   String get connectInstanceUrl => 'Адреса сервера';
 
   @override
@@ -745,7 +753,10 @@ class AppLocalizationsSr extends AppLocalizations {
   String get welcomeHaveAccount => 'Већ имам налог';
 
   @override
-  String get welcomeSetUpServer => 'Подеси нови сервер';
+  String get welcomeSetUpServer => 'Направи први налог власника';
+
+  @override
+  String get welcomeSetUpServerDetail => 'Ваш Veritra сервер мора већ да ради.';
 
   @override
   String get welcomeAccountTitle => 'Како желите да се пријавите?';
@@ -2366,6 +2377,13 @@ class AppLocalizationsSr extends AppLocalizations {
       'Сакривена је порука са уређаја који није одобрен.';
 
   @override
+  String get chatHiddenWhatHappened => 'Шта се догодило?';
+
+  @override
+  String get chatHiddenWhatHappenedDetail =>
+      'Нисмо могли да потврдимо да је ова порука стигла са једног од одобрених уређаја пошиљаоца, па остаје скривена и не може да се прикаже. Упоредите безбедносне бројеве са њим да проверите његове уређаје.';
+
+  @override
   String get chatKeyRenewalNoAdmin =>
       'Ниједан администратор ни модератор у овом каналу не може да обнови његов кључ; замолите неког од њих да се придружи.';
 
@@ -2384,6 +2402,17 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String get chatHoldNotSetUp =>
+      'Ово ћаскање још није спремно на овом уређају, па ништа не може да се пошаље.';
+
+  @override
+  String get chatHoldFinishSetUp => 'Заврши подешавање';
+
+  @override
+  String get chatHoldElsewhere =>
+      'Ово ћаскање је подешено на другом уређају и овде још није спремно. Док не буде, са овог уређаја ништа не може да се пошаље.';
+
+  @override
   String chatHoldChecking(String name) {
     return 'Проверавају се уређаји корисника $name. Слање у овом ћаскању је паузирано док се не провере.';
   }
@@ -2391,6 +2420,16 @@ class AppLocalizationsSr extends AppLocalizations {
   @override
   String chatHoldWaiting(String name) {
     return 'Чека се да $name отвори апликацију и одобри своје уређаје. Слање у овом ћаскању је паузирано.';
+  }
+
+  @override
+  String chatHoldJoining(String name) {
+    return 'Уређаји корисника $name још нису у овом ћаскању. Слање у овом ћаскању је паузирано док се бар један не придружи.';
+  }
+
+  @override
+  String chatHoldBehind(String name) {
+    return 'Сервер има старији списак уређаја корисника $name него што га је ова апликација видела, обично после враћања сервера из резервне копије. Слање у овом ћаскању је паузирано док се списак не ажурира.';
   }
 
   @override
@@ -2421,6 +2460,11 @@ class AppLocalizationsSr extends AppLocalizations {
       'Ваша листа уређаја промењена је на начин који не може да се провери. Слање у овом ћаскању је паузирано.';
 
   @override
+  String chatHoldOutsider(String name) {
+    return 'У овом ћаскању је и корисник $name, а требало би да будете само ви и још једна особа. Слање је паузирано док је тај корисник у њему.';
+  }
+
+  @override
   String get chatHoldCheckAgain => 'Провери поново';
 
   @override
@@ -2437,6 +2481,11 @@ class AppLocalizationsSr extends AppLocalizations {
   @override
   String chatHoldTrustBody(String name) {
     return 'Уређај или кључ за опоравак корисника $name потписао је две различите верзије листе уређаја. Замолите корисника $name да провери своје уређаје и уклони оне које не препознаје. Исти безбедносни бројеви показују да обоје видите исте уређаје у овом ћаскању, али не и која је верзија права. Верујте листи тек када $name потврди уређаје у овом ћаскању.';
+  }
+
+  @override
+  String chatHoldTrustBodyAbsent(String name) {
+    return 'Уређај или кључ за опоравак корисника $name потписао је две различите верзије листе уређаја, а апликација не може да зна која је права. Замолите корисника $name да провери своје уређаје и уклони оне које не препознаје. Верујте листи тек када $name потврди уређаје на њој.';
   }
 
   @override
@@ -2510,6 +2559,23 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get chatCancelReply => 'Откажи одговор';
+
+  @override
+  String get chatChannelChanged =>
+      'Овај канал се променио. Провери га и пошаљи поново.';
+
+  @override
+  String chatPostingIn(String channel, String community) {
+    return 'Објава у #$channel · $community';
+  }
+
+  @override
+  String chatUnsentDraft(String preview) {
+    return 'Непослат текст од раније: $preview';
+  }
+
+  @override
+  String get chatUnsentDraftUse => 'Користи овде';
 
   @override
   String get chatSendingFile => 'Слање датотеке';
@@ -2867,11 +2933,43 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get errorConversationApprovalHeld =>
-      'Слање је паузирано: уређај у овом ћаскању није на одобреној листи свог власника или листа још није могла да се провери.';
+      'Слање у овом ћаскању је паузирано због нечијих уређаја. Обавештење у ћаскању каже чијих и зашто.';
+
+  @override
+  String get errorDirectChatPerson =>
+      'Апликација није могла да потврди да је ово ћаскање са особом под чијим именом је приказано, па ништа није послато. Вратите се на ћаскања, проверите име и отворите га поново.';
+
+  @override
+  String get errorDirectChatNotKnown =>
+      'Овај уређај још не може да утврди с ким је ово ћаскање, па ништа није послато. Покушајте касније.';
+
+  @override
+  String errorDirectChatSomeoneElse(String name) {
+    return 'Сервер је вратио ћаскање које није са корисником $name, па није отворено. Ништа није промењено ни послато.';
+  }
+
+  @override
+  String errorDirectChatUnsure(String name) {
+    return 'Овај уређај још не може да утврди да ли је то ћаскање са корисником $name, па није отворено. Покушајте касније.';
+  }
 
   @override
   String get errorDeviceListNotApproved =>
       'Тај уређај још није на одобреној листи свог власника. Биће додат када буде.';
+
+  @override
+  String errorDeviceListsUnchecked(String name) {
+    return 'Нисмо могли да проверимо уређаје корисника $name. Проверите везу и покушајте поново.';
+  }
+
+  @override
+  String errorDeviceListBehind(String name) {
+    return 'Још не можете да додате корисника $name. Сервер има старији списак уређаја тог корисника него што га је ова апликација видела, обично после враћања сервера из резервне копије. Покушајте касније.';
+  }
+
+  @override
+  String get errorOwnDeviceListBehind =>
+      'Ваши уређаји тренутно не могу да се мењају. Овај сервер има њихов старији списак, обично после враћања сервера из резервне копије. Проверите везу и покушајте поново касније. Ако сте изгубили уређај, промените лозинку и уклоните приступне кључеве које би могао да користи. Тако се ваши други уређаји одјављују, а изгубљени више не може да се пријави.';
 
   @override
   String get errorDeviceListConflict =>
@@ -6077,6 +6175,10 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   String get settingsSignOut => 'Odjavi se';
 
   @override
+  String get settingsSignOutThisDevice =>
+      'Samo ovaj uređaj. Ostali uređaji ostaju prijavljeni.';
+
+  @override
   String get settingsSignOutOthers => 'Odjavi druge uređaje';
 
   @override
@@ -6311,6 +6413,10 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   String get connectFreshInstanceAction => 'Podesi ovaj server';
 
   @override
+  String get connectRecoveryOffMessage =>
+      'Oporavak naloga je isključen na ovom serveru, pa se nalog ne može vratiti nakon gubitka svih uređaja, a rezervne kopije istorije su isključene. Da biste ih uključili, podesite PRIVATE_MESSENGER_PUBLIC_ORIGIN na serveru.';
+
+  @override
   String get connectInstanceUrl => 'Adresa servera';
 
   @override
@@ -6527,7 +6633,10 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   String get welcomeHaveAccount => 'Već imam nalog';
 
   @override
-  String get welcomeSetUpServer => 'Podesi novi server';
+  String get welcomeSetUpServer => 'Napravi prvi nalog vlasnika';
+
+  @override
+  String get welcomeSetUpServerDetail => 'Vaš Veritra server mora već da radi.';
 
   @override
   String get welcomeAccountTitle => 'Kako želite da se prijavite?';
@@ -8148,6 +8257,13 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
       'Sakrivena je poruka sa uređaja koji nije odobren.';
 
   @override
+  String get chatHiddenWhatHappened => 'Šta se dogodilo?';
+
+  @override
+  String get chatHiddenWhatHappenedDetail =>
+      'Nismo mogli da potvrdimo da je ova poruka stigla sa jednog od odobrenih uređaja pošiljaoca, pa ostaje skrivena i ne može da se prikaže. Uporedite bezbednosne brojeve sa njim da proverite njegove uređaje.';
+
+  @override
   String get chatKeyRenewalNoAdmin =>
       'Nijedan administrator ni moderator u ovom kanalu ne može da obnovi njegov ključ; zamolite nekog od njih da se pridruži.';
 
@@ -8166,6 +8282,17 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   }
 
   @override
+  String get chatHoldNotSetUp =>
+      'Ovo ćaskanje još nije spremno na ovom uređaju, pa ništa ne može da se pošalje.';
+
+  @override
+  String get chatHoldFinishSetUp => 'Završi podešavanje';
+
+  @override
+  String get chatHoldElsewhere =>
+      'Ovo ćaskanje je podešeno na drugom uređaju i ovde još nije spremno. Dok ne bude, sa ovog uređaja ništa ne može da se pošalje.';
+
+  @override
   String chatHoldChecking(String name) {
     return 'Proveravaju se uređaji korisnika $name. Slanje u ovom ćaskanju je pauzirano dok se ne provere.';
   }
@@ -8173,6 +8300,16 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   @override
   String chatHoldWaiting(String name) {
     return 'Čeka se da $name otvori aplikaciju i odobri svoje uređaje. Slanje u ovom ćaskanju je pauzirano.';
+  }
+
+  @override
+  String chatHoldJoining(String name) {
+    return 'Uređaji korisnika $name još nisu u ovom ćaskanju. Slanje u ovom ćaskanju je pauzirano dok se bar jedan ne pridruži.';
+  }
+
+  @override
+  String chatHoldBehind(String name) {
+    return 'Server ima stariji spisak uređaja korisnika $name nego što ga je ova aplikacija videla, obično posle vraćanja servera iz rezervne kopije. Slanje u ovom ćaskanju je pauzirano dok se spisak ne ažurira.';
   }
 
   @override
@@ -8203,6 +8340,11 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
       'Vaša lista uređaja promenjena je na način koji ne može da se proveri. Slanje u ovom ćaskanju je pauzirano.';
 
   @override
+  String chatHoldOutsider(String name) {
+    return 'U ovom ćaskanju je i korisnik $name, a trebalo bi da budete samo vi i još jedna osoba. Slanje je pauzirano dok je taj korisnik u njemu.';
+  }
+
+  @override
   String get chatHoldCheckAgain => 'Proveri ponovo';
 
   @override
@@ -8219,6 +8361,11 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   @override
   String chatHoldTrustBody(String name) {
     return 'Uređaj ili ključ za oporavak korisnika $name potpisao je dve različite verzije liste uređaja. Zamolite korisnika $name da proveri svoje uređaje i ukloni one koje ne prepoznaje. Isti bezbednosni brojevi pokazuju da oboje vidite iste uređaje u ovom ćaskanju, ali ne i koja je verzija prava. Verujte listi tek kada $name potvrdi uređaje u ovom ćaskanju.';
+  }
+
+  @override
+  String chatHoldTrustBodyAbsent(String name) {
+    return 'Uređaj ili ključ za oporavak korisnika $name potpisao je dve različite verzije liste uređaja, a aplikacija ne može da zna koja je prava. Zamolite korisnika $name da proveri svoje uređaje i ukloni one koje ne prepoznaje. Verujte listi tek kada $name potvrdi uređaje na njoj.';
   }
 
   @override
@@ -8292,6 +8439,23 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get chatCancelReply => 'Otkaži odgovor';
+
+  @override
+  String get chatChannelChanged =>
+      'Ovaj kanal se promenio. Proveri ga i pošalji ponovo.';
+
+  @override
+  String chatPostingIn(String channel, String community) {
+    return 'Objava u #$channel · $community';
+  }
+
+  @override
+  String chatUnsentDraft(String preview) {
+    return 'Neposlat tekst od ranije: $preview';
+  }
+
+  @override
+  String get chatUnsentDraftUse => 'Koristi ovde';
 
   @override
   String get chatSendingFile => 'Slanje datoteke';
@@ -8652,11 +8816,43 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get errorConversationApprovalHeld =>
-      'Slanje je pauzirano: uređaj u ovom ćaskanju nije na odobrenoj listi svog vlasnika ili lista još nije mogla da se proveri.';
+      'Slanje u ovom ćaskanju je pauzirano zbog nečijih uređaja. Obaveštenje u ćaskanju kaže čijih i zašto.';
+
+  @override
+  String get errorDirectChatPerson =>
+      'Aplikacija nije mogla da potvrdi da je ovo ćaskanje sa osobom pod čijim imenom je prikazano, pa ništa nije poslato. Vratite se na ćaskanja, proverite ime i otvorite ga ponovo.';
+
+  @override
+  String get errorDirectChatNotKnown =>
+      'Ovaj uređaj još ne može da utvrdi s kim je ovo ćaskanje, pa ništa nije poslato. Pokušajte kasnije.';
+
+  @override
+  String errorDirectChatSomeoneElse(String name) {
+    return 'Server je vratio ćaskanje koje nije sa korisnikom $name, pa nije otvoreno. Ništa nije promenjeno ni poslato.';
+  }
+
+  @override
+  String errorDirectChatUnsure(String name) {
+    return 'Ovaj uređaj još ne može da utvrdi da li je to ćaskanje sa korisnikom $name, pa nije otvoreno. Pokušajte kasnije.';
+  }
 
   @override
   String get errorDeviceListNotApproved =>
       'Taj uređaj još nije na odobrenoj listi svog vlasnika. Biće dodat kada bude.';
+
+  @override
+  String errorDeviceListsUnchecked(String name) {
+    return 'Nismo mogli da proverimo uređaje korisnika $name. Proverite vezu i pokušajte ponovo.';
+  }
+
+  @override
+  String errorDeviceListBehind(String name) {
+    return 'Još ne možete da dodate korisnika $name. Server ima stariji spisak uređaja tog korisnika nego što ga je ova aplikacija videla, obično posle vraćanja servera iz rezervne kopije. Pokušajte kasnije.';
+  }
+
+  @override
+  String get errorOwnDeviceListBehind =>
+      'Vaši uređaji trenutno ne mogu da se menjaju. Ovaj server ima njihov stariji spisak, obično posle vraćanja servera iz rezervne kopije. Proverite vezu i pokušajte ponovo kasnije. Ako ste izgubili uređaj, promenite lozinku i uklonite pristupne ključeve koje bi mogao da koristi. Tako se vaši drugi uređaji odjavljuju, a izgubljeni više ne može da se prijavi.';
 
   @override
   String get errorDeviceListConflict =>

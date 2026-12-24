@@ -115,7 +115,7 @@ func TestScopedSyncExpiryIsPerScope(t *testing.T) {
 // cursor at that position (a hidden row) is accepted, not called expired.
 func TestScopedConversationSyncCrossesHiddenRunWithBudget(t *testing.T) {
 	ctx := context.Background()
-	f := newSyncVisibilityFixture(t, ctx)
+	f := newSerialSyncVisibilityFixture(t, ctx)
 	old := scopedSyncScanBudget
 	scopedSyncScanBudget = 3
 	t.Cleanup(func() { scopedSyncScanBudget = old })
@@ -172,7 +172,7 @@ func TestScopedConversationSyncCrossesHiddenRunWithBudget(t *testing.T) {
 // scan_truncated still gets the later visible event.
 func TestScopedConversationSyncUnboundedIgnoresBudget(t *testing.T) {
 	ctx := context.Background()
-	f := newSyncVisibilityFixture(t, ctx)
+	f := newSerialSyncVisibilityFixture(t, ctx)
 	old := scopedSyncScanBudget
 	scopedSyncScanBudget = 3
 	t.Cleanup(func() { scopedSyncScanBudget = old })

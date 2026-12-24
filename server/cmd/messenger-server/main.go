@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -126,14 +127,11 @@ func run(args []string, stdout, stderr io.Writer) error {
 		err := verifyBackup(ctx, cfg, fs.Args(), stdout)
 		if len(fs.Args()) == 1 {
 			recordStandaloneDrill(cfg, err == nil, time.Now(), stderr)
+			recordStandaloneOffsiteDrill(cfg, fs.Arg(0), err == nil, time.Now(), stderr)
 		}
 		return err
 	case "scheduled-backup":
-		options, err := scheduledBackupOptionsFromEnv(cfg)
-		if err != nil {
-			return err
-		}
-		return scheduledBackup(ctx, cfg, options, stdout)
+		return scheduledBackup(ctx, cfg, scheduledBackupOptionsFromEnv(cfg), stdout)
 	case "reset-owner-password":
 		return resetOwnerPassword(ctx, cfg, recoveryAccount, passwordFile, stdout)
 	case "version":
@@ -143,6 +141,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "veritra %s (%s)\n", version, commit)
 		return nil
+	case "schema-range":
+		return schemaRange(stdout)
 	case "help", "-h", "--help":
 		usage(stdout)
 		return nil
@@ -154,6 +154,23 @@ func run(args []string, stdout, stderr io.Writer) error {
 		}
 		return fmt.Errorf("unknown command %q", command)
 	}
+}
+
+// schemaRange prints, as one JSON line, the newest migration this binary
+// carries and the oldest migration a binary must carry to run on a database
+// this one has migrated (migrations.SchemaRange). It opens no database and
+// takes no lock, so a release script can run it on the built binary.
+func schemaRange(stdout io.Writer) error {
+	schema, err := migrations.Range(migrations.FS)
+	if err != nil {
+		return fmt.Errorf("schema range: %w", err)
+	}
+	encoded, err := json.Marshal(schema)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(stdout, string(encoded))
+	return err
 }
 
 func generateSetupToken(stdout io.Writer) error {
@@ -319,7 +336,7 @@ func serve(ctx context.Context, cfg config.Config) error {
 		handler = slog.NewJSONHandler(os.Stdout, options)
 	}
 	logger := slog.New(handler)
-	logger.Info("security_posture", "version", version, "commit", commit, "environment", cfg.Environment, "trusted_proxy_networks", len(cfg.TrustedProxies), "metrics_enabled", cfg.EnableMetrics, "log_format", cfg.LogFormat)
+	logger.Info("security_posture", "version", version, "commit", commit, "environment", cfg.Environment, "trusted_proxy_networks", len(cfg.TrustedProxies), "account_recovery", cfg.PublicOrigin != "", "metrics_enabled", cfg.EnableMetrics, "log_format", cfg.LogFormat)
 	cfg.BuildVersion, cfg.BuildCommit = version, commit
 	application, err := app.New(ctx, cfg, logger)
 	if err != nil {
@@ -340,7 +357,19 @@ func initInstance(ctx context.Context, cfg config.Config, stdout io.Writer) erro
 		return err
 	}
 	fmt.Fprintf(stdout, "initialized data directory: %s\nsetup status URL: http://localhost%s/api/v1/setup/status\n", cfg.DataDir, cfg.Addr)
+	reportRecovery(cfg, stdout)
 	return nil
+}
+
+// reportRecovery says whether people can recover their account here. Both
+// account recovery and the app's history backups need the public origin, and
+// without it nothing else tells the operator that they are off.
+func reportRecovery(cfg config.Config, stdout io.Writer) {
+	if cfg.PublicOrigin == "" {
+		fmt.Fprintln(stdout, "account recovery and history backups: OFF (PRIVATE_MESSENGER_PUBLIC_ORIGIN is not set)")
+		return
+	}
+	fmt.Fprintf(stdout, "account recovery and history backups: available for %s\n", cfg.PublicOrigin)
 }
 
 func migrate(ctx context.Context, cfg config.Config, stdout io.Writer) error {
@@ -369,6 +398,11 @@ func doctor(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	if err := store.CheckReady(ctx); err != nil {
 		return fmt.Errorf("database readiness: %w", err)
 	}
+	// The check serve runs before it migrates, so doctor never calls a
+	// database healthy that the server refuses to start on.
+	if err := store.CheckSchemaCompatible(ctx, migrations.FS); err != nil {
+		return err
+	}
 	if err := storage.ValidateDatabaseFile(ctx, cfg.DatabasePath); err != nil {
 		return fmt.Errorf("database integrity: %w", err)
 	}
@@ -379,8 +413,17 @@ func doctor(ctx context.Context, cfg config.Config, stdout io.Writer) error {
 	if err := blobs.Check(ctx); err != nil {
 		return fmt.Errorf("blob storage readiness: %w", err)
 	}
+	missing, total, err := missingBlobs(ctx, cfg.DatabasePath, cfg.StoragePath)
+	if err != nil {
+		return fmt.Errorf("check referenced encrypted files: %w", err)
+	}
+	if missing > 0 {
+		return fmt.Errorf("storage is incomplete: %d of %d referenced encrypted files are missing or have the wrong size", missing, total)
+	}
 	fmt.Fprintln(stdout, "storage: ok")
 	reportStorageLimit(ctx, store, limitSource, stdout)
+	reportRecovery(cfg, stdout)
+	reportBackups(cfg, stdout)
 	fmt.Fprintln(stdout, "telemetry: disabled")
 	if cfg.EnableMetrics {
 		fmt.Fprintln(stdout, "local metrics: /metrics")
@@ -432,5 +475,5 @@ func healthcheck(cfg config.Config) error {
 
 func usage(w io.Writer) {
 	fmt.Fprintln(w, "Veritra server")
-	fmt.Fprintln(w, "commands: serve, init, migrate, backup, restore, verify-backup, scheduled-backup, doctor, healthcheck, generate-setup-token, reset-owner-password, version")
+	fmt.Fprintln(w, "commands: serve, init, migrate, backup, restore, verify-backup, scheduled-backup, doctor, healthcheck, generate-setup-token, reset-owner-password, schema-range, version")
 }

@@ -133,3 +133,122 @@ func TestDeployMemoryLimitsCarryGOMEMLIMIT(t *testing.T) {
 		}
 	}
 }
+
+// Account recovery and history backups stay off without the public origin,
+// so Compose must hand it to the server and refuse to start while nobody has
+// decided: an empty value turns recovery off on purpose (C11).
+func TestComposeForwardsThePublicOrigin(t *testing.T) {
+	compose := readDeployFile(t, "docker-compose.yml")
+	messenger, _, found := strings.Cut(compose, "\n  backup:\n")
+	if !found {
+		t.Fatal("compose has no backup service after messenger")
+	}
+	if !regexp.MustCompile(`(?m)^      PRIVATE_MESSENGER_PUBLIC_ORIGIN: "\$\{PRIVATE_MESSENGER_PUBLIC_ORIGIN\?[^}]+\}"$`).MatchString(messenger) {
+		t.Fatal("the messenger service does not require and forward PRIVATE_MESSENGER_PUBLIC_ORIGIN")
+	}
+	if !strings.Contains(readDeployFile(t, "private-messenger.env.example"), "PRIVATE_MESSENGER_PUBLIC_ORIGIN=") {
+		t.Fatal("the systemd environment example does not mention PRIVATE_MESSENGER_PUBLIC_ORIGIN")
+	}
+}
+
+// The backup service has no off-host directory until the operator names one,
+// so a folder next to the data is never taken for a remote copy (C13).
+func TestComposeHasNoDefaultOffsiteDirectory(t *testing.T) {
+	compose := readDeployFile(t, "docker-compose.yml")
+	if strings.Contains(compose, "./offsite") {
+		t.Fatal("compose defaults the off-host copy to a local folder")
+	}
+	if !strings.Contains(compose, `PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR: "${PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH:+/offsite}"`) {
+		t.Fatal("the backup service reports an off-host directory although none is set")
+	}
+	for _, name := range []string{"docker-compose.yml", "systemd/private-messenger-backup.service"} {
+		if !strings.Contains(readDeployFile(t, name), offsiteMarkerName) {
+			t.Fatalf("%s does not name the marker file", name)
+		}
+	}
+}
+
+// Compose refuses to start without PRIVATE_MESSENGER_PUBLIC_ORIGIN, so every
+// install step that tells people to set VERITRA_IMAGE and start the caddy
+// profile names it too (second review A4).
+func TestComposeInstallStepsNameThePublicOrigin(t *testing.T) {
+	for _, name := range []string{"operations.md", "https-second-pc.md"} {
+		raw, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// One install step is one numbered list item.
+		for _, step := range regexp.MustCompile(`(?m)^\s*\d+\. `).Split(string(raw), -1) {
+			if end := strings.Index(step, "\n#"); end >= 0 {
+				step = step[:end]
+			}
+			if strings.Contains(step, "docker compose --profile caddy up") && !strings.Contains(step, "PRIVATE_MESSENGER_PUBLIC_ORIGIN") {
+				t.Errorf("%s: an install step starts Compose without naming PRIVATE_MESSENGER_PUBLIC_ORIGIN:\n%s", name, step)
+			}
+		}
+	}
+}
+
+func readDoc(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "docs", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+// docSection returns the text between two markers, with line breaks and the
+// comment signs that follow them folded, so a phrase is found however it wraps.
+func docSection(t *testing.T, text, from, to string) string {
+	t.Helper()
+	_, rest, found := strings.Cut(text, from)
+	if !found {
+		t.Fatalf("the text has no %q", from)
+	}
+	section, _, found := strings.Cut(rest, to)
+	if !found {
+		t.Fatalf("nothing ends %q", from)
+	}
+	return regexp.MustCompile(`\s*\n[\s#]*`).ReplaceAllString(section, " ")
+}
+
+// The job verifies the off-host copy by reading it back through the mount. A
+// mount with a write cache on this host (rclone) answers from that cache, so
+// a copy the storage refused counts as verified. No file may offer such a
+// mount, and the docs show the copy and the check that ask the storage.
+func TestOffsiteStorageIsNeverACachedMount(t *testing.T) {
+	backups := docSection(t, readDoc(t, "operations.md"), "\n## Scheduled backups\n", "\n## ")
+	for name, text := range map[string]string{
+		"operations.md":                            backups,
+		"docker-compose.yml":                       docSection(t, readDeployFile(t, "docker-compose.yml"), "# Scheduled backup (card I45)", "\n  backup:\n"),
+		"systemd/private-messenger-backup.service": docSection(t, readDeployFile(t, "systemd/private-messenger-backup.service"), "# PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR", "\nEnvironmentFile="),
+	} {
+		if offer := regexp.MustCompile(`SMB, an? (rclone|restic)[^.]*`).FindString(text); offer != "" {
+			t.Errorf("%s offers an rclone or restic mount as off-host storage: %q", name, offer)
+		}
+		if !strings.Contains(text, "never an rclone or restic mount") {
+			t.Errorf("%s does not rule out rclone and restic mounts", name)
+		}
+	}
+	for _, want := range []string{"rclone copy ", "rclone check ", "--one-way"} {
+		if !strings.Contains(backups, want) {
+			t.Errorf("the backup docs do not show %q", want)
+		}
+	}
+}
+
+// The upgrade note is the only place that tells an existing Compose install
+// what stops working: the backup job needs the public origin as well, and
+// storage mounted at the old default ./offsite-backups is not used any more.
+func TestUpgradeNoteCoversTheComposeBackupJob(t *testing.T) {
+	note := docSection(t, readDoc(t, "operations.md"), "**Upgrading a Compose install", "\n1. Run a completed backup")
+	for _, want := range []string{
+		"PRIVATE_MESSENGER_PUBLIC_ORIGIN", "the backup job included",
+		"./offsite-backups", "PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH", offsiteMarkerName,
+	} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the upgrade note does not name %q", want)
+		}
+	}
+}

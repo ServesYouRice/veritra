@@ -325,6 +325,8 @@ Future<bool> sendPendingAttachments(
 ) async {
   if (tray._sendingBatch) return false;
   tray._sendingBatch = true;
+  // Every file in the batch goes to the channel open when Send was tapped.
+  final channelId = state.selectedChannelFor(conversationId);
   try {
     for (final item in tray.items) {
       // The person may have removed it since the list was copied.
@@ -337,6 +339,7 @@ Future<bool> sendPendingAttachments(
           path: item.path,
           fileName: item.name,
           mediaType: item.mediaType,
+          channelId: channelId,
         );
       } finally {
         await tray._clearInFlight(item);

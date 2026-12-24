@@ -35,6 +35,7 @@ import '../crypto/native_crypto_bindings.dart'
         NativeCryptoException,
         idBytes;
 import 'device_lists.dart';
+import 'own_device_list_history.dart';
 import 'community_info_book.dart';
 import 'community_info_service.dart';
 import 'community_name_search.dart';
@@ -126,6 +127,7 @@ part 'app_state_k1_restore.dart';
 part 'app_state_link_v3.dart';
 part 'app_state_device_list.dart';
 part 'app_state_l1_joins.dart';
+part 'app_state_direct_chats.dart';
 part 'app_state_l1_holds.dart';
 part 'app_state_community_info.dart';
 part 'app_state_profiles.dart';
@@ -168,6 +170,7 @@ class SetupProbeResult {
     this.instanceName,
     this.passkeys,
     this.origin,
+    this.accountRecovery,
   });
 
   const SetupProbeResult.idle() : this(state: SetupProbeState.idle);
@@ -183,6 +186,10 @@ class SetupProbeResult {
 
   /// The canonical origin that was probed.
   final String? origin;
+
+  /// Whether the server can recover a lost account (C12); null when an older
+  /// server does not say.
+  final bool? accountRecovery;
 
   bool get isReachable => state == SetupProbeState.reachable;
 
@@ -345,6 +352,7 @@ class AppState extends ChangeNotifier
     implements
         ConversationAuthority,
         ConversationCommunitySource,
+        DirectChatSource,
         VerifiedRoleSource,
         C7ChannelListSource {
   AppState({
@@ -382,6 +390,7 @@ class AppState extends ChangeNotifier
         verifier: lists,
       );
       _deviceListPins = pins;
+      _ownListHistory = OwnDeviceListHistory(pins);
       lists.deviceListPins = pins;
     }
     // Read the saved switch now so the settings screen shows it at once.
@@ -415,6 +424,19 @@ class AppState extends ChangeNotifier
 
   /// The approved-device list pins (L1); null without an L1 engine.
   DeviceListPins? _deviceListPins;
+
+  /// This account's own list versions, kept for a server that loses them.
+  OwnDeviceListHistory? _ownListHistory;
+  Future<void>? _ownListTending;
+
+  /// What the server last refused to take back, so the same is not sent
+  /// again before something changes ([_sendLostListVersions]).
+  ({String token, int server, int own})? _ownListRefused;
+  DateTime? _ownListSentAt;
+
+  /// The shortest gap between two background tries.
+  @visibleForTesting
+  Duration ownListRestoreInterval = const Duration(minutes: 1);
 
   /// This account has no approved-device list yet (from before L1): its
   /// devices are added to no chat until the user reviews them once.
@@ -489,7 +511,28 @@ class AppState extends ChangeNotifier
   String? _pushSubscriptionId;
   String? _pushInstance;
   bool pushConfigured = false;
-  List<Conversation> conversations = <Conversation>[];
+
+  /// The conversations as they are shown: a direct chat is always with the
+  /// person this device knows it to be with, whatever the server lists.
+  List<Conversation> get conversations => _conversations;
+  set conversations(List<Conversation> list) {
+    _conversations = _withDirectPeople(list, _conversations);
+    _noteRenamedChats();
+  }
+
+  List<Conversation> _conversations = <Conversation>[];
+
+  /// As what each conversation was last shown, also one that is not listed now.
+  final Map<String, ({bool direct, String? person})> _shownAs =
+      <String, ({bool direct, String? person})>{};
+
+  /// Direct chats shown with another person, or as a group, since they were
+  /// last opened: nothing is sent in them until the person opened them again.
+  final Set<String> _renamedChats = <String>{};
+
+  /// Whom the message being encrypted now was written to, by conversation: a
+  /// send can wait or upload for long, and goes to that person or nobody.
+  final Map<String, String?> _sendingTo = <String, String?>{};
   List<Device> devices = <Device>[];
   // Hydrated from the server list endpoints after auth; also updated
   // locally when records are created from this device.
@@ -804,6 +847,16 @@ class AppState extends ChangeNotifier
   String? conversationKind(String conversationId) =>
       _creatingKinds[conversationId] ??
       conversations.where((c) => c.id == conversationId).firstOrNull?.kind;
+  @override
+  String? shownDirectPerson(String conversationId) =>
+      _sendingTo.containsKey(conversationId)
+          ? _sendingTo[conversationId]
+          : _shownPerson(conversationId);
+  @override
+  bool nameOutOfDate(String conversationId) =>
+      _renamedChats.contains(conversationId);
+  @override
+  void directPersonLearned(String conversationId) => _announceDirectPeople();
   @override
   String? conversationChannel(String conversationId) =>
       conversations.where((c) => c.id == conversationId).firstOrNull?.channelId;
@@ -1782,11 +1835,16 @@ class AppState extends ChangeNotifier
   }
 
   /// Accepts a request. False when nothing was accepted (unknown
-  /// conversation, state not loaded, or a blocked sender).
-  Future<bool> acceptMessageRequest(String conversationId) async {
+  /// conversation, state not loaded, or a blocked sender), or when it is no
+  /// longer from [from], whom the person saw when they accepted.
+  Future<bool> acceptMessageRequest(
+    String conversationId, {
+    String? from,
+  }) async {
     final conversation =
         conversations.where((c) => c.id == conversationId).firstOrNull;
     if (conversation == null) return false;
+    if (from != null && from != _requestSender(conversation)) return false;
     final wasRequest = isMessageRequest(conversation);
     if (!await _acceptConversation(conversation)) return false;
     if (wasRequest && selectedConversationId == conversationId) {
@@ -1811,12 +1869,17 @@ class AppState extends ChangeNotifier
       ? leaveConversation(conversation.id)
       : _decline(conversation);
 
-  /// Blocks the sender, then drops the request.
-  Future<bool> blockMessageRequest(String conversationId) async {
+  /// Blocks the sender, then drops the request. [from] as for
+  /// [acceptMessageRequest].
+  Future<bool> blockMessageRequest(
+    String conversationId, {
+    String? from,
+  }) async {
     final conversation =
         conversations.where((c) => c.id == conversationId).firstOrNull;
     final sender = conversation == null ? null : _requestSender(conversation);
     if (conversation == null || sender == null) return false;
+    if (from != null && from != sender) return false;
     if (!await blockAccount(sender)) return false;
     return _dropRequest(conversation);
   }
@@ -2115,6 +2178,10 @@ class AppState extends ChangeNotifier
         instanceName: name is String ? name : null,
         passkeys: PasskeyServerInfo.fromStatus(status),
         origin: origin,
+        accountRecovery: switch (status['account_recovery']) {
+          final bool said => said,
+          _ => null,
+        },
       );
     } on HandshakeException {
       return const SetupProbeResult(state: SetupProbeState.tlsFailure);
@@ -2302,6 +2369,8 @@ class AppState extends ChangeNotifier
       final cached = await localStore.loadSnapshot();
       if (!_lifecycleGenerationActive(transitionGeneration)) return;
       if (cached != null) {
+        await _learnDirectChats(cached.conversations);
+        if (!_lifecycleGenerationActive(transitionGeneration)) return;
         conversations = cached.conversations;
         await _loadRequestState(grandfather: true);
         messagesByConversation = cached.messagesByConversation;
@@ -2652,8 +2721,11 @@ class AppState extends ChangeNotifier
       _opErrors.remove(Ops.devices);
       // L1 repair: take revoked siblings off the list. Never blocks.
       unawaited(_repairDeviceList(list).catchError((Object _) {}));
-      unawaited(_retryRecoveryDeviceList().catchError((Object _) {}));
-      unawaited(_refreshOwnListState().catchError((Object _) {}));
+      // The retype prompt is judged after the retry, which may finish it.
+      unawaited(_retryRecoveryDeviceList()
+          .catchError((Object _) {})
+          .then((_) => _refreshOwnListState())
+          .catchError((Object _) {}));
     } finally {
       if (_refreshOwned(current, generation)) devicesLoaded = true;
     }
@@ -2850,6 +2922,8 @@ class AppState extends ChangeNotifier
       rethrow;
     }
     if (!_refreshOwned(current, generation)) return;
+    await _learnDirectChats(list);
+    if (!_refreshOwned(current, generation)) return;
     conversations = list;
     _conversationsFromServer = true;
     if (cryptoService is C7HistoryConsumer || sealedSender != null) {
@@ -3029,20 +3103,33 @@ class AppState extends ChangeNotifier
 
   /// The existing DM with [accountId], if the conversation list already
   /// names that peer. Returns null when no DM is known locally.
-  Conversation? existingDmWith(String accountId) => conversations
-      .where(
-        (conversation) =>
-            conversation.isDm && conversation.peerAccountId == accountId,
-      )
-      .firstOrNull;
+  /// One this device is sure is with them comes first, then one asked for as
+  /// theirs, then one that only the server lists so.
+  Conversation? existingDmWith(String accountId) {
+    final listed = conversations.where(
+      (conversation) =>
+          conversation.isDm && conversation.peerAccountId == accountId,
+    );
+    final direct = _directChats;
+    return listed
+            .where((c) => direct?.directPersonChecked(c.id) ?? false)
+            .firstOrNull ??
+        listed
+            .where((c) => direct?.directPersonFixed(c.id) ?? false)
+            .firstOrNull ??
+        listed.firstOrNull;
+  }
 
   /// Creates a DM, group, or community channel conversation and selects it.
+  /// [memberNames] are the members as the person sees them, by account ID,
+  /// so a message about one of them can say who it means.
   Future<Conversation?> startConversation({
     required String kind,
     String? title,
     String? communityId,
     String? channelId,
     List<String> memberAccountIds = const <String>[],
+    Map<String, String> memberNames = const <String, String>{},
     int? retentionSeconds,
   }) async {
     // One canonical DM per pair. The server enforces this too, but reusing
@@ -3050,14 +3137,40 @@ class AppState extends ChangeNotifier
     // out of a second, indistinguishable thread with the same person.
     if (kind == 'dm' && memberAccountIds.length == 1) {
       final existing = existingDmWith(memberAccountIds.single);
-      if (existing != null) {
+      // One this device made but could not set up is no chat yet: go on and
+      // set it up (the server answers with the same conversation).
+      if (existing != null &&
+          await _newConversations?.unfinishedNewConversation(existing.id) ==
+              null) {
+        // As for any other start: what an earlier try ended in is over.
+        error = null;
+        final peer = memberAccountIds.single;
+        try {
+          await _requireDirectChatWith(
+            existing,
+            peer,
+            name: memberNames[peer],
+          );
+        } on UserFacingException catch (err) {
+          error = err.message;
+          notifyListeners();
+          return null;
+        }
         // Starting a conversation with the peer accepts them.
         await _acceptConversation(existing);
+        // One nobody set up is set up now; any other is only opened.
+        await _repairDirectChat(
+          existing.id,
+          asked: peer,
+          name: memberNames[peer],
+        );
         selectConversation(existing.id);
         return existing;
       }
     }
     Conversation? created;
+    var alreadyThere = false;
+    var unnamed = false;
     await _run(() async {
       final current = session;
       final client = api;
@@ -3069,6 +3182,7 @@ class AppState extends ChangeNotifier
       final groupName =
           kind == 'group' && profiles != null ? title?.trim() : null;
       final encryptedName = groupName != null && groupName.isNotEmpty;
+      await _requireCheckedLists(memberAccountIds, names: memberNames);
       created = await client.createConversationDetailed(
         current.token,
         kind: kind,
@@ -3078,7 +3192,30 @@ class AppState extends ChangeNotifier
         memberAccountIds: memberAccountIds,
         retentionSeconds: retentionSeconds,
       );
-      final conversation = created!;
+      var conversation = created!;
+      if (kind != 'dm' &&
+          (conversation.isDm ||
+              (_directChats?.knownDirect(conversation.id) ?? false))) {
+        // Someone's direct chat is no answer to a request for a group. One
+        // not listed yet is refused by [_setUpNewConversation].
+        throw UserFacingException(l10n.errorUnexpectedResponse);
+      }
+      unnamed = conversation.peerAccountId == null;
+      if (kind == 'dm' && memberAccountIds.length == 1) {
+        // The answer is the server's word: one that is with someone else, or
+        // that may be, is not opened, accepted or set up, and stays as it is.
+        final asked = memberAccountIds.single;
+        await _requireDirectChatWith(
+          conversation,
+          asked,
+          name: memberNames[asked],
+        );
+        conversation = _withDirectPeople(
+          <Conversation>[conversation],
+          conversations,
+        ).single;
+        created = conversation;
+      }
       // The server hands back the existing DM for a pair instead of making a
       // second one, and says so with 200 instead of 201 (D67). Its group was
       // built by whoever created it (the peer, or another device of this
@@ -3086,14 +3223,29 @@ class AppState extends ChangeNotifier
       // group this device already holds needs nothing either. Only a new
       // conversation gets a group here. The creator and local-group checks
       // stay for a server that answers 201 either way.
+      // One this device made and stopped before setting up is not existing.
       final mls = _mlsCrypto;
-      final existingDm = conversation.isDm &&
-          (conversation.existedOnServer ||
-              (conversation.createdBy != null &&
-                  conversation.createdBy != current.accountId) ||
-              (mls != null && await mls.groupEpoch(conversation.id) != null));
+      final unfinished =
+          await _newConversations?.unfinishedNewConversation(conversation.id);
+      // Nor is a DM the server calls new when this device was in it before.
+      final existingDm = unfinished == null &&
+          ((conversation.isDm &&
+                  (conversation.existedOnServer ||
+                      (conversation.createdBy != null &&
+                          conversation.createdBy != current.accountId) ||
+                      (mls != null &&
+                          await mls.groupEpoch(conversation.id) != null))) ||
+              (kind == 'dm' &&
+                  (await _newConversations?.everSetUp(conversation.id) ??
+                      false)));
+      alreadyThere = existingDm;
       if (!existingDm) {
-        await _setUpConversationGroup(conversation.id, kind: conversation.kind);
+        // Whoever it was made with before a stop is still waited for.
+        await _setUpNewConversation(
+          conversation,
+          <String>{...?unfinished?.accounts, ...memberAccountIds},
+          dm: kind == 'dm' || (unfinished?.dm ?? false),
+        );
       }
       conversations = <Conversation>[
         conversation,
@@ -3110,12 +3262,26 @@ class AppState extends ChangeNotifier
         );
       }
       selectedConversationId = conversation.id;
+      _renamedChats.remove(conversation.id);
       messagesByConversation.putIfAbsent(
         conversation.id,
         () => <ReceivedMessageEnvelope>[],
       );
     });
-    return error == null ? created : null;
+    final opened = error == null ? created : null;
+    if (opened != null && alreadyThere && kind == 'dm') {
+      // The server had it and the app did not list it yet: the answer to an
+      // earlier "create" may have been lost before anything was set up.
+      final peer = memberAccountIds.single;
+      if (unnamed) await refreshConversations();
+      await _repairDirectChat(
+        opened.id,
+        asked: peer,
+        name: memberNames[peer],
+      );
+      await refreshApprovalHoldSummary(opened.id);
+    }
+    return opened;
   }
 
   Future<void> registerWithInvite(
@@ -4553,14 +4719,21 @@ class AppState extends ChangeNotifier
   /// Encrypts, queues, and delivers one message. Scoped to [Ops.send] so a
   /// slow or failed send only affects the composer, and the queued envelope
   /// stays retryable from its pending bubble either way.
-  Future<bool> sendMessageTo(String conversationId, String plaintext) {
+  Future<bool> sendMessageTo(
+    String conversationId,
+    String plaintext, {
+    String? channelId,
+  }) {
     final body = _composedBody(conversationId, plaintext);
+    // The channel is fixed on Send, before the preview is awaited.
+    final channel = channelId ?? _selectedChannels[conversationId];
     if (!_wantsLinkPreview(body)) {
       return _sendPayload(
         conversationId,
         AppPayloadType.text,
         body,
         draftText: plaintext,
+        channelId: channel,
       );
     }
     return _sendWithLinkPreview(
@@ -4568,6 +4741,7 @@ class AppState extends ChangeNotifier
       AppPayloadType.text,
       body,
       plaintext,
+      channel,
     );
   }
 
@@ -4591,9 +4765,12 @@ class AppState extends ChangeNotifier
     AppPayloadType type,
     Map<String, Object?> body,
     String draftText,
+    String? channelId,
   ) async {
     final owner = session;
     final generation = _sessionGeneration;
+    final route = _channelRouteFor(conversationId, channelId);
+    final to = (person: _shownPerson(conversationId));
     if (owner == null || !_previewPending.add(conversationId)) return false;
     notifyListeners();
     var sendable = body;
@@ -4611,7 +4788,20 @@ class AppState extends ChangeNotifier
     }
     // A sign-out or account switch during the fetch ends this send.
     if (_disposed || !_syncOwnerActive(owner, generation)) return false;
-    return _sendPayload(conversationId, type, sendable, draftText: draftText);
+    // A channel moved, removed or re-laid out meanwhile: the draft stays.
+    if (_channelRouteFor(conversationId, channelId) != route) {
+      _opErrors[Ops.send] = l10n.chatChannelChanged;
+      notifyListeners();
+      return false;
+    }
+    return _sendPayload(
+      conversationId,
+      type,
+      sendable,
+      draftText: draftText,
+      channelId: channelId,
+      to: to,
+    );
   }
 
   Map<String, Object?> _composedBody(String id, String text) => composeMessage(
@@ -4623,17 +4813,24 @@ class AppState extends ChangeNotifier
       );
 
   /// Replies to the message with local history key [targetKey] (D22).
-  Future<bool> replyTo(String conversationId, String targetKey, String text) {
+  Future<bool> replyTo(
+    String conversationId,
+    String targetKey,
+    String text, {
+    String? channelId,
+  }) {
     final body = <String, Object?>{
       ..._composedBody(conversationId, text),
       'reply_to_id': targetKey,
     };
+    final channel = channelId ?? _selectedChannels[conversationId];
     if (!_wantsLinkPreview(body)) {
       return _sendPayload(
         conversationId,
         AppPayloadType.reply,
         body,
         draftText: text,
+        channelId: channel,
       );
     }
     return _sendWithLinkPreview(
@@ -4641,6 +4838,7 @@ class AppState extends ChangeNotifier
       AppPayloadType.reply,
       body,
       text,
+      channel,
     );
   }
 
@@ -4671,10 +4869,13 @@ class AppState extends ChangeNotifier
   }
 
   /// A forward is a fresh send, with no source identity or mention metadata.
+  /// [people] is whom each direct chat of [destinations] was shown with when
+  /// it was picked; nothing is sent when one of them is with someone else now.
   Future<bool> forwardMessage(
     LocalMessage source,
-    List<String> destinations,
-  ) async {
+    List<String> destinations, {
+    Map<String, String?>? people,
+  }) async {
     final owner = session;
     final generation = _sessionGeneration;
     if (owner == null || !_syncOwnerActive(owner, generation)) return false;
@@ -4698,6 +4899,14 @@ class AppState extends ChangeNotifier
         return false;
       }
     }
+    final shown = <String, String?>{
+      for (final id in targets) id: _shownPerson(id),
+    };
+    if (people != null && targets.any((id) => shown[id] != people[id])) {
+      _opErrors[Ops.send] = l10n.errorDirectChatPerson;
+      notifyListeners();
+      return false;
+    }
     try {
       for (final id in targets) {
         if (!_syncOwnerActive(owner, generation)) return false;
@@ -4707,7 +4916,9 @@ class AppState extends ChangeNotifier
             'text': live.body ?? '',
             if (format['entities'] != null) 'entities': format['entities'],
             'forwarded': {'hops': nextHops},
-          })) return false;
+          }, to: (
+            person: shown[id]
+          ))) return false;
         } else {
           final attachments = AttachmentEntry.listFromBody(
             live.body,
@@ -4726,6 +4937,7 @@ class AppState extends ChangeNotifier
                 id,
                 fileName: attachment.fileName,
                 forwardedHops: nextHops,
+                to: (person: shown[id]),
                 prepare: (service, name, paddingLimit) => service.encryptBytes(
                   plaintext: plaintext,
                   conversationId: id,
@@ -4878,11 +5090,13 @@ class AppState extends ChangeNotifier
     String? mediaType,
     AttachmentCancellationToken? cancellation,
     int? forwardedHops,
+    String? channelId,
   }) =>
       _sendEncryptedAttachment(
         conversationId,
         fileName: fileName,
         forwardedHops: forwardedHops,
+        channelId: channelId,
         prepare: (service, name, paddingLimit) => service.encryptFile(
           sourcePath: path,
           conversationId: conversationId,
@@ -4898,21 +5112,25 @@ class AppState extends ChangeNotifier
     String conversationId, {
     required String fileName,
     int? forwardedHops,
+    String? channelId,
+    ({String? person})? to,
     required Future<PreparedEncryptedAttachment> Function(
       AttachmentCryptoService service,
       String name,
       int paddingLimit,
     ) prepare,
   }) async {
-    // Upload can take long; the channel is the one open when the send began.
-    final channelId = _selectedChannels[conversationId];
+    // Upload can take long; the channel is the one open when the send began,
+    // and the person the one shown then.
+    channelId ??= _selectedChannels[conversationId];
+    to ??= (person: _shownPerson(conversationId));
     final service = attachmentService;
     final current = session;
     final client = api;
     if (service == null || _mlsCrypto == null) return false;
     if (current == null || client == null) return false;
     if (!mayPost(conversationId, channelId: channelId)) {
-      _opErrors[Ops.attachment] = 'Only admins can post';
+      _opErrors[Ops.attachment] = l10n.chatPostingRestricted;
       notifyListeners();
       return false;
     }
@@ -4954,6 +5172,7 @@ class AppState extends ChangeNotifier
         },
         attachmentRefs: <String>[uploaded.id],
         channelId: channelId,
+        to: to,
       );
       if (!sent) {
         _opErrors[Ops.attachment] =
@@ -5605,10 +5824,13 @@ class AppState extends ChangeNotifier
     List<String> attachmentRefs = const <String>[],
     String? draftText,
     String? channelId,
+    ({String? person})? to,
   }) async {
     final owner = session;
     final ownerGeneration = _sessionGeneration;
     if (owner == null) return false;
+    // So is the person of a direct chat, as shown when the send was asked for.
+    final shown = to ?? (person: _shownPerson(conversationId));
     // The channel is fixed here, before anything is awaited, so leaving the
     // chat for another channel cannot redirect a send already made. A shared
     // group without a usable channel sends nothing.
@@ -5616,11 +5838,17 @@ class AppState extends ChangeNotifier
       conversationId,
       channelId ?? _selectedChannels[conversationId],
     );
-    if (route == null && _isSharedGroup(conversationId)) return false;
+    if (route == null && _isSharedGroup(conversationId)) {
+      if (channelId != null) {
+        _opErrors[Ops.send] = l10n.chatChannelChanged;
+        notifyListeners();
+      }
+      return false;
+    }
     final routeChannelId = channelId ?? _selectedChannels[conversationId];
     if (restrictedPostTypes.contains(type) &&
         !mayPost(conversationId, channelId: routeChannelId)) {
-      _opErrors[Ops.send] = 'Only admins can post';
+      _opErrors[Ops.send] = l10n.chatPostingRestricted;
       notifyListeners();
       return false;
     }
@@ -5648,6 +5876,7 @@ class AppState extends ChangeNotifier
           attachmentRefs: attachmentRefs,
           draftText: draftText,
           route: route,
+          to: shown.person,
         );
         if (sent != null) return sent;
         wait = true;
@@ -5918,6 +6147,7 @@ class AppState extends ChangeNotifier
     List<String> attachmentRefs = const <String>[],
     String? draftText,
     ({String channelId, int generation})? route,
+    String? to,
   }) {
     var queued = false;
     var held = false;
@@ -5939,6 +6169,11 @@ class AppState extends ChangeNotifier
             .firstOrNull;
         if (current == null || client == null || conversation == null) {
           return;
+        }
+        // Written to someone else: not sent, and nobody is accepted by it.
+        if (nameOutOfDate(conversationId) ||
+            (conversation.isDm ? conversation.peerAccountId : null) != to) {
+          throw DirectChatPersonException(conversationId);
         }
         // K0 step 8: a recovered device that no one can add to this
         // conversation sends nothing, not even the acceptance below.
@@ -5967,6 +6202,16 @@ class AppState extends ChangeNotifier
           return;
         }
         if (!_syncOwnerActive(owner, ownerGeneration)) return;
+        // The route and posting rights may have changed while this send
+        // waited its turn; the composer keeps the draft on a refusal.
+        if (route != null &&
+            _channelRouteFor(conversation.id, route.channelId) != route) {
+          throw UserFacingException(l10n.chatChannelChanged);
+        }
+        if (restrictedPostTypes.contains(type) &&
+            !mayPost(conversation.id, channelId: route?.channelId)) {
+          throw UserFacingException(l10n.chatPostingRestricted);
+        }
         // W11: this account's profile key (and the group's, once a commit has
         // added devices) rides along with a post.
         final sent = mls == null
@@ -5985,50 +6230,56 @@ class AppState extends ChangeNotifier
           DateTime.now().toUtc(),
         );
         final Object? expiringService = mls;
-        if (mls != null &&
-            senderExpiry != null &&
-            expiringService is ExpiringPayloadCryptoService) {
-          encrypted = await expiringService.encryptExpiringPayload(
-            conversation.id,
-            type,
-            sent,
-            expiresAt: senderExpiry,
-            channelId: route?.channelId,
-            layoutGeneration: route?.generation,
-            attachmentRefs: attachmentRefs,
-            draftText: draftText,
-          );
-        } else if (mls != null && route != null) {
-          final Object service = mls;
-          if (service is! ChannelRoutedCryptoService) {
-            throw StateError('this crypto service cannot post into a channel');
+        _sendingTo[conversation.id] = to;
+        try {
+          if (mls != null &&
+              senderExpiry != null &&
+              expiringService is ExpiringPayloadCryptoService) {
+            encrypted = await expiringService.encryptExpiringPayload(
+              conversation.id,
+              type,
+              sent,
+              expiresAt: senderExpiry,
+              channelId: route?.channelId,
+              layoutGeneration: route?.generation,
+              attachmentRefs: attachmentRefs,
+              draftText: draftText,
+            );
+          } else if (mls != null && route != null) {
+            final Object service = mls;
+            if (service is! ChannelRoutedCryptoService) {
+              throw StateError(
+                  'this crypto service cannot post into a channel');
+            }
+            encrypted = await service.encryptChannelPayload(
+              conversation.id,
+              type,
+              sent,
+              channelId: route.channelId,
+              layoutGeneration: route.generation,
+              attachmentRefs: attachmentRefs,
+              draftText: draftText,
+            );
+          } else if (mls != null) {
+            encrypted = await mls.encryptPayload(
+              conversation.id,
+              type,
+              sent,
+              attachmentRefs: attachmentRefs,
+              draftText: draftText,
+            );
+          } else if (type == AppPayloadType.text) {
+            encrypted = await cryptoService.encrypt(
+              conversation.id,
+              body['text'] as String,
+            );
+          } else {
+            throw StateError(
+              'Production MLS/OpenMLS encryption is not integrated',
+            );
           }
-          encrypted = await service.encryptChannelPayload(
-            conversation.id,
-            type,
-            sent,
-            channelId: route.channelId,
-            layoutGeneration: route.generation,
-            attachmentRefs: attachmentRefs,
-            draftText: draftText,
-          );
-        } else if (mls != null) {
-          encrypted = await mls.encryptPayload(
-            conversation.id,
-            type,
-            sent,
-            attachmentRefs: attachmentRefs,
-            draftText: draftText,
-          );
-        } else if (type == AppPayloadType.text) {
-          encrypted = await cryptoService.encrypt(
-            conversation.id,
-            body['text'] as String,
-          );
-        } else {
-          throw StateError(
-            'Production MLS/OpenMLS encryption is not integrated',
-          );
+        } finally {
+          _sendingTo.remove(conversation.id);
         }
         if (!_syncOwnerActive(owner, ownerGeneration)) return;
         await localStore.enqueueEnvelope(encrypted, draftText: draftText);
@@ -6245,6 +6496,8 @@ class AppState extends ChangeNotifier
       }
       succeeded = true;
     });
+    // A lost removal of a device is only taken just after the password.
+    if (succeeded) unawaited(_tendOwnDeviceList(asked: true));
     return succeeded;
   }
 
@@ -6409,6 +6662,8 @@ class AppState extends ChangeNotifier
 
   void selectConversation(String id) {
     selectedConversationId = id;
+    // Opened under the name it has now.
+    _renamedChats.remove(id);
     notifyListeners();
     // A request loads nothing until it is accepted.
     if (!_heldBack(id)) {
@@ -7143,6 +7398,7 @@ class AppState extends ChangeNotifier
       _updateScreenGuard();
       final cached = await localStore.loadSnapshot();
       if (cached != null) {
+        await _learnDirectChats(cached.conversations);
         conversations = cached.conversations;
         messagesByConversation = cached.messagesByConversation;
         conversationsLoaded = true;
@@ -7848,6 +8104,9 @@ class AppState extends ChangeNotifier
           }
           if (!_syncOwnerActive(current, ownerGeneration)) return;
         }
+        // L1: a restored server may hold an older list of this account.
+        await _tendOwnDeviceList();
+        if (!_syncOwnerActive(current, ownerGeneration)) return;
         // L1: groups the server reports no change for are still checked
         // against their members' signed lists (bounded per pass).
         try {
@@ -10131,6 +10390,8 @@ class AppState extends ChangeNotifier
     _acceptedPeers = null;
     _acceptedGroups.clear();
     _declined.clear();
+    _shownAs.clear();
+    _renamedChats.clear();
     _historyCursors.clear();
     _loadingOlder.clear();
     _busyOps.clear();
@@ -10719,7 +10980,21 @@ class AppState extends ChangeNotifier
             // leaves this device in step with the group (card I51). Catch
             // up, then reconcile again: at once on a new epoch, otherwise
             // after the change's backoff.
-            await _mlsCrypto?.abandonCommitBundle(message);
+            // One exception: a DM two devices set up at once. The server
+            // has the other one's group, so this device's half, which
+            // nobody else is in, goes too and its Welcome can be joined.
+            final otherFirst = (err.serverCode == 'mls_not_in_group' ||
+                    err.serverCode == 'mls_epoch_conflict') &&
+                (await _newConversations?.abandonNewConversation(
+                      message,
+                      added: err.serverCode == 'mls_epoch_conflict',
+                    ) ??
+                    false);
+            if (otherFirst) {
+              unawaited(refreshApprovalHoldSummary(message.conversationId));
+            } else {
+              await _mlsCrypto?.abandonCommitBundle(message);
+            }
             // The retry maps belong to this session; once it ended they
             // were cleared and must stay so.
             if (!_syncOwnerActive(current, ownerGeneration)) return;
@@ -10931,23 +11206,22 @@ class AppState extends ChangeNotifier
           // Every approved device is a leaf already: no gap to report.
           await _noteMissingJoins(change.conversationId, const <String>{}, now);
         }
-        final approvedAdds = discovered == null
-            ? await _approvedForAdd(change.add)
-            : [for (final ref in discovered) ref.deviceId];
+        if (discovered != null && discoveryComplete) {
+          // Only the tree resolves a gap, never a claimed package. Noted
+          // before the hold below may throw, so a held add still shows.
+          await _noteMissingJoins(
+            change.conversationId,
+            AppStateL1Joins._gapAccounts(discovered),
+            now,
+          );
+        }
+        final approvedAdds = await _approvedForAdd(discovered ?? change.add);
         if (approvedAdds.isEmpty &&
             change.add.isNotEmpty &&
             change.remove.isEmpty) {
           throw DeviceListNotApprovedException([
             for (final item in change.add) item.deviceId,
           ]);
-        }
-        if (discovered != null && discoveryComplete) {
-          // Only the tree resolves a gap, never a claimed package.
-          await _noteMissingJoins(
-            change.conversationId,
-            AppStateL1Joins._gapAccounts(discovered),
-            now,
-          );
         }
         final adds = approvedAdds.isEmpty
             ? const <DeviceKeyPackage>[]
@@ -11048,13 +11322,21 @@ class AppState extends ChangeNotifier
     ApprovedDeviceDiscoveryCryptoService discovery,
     String conversationId, {
     bool creating = false,
+    Set<String>? only,
     Set<String> removing = const <String>{},
   }) async {
     final members = await client.conversationMembers(
       current.token,
       conversationId,
     );
-    final memberIds = {for (final member in members) member.accountId};
+    // Nobody but its two people is ever added to a direct chat, whoever the
+    // server lists in it.
+    final people = only ?? await _directChats?.directChatPeople(conversationId);
+    final memberIds = {
+      for (final member in members)
+        if (people == null || people.contains(member.accountId))
+          member.accountId,
+    };
     // Accounts that already hold a leaf are examined as well (the native
     // call adds them), except one this change removes from the
     // conversation: a departing account never gains a device. A device
@@ -11066,7 +11348,10 @@ class AppState extends ChangeNotifier
     );
     // C3: in a private channel's group, a server-proposed account nobody
     // here picked is left out before a key package is claimed for it.
-    final missing = await _privateChannelRefs(conversationId, listed);
+    final missing = await _privateChannelRefs(conversationId, [
+      for (final ref in listed)
+        if (people == null || people.contains(ref.accountId)) ref,
+    ]);
     // The server and native commit format cap each bundle at 256 changes.
     return missing.take(256).toList();
   }
@@ -11685,19 +11970,27 @@ class AppState extends ChangeNotifier
 
   /// Creates the MLS group for a new conversation and sends each member's
   /// Welcome, so the composer works as soon as the conversation opens.
+  /// [made] runs once the group is stored here, before anything is sent.
+  /// With [only], no account but those is added, whoever the server lists.
   Future<void> _setUpConversationGroup(
     String conversationId, {
     String? kind,
+    Set<String>? only,
+    Future<void> Function()? made,
   }) async {
     if (kind != null) _creatingKinds[conversationId] = kind;
     try {
-      await _setUpConversationGroupOnce(conversationId);
+      await _setUpConversationGroupOnce(conversationId, made, only);
     } finally {
       _creatingKinds.remove(conversationId);
     }
   }
 
-  Future<void> _setUpConversationGroupOnce(String conversationId) async {
+  Future<void> _setUpConversationGroupOnce(
+    String conversationId,
+    Future<void> Function()? made,
+    Set<String>? only,
+  ) async {
     final current = session;
     final client = api;
     final mls = _mlsCrypto;
@@ -11711,6 +12004,7 @@ class AppState extends ChangeNotifier
         mls as ApprovedDeviceDiscoveryCryptoService,
         conversationId,
         creating: true,
+        only: only,
       );
       if (!_syncOwnerActive(current, ownerGeneration)) return;
       packages = await _claimListedDevices(
@@ -11725,6 +12019,7 @@ class AppState extends ChangeNotifier
     }
     if (!_syncOwnerActive(current, ownerGeneration)) return;
     await mls.initializeConversation(conversationId, packages);
+    await made?.call();
     // The creator's leaf key was made with the group.
     await _noteSelfUpdate(
       current,

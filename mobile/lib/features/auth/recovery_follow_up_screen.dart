@@ -71,6 +71,11 @@ class RecoveryFollowUpScreen extends StatelessWidget {
                     RecoveryFollowUpStep.password => _NewPasswordStep(
                         state: state,
                       ),
+                    // Review 2026-12-12: replacing the key is signed by
+                    // this device, which an interrupted recovery left off
+                    // its list. The old key puts it on first.
+                    _ when state.recoveryListNeedsRetype =>
+                      _RetypeStep(state: state),
                     _ => RecoveryKeySetup(
                         state: state,
                         intro: l10n.recoveryFollowUpKeyDetail,
@@ -161,6 +166,91 @@ class _RestoreStep extends StatelessWidget {
           onPressed: () => _skip(context),
           child: Text(l10n.recoveryFollowUpRestoreSkip),
         ),
+      ],
+    );
+  }
+}
+
+/// The recovery key typed again, when the held one was used up before this
+/// device got on its list (an interrupted recovery). Nothing typed is kept.
+class _RetypeStep extends StatefulWidget {
+  const _RetypeStep({required this.state});
+
+  final AppState state;
+
+  @override
+  State<_RetypeStep> createState() => _RetypeStepState();
+}
+
+class _RetypeStepState extends State<_RetypeStep> {
+  final _key = TextEditingController();
+  bool _working = false;
+
+  @override
+  void dispose() {
+    _key.clear();
+    _key.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final typed = _key.text;
+    if (_working || typed.trim().isEmpty) return;
+    setState(() => _working = true);
+    try {
+      final ok = await widget.state.finishRecoveryWithTypedKey(typed);
+      if (!mounted) return;
+      final message = ok
+          ? context.l10n.recoveryRetypeDone
+          : widget.state.errorFor(Ops.recoveryKey);
+      if (ok) _key.clear();
+      if (message != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(message)));
+      }
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final text = Theme.of(context).textTheme;
+    return ListView(
+      padding: const EdgeInsets.all(BoneSpacing.xl),
+      children: <Widget>[
+        Text(l10n.settingsRecoveryRetype, style: text.titleMedium),
+        const SizedBox(height: BoneSpacing.sm),
+        Text(l10n.settingsRecoveryRetypeDetail, style: text.bodyLarge),
+        const SizedBox(height: BoneSpacing.lg),
+        TextField(
+          key: const ValueKey<String>('follow-up-retype-key'),
+          controller: _key,
+          autocorrect: false,
+          enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
+          onSubmitted: (_) => _submit(),
+          decoration: InputDecoration(labelText: l10n.recoveryKeyField),
+        ),
+        const SizedBox(height: BoneSpacing.xl),
+        FilledButton(
+          key: const ValueKey<String>('follow-up-retype'),
+          onPressed: _working ? null : _submit,
+          child: Text(l10n.commonContinue),
+        ),
+        // U23: Back to the restore step, as the key step offers it.
+        if (widget.state.canGoBackToRecoveryRestore) ...<Widget>[
+          const SizedBox(height: BoneSpacing.md),
+          TextButton.icon(
+            key: const ValueKey<String>('follow-up-back'),
+            onPressed: _working
+                ? null
+                : () => unawaited(widget.state.backToRecoveryRestoreStep()),
+            icon: const Icon(Icons.arrow_back),
+            label: Text(MaterialLocalizations.of(context).backButtonTooltip),
+          ),
+        ],
       ],
     );
   }

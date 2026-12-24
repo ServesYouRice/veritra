@@ -124,6 +124,10 @@ class BoneSpacing {
   /// Readable column caps on desktop/tablet windows so toggles and chat
   /// threads never stretch across wide monitors.
   static const double maxReadingWidth = 680;
+
+  /// Settings pages with switches: a short label and its switch at the far end
+  /// of the row have to read as one. Wider than any phone held upright.
+  static const double maxSettingsWidth = 480;
   static const double maxChatWidth = 780;
 }
 

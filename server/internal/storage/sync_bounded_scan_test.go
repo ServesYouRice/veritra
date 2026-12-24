@@ -11,7 +11,7 @@ import (
 // accepted even though it names a hidden row.
 func TestSyncPageBoundedCrossesHiddenTailOnce(t *testing.T) {
 	ctx := context.Background()
-	f := newSyncVisibilityFixture(t, ctx)
+	f := newSerialSyncVisibilityFixture(t, ctx)
 	old := scopedSyncScanBudget
 	scopedSyncScanBudget = 3
 	t.Cleanup(func() { scopedSyncScanBudget = old })
@@ -112,7 +112,7 @@ func TestSyncPageBoundedStillExpiresBehindPrunedPrefix(t *testing.T) {
 // VAL-308: without the opt-in the scan has no budget.
 func TestSyncPageUnboundedIgnoresBudget(t *testing.T) {
 	ctx := context.Background()
-	f := newSyncVisibilityFixture(t, ctx)
+	f := newSerialSyncVisibilityFixture(t, ctx)
 	old := scopedSyncScanBudget
 	scopedSyncScanBudget = 3
 	t.Cleanup(func() { scopedSyncScanBudget = old })

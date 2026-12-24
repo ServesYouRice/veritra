@@ -5,6 +5,10 @@ import '../crypto/mls_limits.dart';
 // Plain records for the L1 approved-device list tables (local schema 26).
 // See `device_list_sql.dart` and docs/designs/L1-approved-device-list.md.
 
+/// Settings that hold the newest versions of an account's own list (one per
+/// account id, `OwnDeviceListHistory`). They are dropped with the pins.
+const String ownDeviceListHistoryPrefix = 'l1.own_history.';
+
 bool _same(List<int> a, List<int> b) {
   if (a.length != b.length) return false;
   for (var i = 0; i < a.length; i++) {

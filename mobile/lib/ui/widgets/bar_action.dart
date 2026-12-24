@@ -52,6 +52,11 @@ class BarAction extends StatelessWidget {
           ? IconButton.filled(
               tooltip: message,
               onPressed: onPressed,
+              // An AppBar gives its actions the bar's icon colour, which
+              // nearly vanishes on the accent fill: keep the on-accent one.
+              style: IconButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.onPrimary,
+              ),
               icon: Icon(icon),
             )
           : IconButton(

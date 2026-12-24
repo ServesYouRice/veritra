@@ -10,6 +10,13 @@ the crypto surface since the freeze is in [`crypto.md`](crypto.md).
 
 ## Frozen design surface
 
+The numbers below can fall behind the code. For the candidate under review,
+`dist/release-inventory.json` (written by `scripts/release-inventory.py`, and
+published with each release) gives the ABI version, local database version,
+server migrations, crypto crate versions, lock hashes, toolchains, server
+build flags and artifact hashes read from that commit; it wins where they
+differ. Sign it together with the commit it names.
+
 - MLS 1.0 through OpenMLS 0.10.0-rc.1 (0.9.2 until 2026-12-06, D144) using
   `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`.
 - Application marker `mls10-openmls-v1`; the server rejects other markers.
@@ -22,8 +29,10 @@ the crypto surface since the freeze is in [`crypto.md`](crypto.md).
   MLS state, rollback counter, affected ciphertext rows, decrypted history,
   dedupe marker, and sync cursor commit atomically. Local schema v12.
 - Other readable copies, all inside the same encrypted database and nowhere
-  else: unsent composer drafts (`local_drafts`, W6; deleted in the transaction
-  that queues the message), the full-text index of message text
+  else: unsent composer drafts (`local_drafts`, W6, and one row per channel
+  of a community's shared group in `local_metadata` under
+  `composer.channel_draft.`; deleted in the transaction that queues the
+  message), the full-text index of message text
   (`local_message_search`, W10; FTS5 with secure-delete, kept equal to
   `local_messages` by triggers, so an edit, delete, expiry or wipe leaves it at
   once) and the device's copy of conversation mutes. None goes in a backup

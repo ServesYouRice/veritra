@@ -184,7 +184,14 @@ def build_app_zip(
 
 # The crypto crate of the fixture candidate: the build record's commit must
 # have exactly this crypto/rust tree, and its lock hash this Cargo.lock's.
-CRYPTO_LOCK = b"# synthetic Cargo.lock\nversion = 4\n"
+def lock_bytes(*packages: tuple[str, str]) -> bytes:
+    body = "".join(f'\n[[package]]\nname = "{name}"\nversion = "{version}"\n' for name, version in packages)
+    return ("# synthetic Cargo.lock\nversion = 4\n" + body).encode()
+
+
+# Both locks pin stable OpenMLS and voprf (D144); crypto_pin_cases varies them.
+STABLE_PINS = (("openmls", "0.10.0"), ("openmls_traits", "0.7.0"), ("voprf", "0.6.0"))
+CRYPTO_LOCK = lock_bytes(*STABLE_PINS)
 CRYPTO_FILES = {"crypto/rust/Cargo.lock": CRYPTO_LOCK, "crypto/rust/src/lib.rs": b"// synthetic crate\n"}
 
 
@@ -935,6 +942,7 @@ def fixture() -> tuple[Path, dict[str, object]]:
         "src.txt": b"frozen candidate\n",
         ".go-version": b"1.25.12\n",
         "release/release-policy.json": policy_bytes(FIXTURE_POLICY),
+        "Cargo.lock": CRYPTO_LOCK,
         **CRYPTO_FILES,
     }, "candidate")
     TREE = git(temp, "rev-parse", f"{COMMIT}^{{tree}}")
@@ -2201,6 +2209,35 @@ def with_record_list(records: list[object], valid: dict[str, object]) -> dict[st
     return manifest
 
 
+def crypto_pin_cases(root: Path) -> None:
+    """Release preflight needs stable OpenMLS and voprf in both locks (D144).
+    Review finding: the G27 advisory check passed with release candidates."""
+    global COMMIT, TREE, APPROVALS_COMMIT
+    old = (COMMIT, TREE, APPROVALS_COMMIT)
+    rc = (("openmls", "0.10.0-rc.1"), ("openmls_traits", "0.7.0"), ("voprf", "0.6.0"))
+    pre = (("openmls", "0.10.0"), ("openmls_traits", "0.7.0-rc.2"), ("voprf", "0.6.0-pre.2"))
+    cases = [
+        ({"Cargo.lock": lock_bytes(*rc)}, ["Cargo.lock locks openmls 0.10.0-rc.1, not a stable release"]),
+        ({"crypto/rust/Cargo.lock": lock_bytes(*pre)}, [
+            "crypto/rust/Cargo.lock locks openmls_traits 0.7.0-rc.2, not a stable release",
+            "crypto/rust/Cargo.lock locks voprf 0.6.0-pre.2, not a stable release",
+        ]),
+        ({"Cargo.lock": lock_bytes(("openmls", "0.10.0"))}, ["Cargo.lock does not lock voprf"]),
+        # A candidate without the workspace lock fails closed.
+        ({"Cargo.lock": None}, ["candidate commit does not contain Cargo.lock"]),
+    ]
+    try:
+        for files, reasons in cases:
+            new = commit_on(root, old[0], files, "candidate with other crypto pins")
+            COMMIT, TREE = new, git(root, "rev-parse", f"{new}^{{tree}}")
+            approved = commit_on(root, new, approval_files(), "approve it")
+            APPROVALS_COMMIT = commit_on(root, approved, {"README": b"later work\n"}, "later work")
+            expect_blocked(root, {}, *reasons, extra=("--preflight",))
+    finally:
+        COMMIT, TREE, APPROVALS_COMMIT = old
+        git(root, "checkout", "-q", "--detach", COMMIT)
+
+
 def binding_cases(root: Path, valid: dict[str, object]) -> None:
     """The policy and the checkout are the candidate commit's, exactly (TASK-131)."""
     drifted = "working tree release/release-policy.json differs from the candidate commit"
@@ -2276,6 +2313,115 @@ def codeowners_cases() -> None:
         test = script.rsplit(".", 1)[0] + "_test.py"
         for path in (script, test) if (ROOT / test).exists() else (script,):
             assert "/" + path in owners, f"CODEOWNERS does not cover {path}, which the release gate runs"
+
+
+def promotion_cases() -> None:
+    """release.yml promotes the version and latest tags from the attested
+    digest, never from the build tag, and reads both back. Review finding:
+    both tags came from build-<sha> and only the version tag was checked."""
+    script = ROOT / "scripts/promote-release-image.sh"
+    workflow = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    step = workflow[workflow.index("- name: Promote verified image tags"):]
+    step = step[: step.index("\n      - ")]
+    assert "sh scripts/promote-release-image.sh \"$IMAGE\" \"$DIGEST\" \"$RELEASE_TAG\" > dist/container-image-digest.txt" in step, step
+    assert "DIGEST: ${{ steps.container.outputs.digest }}" in step and "build-" not in step, step
+    before_attest = workflow[: workflow.index("- name: Attest release artifacts")]
+    assert "schema-range > dist/schema-range.json" in before_attest
+    # The previous image is read from published releases before latest moves.
+    previous_step = before_attest.index("sh scripts/previous-release-image.sh \"$GITHUB_REPOSITORY\" \"$GITHUB_REF_NAME\" > dist/previous-image.txt")
+    assert previous_step < before_attest.index("- name: Promote verified image tags"), "previous image read after promotion"
+    image, digest, other = "ghcr.io/example/veritra", "sha256:" + "a" * 64, "sha256:" + "b" * 64
+    with tempfile.TemporaryDirectory(prefix="veritra-promote-") as temp:
+        stub = Path(temp) / "docker"
+        log = Path(temp) / "docker.log"
+        digests = Path(temp) / "digests"
+        # inspect answers with the digest that the digests file gives its tag.
+        stub.write_text(
+            "#!/bin/sh\n"
+            'echo "$*" >> "$STUB_LOG"\n'
+            'if [ "$3" = inspect ]; then\n'
+            '  awk -v tag="${4##*:}" \'$1 == tag { print "Name: x"; print "Digest: " $2 }\' "$STUB_DIGESTS"\n'
+            "fi\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+
+        def promote(*args: str, **tags: str) -> subprocess.CompletedProcess[str]:
+            log.write_text("", encoding="utf-8")
+            digests.write_text("".join(f"{tag.replace('_', '.')} {value}\n" for tag, value in tags.items()),
+                               encoding="utf-8")
+            env = dict(os.environ, PATH=f"{temp}{os.pathsep}{os.environ['PATH']}", STUB_LOG=str(log),
+                       STUB_DIGESTS=str(digests))
+            return subprocess.run([posix_shell.find("sh"), str(script), *args], text=True, capture_output=True,
+                                  check=False, env=env)
+
+        good = promote(image, digest, "v1.2.3", v1_2_3=digest, latest=digest)
+        assert good.returncode == 0, good.stderr
+        assert good.stdout == f"{image}:v1.2.3@{digest}\n", good.stdout
+        calls = log.read_text(encoding="utf-8").splitlines()
+        assert calls == [
+            f"buildx imagetools create --tag {image}:v1.2.3 --tag {image}:latest {image}@{digest}",
+            f"buildx imagetools inspect {image}:v1.2.3",
+            f"buildx imagetools inspect {image}:latest",
+        ], calls
+        for tags, reason in (
+            ({"v1_2_3": digest, "latest": other}, f"{image}:latest names {other}, not the attested {digest}"),
+            ({"v1_2_3": other, "latest": digest}, f"{image}:v1.2.3 names {other}, not the attested {digest}"),
+            ({"v1_2_3": digest}, f"{image}:latest names no digest"),
+        ):
+            result = promote(image, digest, "v1.2.3", **tags)
+            assert result.returncode != 0 and reason in result.stderr, (tags, result.stderr)
+        # A malformed digest, image or tag stops before anything is pushed.
+        for args in ((image, "build-abc", "v1.2.3"), (image, "sha256:" + "A" * 64, "v1.2.3"),
+                     (image + ":build-x", digest, "v1.2.3"), (image, digest, "latest"), (image, digest)):
+            result = promote(*args)
+            assert result.returncode != 0 and log.read_text(encoding="utf-8") == "", (args, result.stderr)
+
+
+def previous_release_cases() -> None:
+    """previous-image.txt names the last published release's image. Review
+    finding A1: read from latest, a re-run of a failed release (latest
+    already moved, nothing published) named its own first attempt."""
+    script = ROOT / "scripts/previous-release-image.sh"
+    repo, image = "example/veritra", "ghcr.io/example/veritra"
+    older = f"{image}:v0.9.0@sha256:" + "c" * 64
+    with tempfile.TemporaryDirectory(prefix="veritra-previous-") as temp:
+        # gh answers from STUB_RELEASE ("tag" or "tag asset-line"), or 404.
+        stub = Path(temp) / "gh"
+        stub.write_text(
+            "#!/bin/sh\n"
+            'case "$*" in\n'
+            '  *releases/latest*)\n'
+            '    [ -n "${STUB_ERROR-}" ] && { echo "$STUB_ERROR" >&2; exit 1; }\n'
+            '    [ -n "${STUB_RELEASE-}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }\n'
+            '    tag=${STUB_RELEASE%% *}; [ "$tag" = "$STUB_RELEASE" ] && echo "$tag" || echo "$tag https://api.example/asset/1" ;;\n'
+            '  *asset/1*) echo "${STUB_RELEASE#* }" ;;\n'
+            '  *) exit 9 ;;\n'
+            "esac\n",
+            encoding="utf-8",
+        )
+        stub.chmod(0o755)
+
+        def previous(tag: str = "v1.0.0", **env_extra: str) -> subprocess.CompletedProcess[str]:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("STUB_")}
+            env.update(PATH=f"{temp}{os.pathsep}{os.environ['PATH']}", **env_extra)
+            return subprocess.run([posix_shell.find("sh"), str(script), repo, tag], text=True,
+                                  capture_output=True, check=False, env=env)
+
+        # A failed attempt publishes nothing, so a re-run names the same image.
+        for _attempt in (1, 2):
+            result = previous(STUB_RELEASE=f"v0.9.0 {older}")
+            assert result.returncode == 0 and result.stdout == older + "\n", result.stderr
+        first = previous()
+        assert first.returncode == 0 and first.stdout == "none\n", first.stderr
+        for env, reason in (
+            ({"STUB_ERROR": "gh: Bad credentials (HTTP 401)"}, "could not read the latest published release"),
+            ({"STUB_RELEASE": f"v1.0.0 {older}"}, "v1.0.0 is already the latest published release"),
+            ({"STUB_RELEASE": "v0.9.0"}, "release v0.9.0 has no container-image-digest.txt"),
+            ({"STUB_RELEASE": f"v0.9.0 {image}:v0.9.0"}, "does not name an image by digest"),
+        ):
+            result = previous(**env)
+            assert result.returncode != 0 and reason in result.stderr and result.stdout == "", (env, result.stderr)
 
 
 def release_readiness_cases() -> None:
@@ -2359,6 +2505,8 @@ def release_readiness_cases() -> None:
 
 def main() -> int:
     codeowners_cases()
+    promotion_cases()
+    previous_release_cases()
     signature_vector_cases()
     release_readiness_cases()
     root, manifest = fixture()
@@ -2367,6 +2515,7 @@ def main() -> int:
         qa01_cases(root, manifest)
         approval_cases(root, manifest)
         binding_cases(root, manifest)
+        crypto_pin_cases(root)
         crypto_source_cases(root, manifest)
         qa02_cases(root, manifest)
         android_cases(root, manifest)

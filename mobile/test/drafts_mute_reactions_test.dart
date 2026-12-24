@@ -223,6 +223,82 @@ void main() {
       expect((await again.loadDrafts()).keys, <String>['conv_2']);
     });
 
+    test('a channel keeps its own draft, apart from the conversation\'s',
+        () async {
+      final a = draftKeyFor('conv_1', 'chan_a');
+      final b = draftKeyFor('conv_1', 'chan_b');
+      final other = draftKeyFor('conv_10', 'chan_a');
+      final store = createStore();
+      await store.saveDraft(a, 'for A', replyTo: 'dev:1');
+      // The same words wait in B, in the group-wide draft and elsewhere.
+      await store.saveDraft(b, 'for A');
+      await store.saveDraft('conv_1', 'for A');
+      await store.saveDraft(other, 'for A');
+      await reopen();
+
+      final again = createStore();
+      final drafts = await again.loadDrafts();
+      expect(drafts['conv_1']!.text, 'for A');
+      expect(drafts[a]!.text, 'for A');
+      expect(drafts[a]!.replyTo, 'dev:1');
+      expect(drafts[b]!.text, 'for A');
+
+      // Sending to channel A clears A's draft in the same transaction, and
+      // no other draft with the same words.
+      await again.saveCryptoState(
+        StoredCryptoState(
+          counter: 1,
+          stateKey: List<int>.filled(32, 1),
+          sealedState: <int>[1],
+        ),
+        0,
+      );
+      await again.commitOutgoingApplicationTransition(
+        OutgoingApplicationStateTransition(
+          expectedCounter: 1,
+          expectedCursor: 0,
+          state: StoredCryptoState(
+            counter: 2,
+            stateKey: List<int>.filled(32, 1),
+            sealedState: <int>[2],
+          ),
+          envelope: MessageEnvelope(
+            conversationId: 'conv_1',
+            idempotencyKey: 'act_1',
+            ciphertext: <int>[1, 2, 3],
+            cryptoProtocol: 'mls10-openmls-v1',
+          ),
+          draftText: 'for A',
+          messageEffects: const <MessageEffect>[
+            InsertMessageEffect(
+              key: 'dev_own:act_1',
+              conversationId: 'conv_1',
+              senderAccountId: 'acct_own',
+              senderDeviceId: 'dev_own',
+              kind: LocalMessageKind.text,
+              body: 'for A',
+              channelId: 'chan_a',
+              createdAt: 1,
+              state: LocalMessageState.pending,
+            ),
+          ],
+        ),
+      );
+      expect(
+        (await again.loadDrafts()).keys,
+        unorderedEquals(<String>['conv_1', b, other]),
+      );
+
+      await again.deleteDraft(b);
+      expect((await again.loadDrafts()).containsKey(b), isFalse);
+
+      // A session expiry keeps channel drafts; sign-out wipes them.
+      await again.clearCachedState(preserveOutbox: true, keepDrafts: true);
+      expect((await again.loadDrafts()).containsKey(other), isTrue);
+      await again.clearCachedState(preserveOutbox: true);
+      expect(await again.loadDrafts(), isEmpty);
+    });
+
     test('sending the draft deletes it in the same transaction', () async {
       final store = createStore();
       await store.saveCryptoState(
@@ -594,6 +670,21 @@ void main() {
       expect(state.isMuted('conv_1'), isFalse);
       expect(await store.loadConversationMutes(), isEmpty);
     });
+  });
+
+  test('a conversation that goes takes its channels\' drafts with it', () {
+    final drafts = ComposerDrafts();
+    final changed = <String>[];
+    drafts.onChanged = changed.add;
+    drafts.setText(draftKeyFor('conv_1', 'chan_a'), 'a');
+    drafts.setText(draftKeyFor('conv_2', 'chan_a'), 'b');
+    drafts.setText('conv_2', 'c');
+    changed.clear();
+    drafts.retainOnly(<String>['conv_2']);
+    expect(changed, <String>[draftKeyFor('conv_1', 'chan_a')]);
+    expect(drafts.textFor(draftKeyFor('conv_2', 'chan_a')), 'b');
+    drafts.remove('conv_2');
+    expect(drafts.isEmpty, isTrue);
   });
 
   test('ComposerDrafts reports changes but not loads or session clears', () {

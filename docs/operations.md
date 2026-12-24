@@ -114,7 +114,12 @@ backup restored within its window.
   `http` only for a loopback host). The recovery proof names this origin and
   the server checks it against this setting only, never `Host` or forwarded
   headers, so a look-alike origin relaying to the server is refused. Use the
-  one permanent hostname. While it is unset, every `/api/v1/account-recovery/`
+  one permanent hostname. Compose refuses to start until the variable is set;
+  an empty value turns recovery and history backups off on purpose. `doctor`,
+  `init`, the `security_posture` log line and `account_recovery` in
+  `GET /api/v1/setup/status` say whether they are on, and the app warns the
+  person creating the owner account when they are off. While it is unset,
+  every `/api/v1/account-recovery/`
   route and `PUT /api/v1/account/recovery-key` answer 503
   `recovery_not_configured`, and `GET /api/v1/account/recovery-key` reports
   `available: false`. When set, that `GET` also returns it as
@@ -157,7 +162,9 @@ gates below). No setting, no new dependency.
   (up to 100 `{account_id, after}` items, at most 256 statements in the
   answer, `more` and `found` per item) and `POST /api/v1/account/device-list`
   (migration genesis with recent auth, repair removal of already revoked
-  devices, recovery version). Readers are the account itself and accounts that
+  devices, recovery version). `POST /api/v1/account/device-list/history`
+  takes versions a restored server lost from the account's own devices (at
+  most 64; see [Restore safety](#restore-safety)). Readers are the account itself and accounts that
   share a conversation with it; any other request, and an unknown account,
   get the same 404 (`found: false` in a batch).
 - **New field.** Setup, register, both device-link approvals, device revoke
@@ -519,6 +526,24 @@ every category row once. The mobile client writes the bounded pages to a local
 
 ## Upgrade and rollback
 
+**Upgrading a Compose install from a release before these changes.** Nothing
+changes for existing data, but check three settings. Put them in a `.env` file
+next to `docker-compose.yml`, so that the scheduled backup gets them too.
+
+- **Public origin.** Compose now refuses every command, the backup job
+  included, until `PRIVATE_MESSENGER_PUBLIC_ORIGIN` is set (an empty value
+  runs without account recovery and history backups).
+- **Off-host copy.** The backup job no longer copies to `./offsite-backups`
+  by itself. If storage is mounted there, set
+  `PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH=./offsite-backups`. Without it the
+  job makes local backups only, and no alert says so.
+- **Marker file.** Create the empty `veritra-off-host` file on the off-host
+  storage before the next backup run, or the run fails at the off-host step
+  (its local backup is kept). An rclone mount is no longer supported there:
+  see [Scheduled backups](#scheduled-backups).
+
+Then, as for every upgrade:
+
 1. Run a completed backup and copy its whole directory off-host.
 2. Stop the service and verify the server process exited.
 3. Install the pinned release artifact or container, then start one replica.
@@ -547,20 +572,41 @@ over with an empty database; every app must then start fresh too
 refusal changes nothing, so retrying it with the same data fails the same
 way. Going back from a release that
 has any of them to one that does not is roll forward or restore, never a
-revert. The `database_schema_newer_than_binary` warning names what the older
-binary does not know; its `/readyz` passes regardless, so health checks do
-not show a bad rollback. Data written after the upgrade is lost with the
-restore, which is why rolling forward comes first.
+revert. The server enforces this list: each applied contract step is
+recorded in the database (`schema_contract_steps`), and a server that does
+not carry a recorded step refuses to start and names it (below). Data written
+after the upgrade is lost with the restore, which is why rolling forward
+comes first.
 
-An older binary on a newer database starts: it applies nothing, leaves the
-newer migrations alone, and (from the release that carries the warning) logs
+An older binary on a newer database whose newer migrations are all additive
+starts: it applies nothing, leaves the newer migrations alone, and logs
 `database_schema_newer_than_binary` with the number and names of the
-migrations it does not know. It never refuses, so a rollback across a
-migration that dropped or rebuilt a table starts, answers `/readyz`, and then
-fails on the routes that use that table (rehearsed: community creation
-answered 500 after a rollback across migration 0082). Read the warning,
-check whether the migrations between the two releases only added tables,
-columns or indexes, and otherwise restore the matching pre-upgrade backup. To
+migrations it does not know. That is the supported revert. If the database
+records a contract step the binary does not carry, the binary does not start:
+`serve`, `init`, `migrate` and `reset-owner-password` fail with `database
+schema is incompatible with this binary`, naming the migration, and `serve` logs
+`database_schema_incompatible` at error level. In the cluster a revert across
+a contract step therefore crash-loops on the startup probe instead of
+answering 500; that is intended. Roll forward, or restore the pre-upgrade
+backup with its binary (`restore` does not migrate, so the older binary can
+restore its own backup over the newer database). `verify-backup` refuses a
+backup written by a newer release past a contract step for the same reason.
+The refusal changes nothing in the database.
+
+Only binaries that carry the check can refuse. Releases built before it
+ignore the record, start on any newer database and fail on the routes whose
+tables changed (rehearsed: community creation answered 500 after a rollback
+across migration 0082); for a revert to one of them, read the warning (if it
+has one) and apply the rule above by hand. To see what a release can be
+rolled back to, run `messenger-server schema-range` on its binary: it prints
+one JSON line, for example
+`{"format":"veritra-schema-range/1","latest_migration":"...","oldest_compatible_migration":"...","contract_migrations":[...]}`,
+without opening a database. Reverting from release N to release M by the
+binary alone is safe only when every name in N's `contract_migrations` is
+also in M's (`oldest_compatible_migration` is the newest of them, as a
+summary); a release without a recorded range counts as unsafe. New migrations
+declare `-- rollback: additive` or `-- rollback: contract` in their header
+(`server/migrations/contract.go`; a test refuses one without it). To
 rehearse a rollback locally: `scripts/rehearse-schema-rollback.sh OLD_REV`
 (results: `testing/evidence/server-schema-rollback-2026-11-21.md`).
 
@@ -757,9 +803,11 @@ needs, whatever its files look like:
   transaction), so a Job using the new image would find the old pod still
   holding the lock and never finish. On rollback, the older binary checks
   the checksums of the migrations it knows and leaves newer ones alone
-  (`TestOlderBinaryMigrateIsANoOpOnANewerSchema`), so it starts; it works
-  only if those newer migrations were additive. Across an incompatible
-  migration, restore the matching backup instead (see Restore safety). The
+  (`TestOlderBinaryMigrateIsANoOpOnANewerSchema`), so it starts when those
+  newer migrations were additive. Across a contract step it refuses to
+  start (from the release that carries the check; "The rollback rule"), so
+  the pod crash-loops; restore the matching backup instead (see Restore
+  safety) or roll forward. The
   k3s rehearsal's upgrade and rollback used images with the same schema;
   schema skew was rehearsed separately with local binaries
   (`scripts/rehearse-schema-rollback.sh`, evidence in
@@ -837,7 +885,7 @@ The app accepts only HTTPS and has no "skip certificate check". For a second PC 
 
 1. **Domain name:** Use a hostname in a domain you control, e.g. `chat.example.com`.
 2. **DNS:** Point the record at the server PC's local LAN address (or public DNS record resolving to the private IP).
-3. **Caddy setup:** In `deploy/caddy/Caddyfile`, set your hostname (replace `messenger.example.com` and email), set `VERITRA_IMAGE` in `deploy/docker-compose.yml`, and start Caddy with:
+3. **Caddy setup:** In `deploy/caddy/Caddyfile`, set your hostname (replace `messenger.example.com` and email), set `VERITRA_IMAGE` in `deploy/docker-compose.yml`, set `PRIVATE_MESSENGER_PUBLIC_ORIGIN=https://chat.example.com` (Compose refuses to start without it; an empty value runs without account recovery and history backups), and start Caddy with:
    ```sh
    docker compose --profile caddy up -d
    ```
@@ -846,7 +894,7 @@ The app accepts only HTTPS and has no "skip certificate check". For a second PC 
 
 #### Path B: Internal CA (local network only, no public domain)
 
-1. **Server PC configuration:** Edit `deploy/caddy/Caddyfile` in place. Change the site block domain to a local DNS name (for example, `veritra.home.arpa`) and add `tls internal` inside that site block. Keep the security headers and log filters intact (they prevent token leakage in Caddy logs). Start Caddy:
+1. **Server PC configuration:** Edit `deploy/caddy/Caddyfile` in place. Change the site block domain to a local DNS name (for example, `veritra.home.arpa`) and add `tls internal` inside that site block. Keep the security headers and log filters intact (they prevent token leakage in Caddy logs). Set `PRIVATE_MESSENGER_PUBLIC_ORIGIN=https://veritra.home.arpa` (Compose refuses to start without it). Start Caddy:
    ```sh
    docker compose --profile caddy up -d
    ```
@@ -1238,6 +1286,7 @@ downward API) and let only the collector's namespace reach port 9090.
 | `VeritraBackupStale` (critical) | No verified backup for 26 h | Read the newest backup run's `scheduled-backup` log; check that the backup job is scheduled at all |
 | `VeritraBackupNeverSucceeded` (critical) | No verified backup since install | Run a backup now (`scheduled-backup`; in the owner's cluster the `backup-now` admin run) |
 | `VeritraBackupFailing` (warning) | The last backup run(s) failed | `last_failure_step` in `<data dir>/backup-status.json` names the step (backup, verify, ...); check disk space first |
+| `VeritraOffHostBackupStale` (critical) | The backup job has (or once had) an off-host directory, but no copy there was verified for 26 h (or ever) | Check that the storage is mounted and holds `veritra-off-host` and that the job still has `PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR`, then run a backup; the local backup may still be fine. Only `PRIVATE_MESSENGER_BACKUP_OFFSITE=off` stops it on purpose |
 | `VeritraServerDown` (critical) | Metrics not scraped for 5 min, or no target at all | Check the server pod or process, then the network policy and the collector |
 
 **External uptime check.** Monitor `https://<host>/healthz` from outside
@@ -1404,16 +1453,62 @@ How a provider's refusal is treated:
 1. writes a backup to `<data dir>/backups/veritra-<UTC time>`;
 2. proves it with a disposable restore drill (restore into a scratch
    directory, migrate, check); a backup is not a success until this passes;
-3. copies it to `PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR`, verifies every file
+3. if `PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR` is set, checks that off-host
+   storage is mounted there, copies the backup to it, verifies every file
    there against the manifest, and only then publishes it under its name;
 4. keeps the newest `PRIVATE_MESSENGER_BACKUP_KEEP` (default 7) scheduled
-   backups in each place. Nothing else in those directories is removed.
+   backups in each place. Nothing else in those directories is removed. A
+   backup dated in the future comes from a wrong clock: it is neither counted
+   nor removed, and every run fails at the prune step and names it, with its
+   own backup kept, until you move or delete it. With a wrong keep count (not
+   1 to 365) the run still makes its backup and the off-host copy, removes
+   nothing in either place and fails at the prune step; correct it soon,
+   because backups pile up on the data volume until then.
 
-The off-host directory is a mount from separately controlled storage (NFS,
-SMB, an rclone or restic mount). Its credentials live in that mount's own
-configuration, so none pass through the server's environment or logs. Run the
+The off-host directory is a mount from separately controlled storage: NFS or
+SMB, never an rclone or restic mount (see below). Its credentials live in that
+mount's own configuration, so none pass through the server's environment or logs. Create
+an empty file named `veritra-off-host` on that storage once. Before it copies
+or prunes anything there, the job refuses a directory that is absent, lacks
+that file (the storage is not mounted) or is on the same file system as the
+live data (not compared on Windows). It cannot tell a second disk in the same
+host from remote storage; that part is yours. Without the variable the run
+makes a local backup only and prints `off-host copy: NONE`; use that when
+something else copies `<data dir>/backups`, as rclone does on k3s. Once a
+run has had the variable, a run without it fails at the off-host step and the
+off-host alert stays on, so a cron entry or manual run that lost the setting
+is not mistaken for a choice. To stop copying off-host on purpose, unset the
+variable and set `PRIVATE_MESSENGER_BACKUP_OFFSITE=off`; the run then prints
+`off-host copy: OFF`. `off` with the directory still set, or any other value,
+fails the run at the off-host step, after its local backup. Compose sets the variable when
+`PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH` names the host directory, and passes
+`PRIVATE_MESSENGER_BACKUP_OFFSITE` on. Run the
 job daily with `deploy/systemd/private-messenger-backup.timer`, or with
 `docker compose --profile backup run --rm backup` from the host scheduler.
+
+**Object storage (S3, R2 and the like) gets a second step, not a mount.** The
+job proves the off-host copy by reading it back. An rclone mount can answer
+from a write cache on this host, so a copy the storage refused counts as
+verified, and pruning then removes the older good ones; a restic mount is
+read-only. Leave `PRIVATE_MESSENGER_BACKUP_OFFSITE_DIR` unset (a job that once
+had it also needs `PRIVATE_MESSENGER_BACKUP_OFFSITE=off`) and run this after
+every backup job, from its own service, because the backup service has no
+network:
+
+```sh
+rclone copy --checksum --immutable --include '/veritra-*/**' <data dir>/backups offsite:backups &&
+  rclone check --one-way --include '/veritra-*/**' <data dir>/backups offsite:backups
+```
+
+`rclone check` compares the size and checksum of every file with what the
+storage reports (`rclone cryptcheck` for an encrypted remote). The server's
+off-host metrics and alert do not see this copy, so alert on a failure of this
+step, and once a month download a copy and run `verify-backup` on it. rclone
+deletes nothing there; let the bucket's rules expire old copies, as in
+[Off-host backups in R2](#off-host-backups-in-r2), but later than the job
+prunes the local ones, or the check fails on copies that expired. Under
+Compose the backups are in `/data/backups` on the `messenger-data` volume: run
+rclone in a container of its own with that volume mounted read-only.
 
 Recovery objectives: with the daily timer the recovery point is at most 24
 hours (plus the timer's 15-minute jitter); the recovery time is the restore
@@ -1423,8 +1518,23 @@ below plus a server start, usually minutes for a single node. Alert when
 above zero (see [Monitoring and alerts](#monitoring-and-alerts)). The metrics and `<data dir>/backup-status.json` hold times, a
 failure step and a count only.
 
+The last verified local backup, the last verified off-host copy and the last
+restore test of an off-host copy are recorded apart
+(`veritra_backup_local_*` and `veritra_backup_offhost_*`; `doctor` prints all
+three). When no off-host copy is set up, `doctor` adds one warning; the backup
+still counts as done, and neither command's exit status changes. The warning
+also shows where something else copies the backups, as rclone does on k3s: the
+server does not see that copy. A failed off-host copy leaves the local result
+green and the off-host one at its old time. For the restore test, run `verify-backup` on a copy in
+the off-host directory, monthly and after any change to the storage:
+`docker compose --profile backup run --rm backup verify-backup
+/offsite/veritra-<UTC time>`.
+
 `messenger-server verify-backup <path>` runs the same restore drill on any
-backup, for example on the off-host copy from a clean host.
+backup, for example on the off-host copy from a clean host. It passes only
+when the database is sound and every encrypted file it refers to is in the
+backup, so a copy of the database alone fails the drill once the instance
+holds an attachment or a history backup.
 
 Downloads verify each 64 KiB chunk of an encrypted blob before sending it,
 so damage in a part nobody requests is not noticed by downloads. The backup
@@ -1454,10 +1564,28 @@ cleaned. Restore and recovery hold `<database>.restore.lock` and a
 `.veritra-restore.lock` in the database's directory; these small files stay
 in place and must not be deleted while a command runs. Two instances whose
 databases share a directory cannot restore at the same time, and a crashed
-restore of one blocks recovery of the other until it is settled. A migration applies its SQL and its `schema_migrations` record in one
+restore of one blocks recovery of the other until it is settled.
+
+A bare database file can still be restored, as older tools wrote it. The
+output then starts with `PARTIAL RESTORE` and how many encrypted files are
+missing, and `doctor` fails until they are back in the blob directory.
+
+A migration applies its SQL and its `schema_migrations` record in one
 transaction; a failing migration leaves the database as it was. Rolling back
 across an incompatible migration means restoring the matching backup, never a
 hand-written down migration.
+
+**Device lists after a restore.** The restored server holds the approved-device
+lists of the backup. Accounts whose list changed since are closed to new chats
+until the server has their newest list again. Their apps send it by
+themselves at the next start or sync; you do nothing. Two cases need a person:
+
+| Changed after the backup | What happens |
+|---|---|
+| A device was removed | It is signed in again. The removal comes back once the person signs in or types the password on another device. Ask people to check their device list after a restore |
+| A device was linked, or the recovery key was set | The server cannot take the newer list. The account stays closed to new chats and cannot change its devices; there is no repair for this yet. Its existing chats go on. To keep a lost device out, change the password and remove the passkeys it could use |
+
+`device_list_history_refused` (409) in an app's answer is the second case.
 
 ## Off-host restore drill
 
@@ -1537,7 +1665,7 @@ run (C8): one group of 500 accounts, with the member limit at 500 and
 `DELIVERIES_PER_MINUTE` at 1,002 set for the container; `-group-size`
 resizes it, and `VERITRA_CAPACITY_SERVER_ENV` passes other server settings.
 Where Docker cannot run, `VERITRA_CAPACITY_HOST=1` runs the server as a host
-process (load scenario only, no CPU or memory limit; label those numbers as
+process (load and backup scenarios only, no CPU or memory limit; label those numbers as
 host-process numbers). `go test -run Scenario ./internal/app` replays a provider stall and a
 restart with wake work in flight. Run `promtool test rules
 veritra-alerts.test.yml veritra-alerts.cluster.test.yml` in `deploy/monitoring` after changing a rule.

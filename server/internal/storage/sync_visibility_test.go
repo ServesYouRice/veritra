@@ -18,7 +18,13 @@ type syncVisibilityFixture struct {
 // blocked, and a bystander who blocked nobody.
 func newSyncVisibilityFixture(t *testing.T, ctx context.Context) *syncVisibilityFixture {
 	t.Helper()
-	store, _ := newTestStore(t, ctx)
+	runBeside(t)
+	return newSerialSyncVisibilityFixture(t, ctx)
+}
+
+func newSerialSyncVisibilityFixture(t *testing.T, ctx context.Context) *syncVisibilityFixture {
+	t.Helper()
+	store, _ := newSerialTestStore(t, ctx)
 	t.Cleanup(func() { store.Close() })
 	owner := createTestOwner(t, ctx, store)
 	invite, err := store.CreateInvite(ctx, owner.Account.ID, 2, nil)

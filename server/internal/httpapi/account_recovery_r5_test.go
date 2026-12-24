@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -43,6 +44,20 @@ func TestRecoveryKeyStatusNamesThePublicOrigin(t *testing.T) {
 		}
 		if got != origin {
 			t.Fatalf("public_origin = %v, want %s", got, origin)
+		}
+	}
+}
+
+// The setup status says whether recovery works here, so the person setting
+// up the server learns it before the first account exists (C12). It names no
+// origin: that stays for signed-in clients.
+func TestSetupStatusSaysWhetherRecoveryIsAvailable(t *testing.T) {
+	for origin, want := range map[string]string{"": `"account_recovery":false`, recoveryTestOrigin: `"account_recovery":true`} {
+		application := openRecoveryApp(t, t.TempDir(), origin)
+		t.Cleanup(func() { _ = application.Close() })
+		status, body := doJSON(t, application.Handler(), http.MethodGet, "/api/v1/setup/status", "", nil)
+		if status != http.StatusOK || !bytes.Contains(body, []byte(want)) || bytes.Contains(body, []byte("chat.example.com")) {
+			t.Fatalf("origin %q: status=%d body=%s", origin, status, body)
 		}
 	}
 }

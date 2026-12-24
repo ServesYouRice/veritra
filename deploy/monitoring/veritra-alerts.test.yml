@@ -8,6 +8,39 @@ evaluation_interval: 1m
 tests:
   - interval: 1m
     input_series:
+      # The off-host copy has been failing for over a day.
+      - series: 'veritra_backup_offhost_configured{job="veritra-metrics", instance="stale"}'
+        values: '1x30'
+      - series: 'veritra_backup_offhost_last_success_age_seconds{job="veritra-metrics", instance="stale"}'
+        values: '93660+60x30'
+      # A platform that copies backups itself never pages here.
+      - series: 'veritra_backup_offhost_configured{job="veritra-metrics", instance="platform"}'
+        values: '0x30'
+      - series: 'veritra_backup_offhost_last_success_age_seconds{job="veritra-metrics", instance="platform"}'
+        values: '-1x30'
+      # Configured, and no copy has ever been verified.
+      - series: 'veritra_backup_offhost_configured{job="veritra-metrics", instance="never"}'
+        values: '1x30'
+      - series: 'veritra_backup_offhost_last_success_age_seconds{job="veritra-metrics", instance="never"}'
+        values: '-1x30'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: VeritraOffHostBackupStale
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: VeritraOffHostBackupStale
+        exp_alerts:
+          - exp_labels: {severity: critical, job: veritra-metrics, instance: stale}
+            exp_annotations:
+              summary: No verified off-host copy of a Veritra backup in the last 26 hours.
+              runbook_url: https://github.com/ServesYouRice/veritra/blob/main/docs/operations.md#monitoring-and-alerts
+          - exp_labels: {severity: critical, job: veritra-metrics, instance: never}
+            exp_annotations:
+              summary: No verified off-host copy of a Veritra backup in the last 26 hours.
+              runbook_url: https://github.com/ServesYouRice/veritra/blob/main/docs/operations.md#monitoring-and-alerts
+
+  - interval: 1m
+    input_series:
       # 5% free on the database volume, 25% on the blob volume.
       - series: 'veritra_storage_filesystem_avail_bytes{job="veritra-metrics", volume="database"}'
         values: '1073741824x30'

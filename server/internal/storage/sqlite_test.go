@@ -1192,7 +1192,53 @@ func TestSyncEventFailureRollsBackDurableMutations(t *testing.T) {
 	}
 }
 
+// testPasswordHashes keeps one hash per password for the two helpers every test
+// starts with (createTestOwner, registerTestMember): hashing is slow by design,
+// and it made up half the time of most tests under the race detector. A test
+// about a new password hashes it itself.
+var testPasswordHashes sync.Map
+
+func testPasswordHash(password string) (string, error) {
+	if hash, ok := testPasswordHashes.Load(password); ok {
+		return hash.(string), nil
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		return "", err
+	}
+	testPasswordHashes.Store(password, hash)
+	return hash, nil
+}
+
+// testsBeside holds the tests runBeside has let go, because a test may call
+// t.Parallel only once and some open two stores.
+var testsBeside sync.Map
+
+// runBeside lets a test with its own database run beside the others: one after
+// another, the race-tested package takes longer than CI's time limit. Subtests
+// stay in order within their test.
+func runBeside(tb testing.TB) {
+	tb.Helper()
+	t, ok := tb.(*testing.T)
+	if !ok || strings.Contains(t.Name(), "/") {
+		return
+	}
+	if _, again := testsBeside.LoadOrStore(t, true); again {
+		return
+	}
+	t.Cleanup(func() { testsBeside.Delete(t) })
+	t.Parallel()
+}
+
 func newTestStore(t *testing.T, ctx context.Context) (*Store, config.Config) {
+	t.Helper()
+	runBeside(t)
+	return newSerialTestStore(t, ctx)
+}
+
+// newSerialTestStore is for a test that changes a package variable or has a
+// short deadline. Those tests all end before the ones beside each other go on.
+func newSerialTestStore(t *testing.T, ctx context.Context) (*Store, config.Config) {
 	t.Helper()
 	dir := t.TempDir()
 	cfg := config.Config{
@@ -1280,7 +1326,7 @@ func createTestOwner(t *testing.T, ctx context.Context, store *Store) AccountDev
 	if err != nil {
 		t.Fatalf("reserve owner enrollment: %v", err)
 	}
-	hash, err := auth.HashPassword("owner-password-123")
+	hash, err := testPasswordHash("owner-password-123")
 	if err != nil {
 		t.Fatalf("hash password: %v", err)
 	}
@@ -1305,7 +1351,7 @@ func registerTestMember(t *testing.T, ctx context.Context, store *Store, inviteC
 	if err != nil {
 		t.Fatalf("reserve member enrollment: %v", err)
 	}
-	hash, err := auth.HashPassword("member-password-123")
+	hash, err := testPasswordHash("member-password-123")
 	if err != nil {
 		t.Fatalf("hash password: %v", err)
 	}

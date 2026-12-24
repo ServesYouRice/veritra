@@ -760,16 +760,67 @@ func restore(cfg config.Config, args []string, stdout io.Writer) error {
 		return err
 	}
 	_ = syncDir(filepath.Dir(live))
+	if staged.blobs == "" {
+		reportDatabaseOnlyRestore(live, liveBlobs, stdout)
+	}
 	fmt.Fprintf(stdout, "database restored to: %s\n", cfg.DatabasePath)
 	if journal.DatabaseRollback != "" {
 		fmt.Fprintf(stdout, "previous database preserved for rollback: %s\n", journal.DatabaseRollback)
 	}
-	if staged.blobs == "" {
-		fmt.Fprintln(stdout, "warning: legacy database-only restore does not include encrypted blobs")
-	} else if journal.BlobsRollback != "" {
+	if staged.blobs != "" && journal.BlobsRollback != "" {
 		fmt.Fprintf(stdout, "previous blob directory preserved for rollback: %s\n", journal.BlobsRollback)
 	}
 	return nil
+}
+
+// reportDatabaseOnlyRestore says, before anything else, what a legacy restore
+// of a bare database file did not bring back. Such a backup holds no encrypted
+// files, so only those already in the blob directory are there.
+func reportDatabaseOnlyRestore(database, blobDir string, stdout io.Writer) {
+	missing, total, err := missingBlobs(context.Background(), database, blobDir)
+	switch {
+	case err != nil:
+		fmt.Fprintln(stdout, "PARTIAL RESTORE: this backup is a database without its encrypted files, and they could not be checked; run `messenger-server doctor`")
+	case missing > 0:
+		fmt.Fprintf(stdout, "PARTIAL RESTORE: %d of %d referenced encrypted files are missing; this backup is a database without them, so those attachments and history backups cannot be opened\n", missing, total)
+	default:
+		fmt.Fprintf(stdout, "database-only restore: all %d referenced encrypted files are in place\n", total)
+	}
+}
+
+// missingBlobs counts the encrypted files the database refers to and how many
+// of them are absent from dir or have another size. Uploads write the file
+// before its row and deletions remove the row first, so on a running server
+// only a deletion can look like a loss: what seems missing is checked against
+// the database once more.
+func missingBlobs(ctx context.Context, database, dir string) (missing, total int, err error) {
+	references, _, err := storage.ListDatabaseBlobReferences(ctx, database)
+	if err != nil {
+		return 0, 0, err
+	}
+	lost := map[string]bool{}
+	for _, reference := range references {
+		info, err := os.Stat(filepath.Join(dir, filepath.Base(reference.StorageKey)))
+		if err != nil && !os.IsNotExist(err) {
+			return 0, 0, err
+		}
+		if err != nil || !info.Mode().IsRegular() || info.Size() != reference.SizeBytes {
+			lost[reference.StorageKey] = true
+		}
+	}
+	if len(lost) == 0 {
+		return 0, len(references), nil
+	}
+	references, _, err = storage.ListDatabaseBlobReferences(ctx, database)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, reference := range references {
+		if lost[reference.StorageKey] {
+			missing++
+		}
+	}
+	return missing, len(references), nil
 }
 
 // entryPresent reports whether a directory entry exists at path, without
@@ -1088,7 +1139,9 @@ func makeDrillDir(cfg config.Config) (string, error) {
 
 // verifyBackup is a disposable restore drill: the backup is restored into a
 // throwaway directory, migrated and checked, and the directory removed. A
-// backup counts as good only after this passes.
+// backup counts as good only after this passes: the database is sound and
+// every encrypted file it refers to came with it (doctor checks that too, for
+// a bare database file, which has no manifest to check against).
 func verifyBackup(ctx context.Context, cfg config.Config, args []string, stdout io.Writer) error {
 	if len(args) != 1 {
 		return errors.New("verify-backup requires path to an instance backup")

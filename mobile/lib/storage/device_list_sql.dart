@@ -150,6 +150,11 @@ extension DeviceListSql on EncryptedLocalDatabase {
     await customStatement('DELETE FROM local_device_list_keys');
     await customStatement('DELETE FROM local_device_list_conflicts');
     await customStatement('DELETE FROM local_approval_leaves');
+    const history = 'setting:$ownDeviceListHistoryPrefix';
+    await customStatement(
+      'DELETE FROM local_metadata '
+      "WHERE substr(name, 1, ${history.length}) = '$history'",
+    );
   }
 
   Future<DeviceListPin?> readDeviceListPin(String accountId) async {

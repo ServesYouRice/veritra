@@ -33,6 +33,7 @@ func migrateTo0096(t *testing.T, ctx context.Context) *Store {
 }
 
 func TestMigration0098RefusesClassicalDeviceKeys(t *testing.T) {
+	runBeside(t)
 	ctx := context.Background()
 	for name, seed := range map[string]string{
 		"device":         `UPDATE devices SET signing_key = zeroblob(32) WHERE id = 'dev_a'`,

@@ -256,6 +256,19 @@ final class InsertMessageEffect extends MessageEffect {
       );
 }
 
+/// The channel of a shared group that an own post in [effects] went to: the
+/// channel its own stored copy names, or null.
+String? sentChannelOf(List<MessageEffect> effects, String conversationId) {
+  for (final effect in effects) {
+    if (effect is InsertMessageEffect &&
+        effect.conversationId == conversationId &&
+        effect.channelId != null) {
+      return effect.channelId;
+    }
+  }
+  return null;
+}
+
 /// Replaces the text of [targetKey], only if [editorAccountId] sent it.
 final class EditMessageEffect extends MessageEffect {
   const EditMessageEffect({
@@ -747,6 +760,12 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
   final bool requireExistingSchema;
 
   static const outboxDraftPrefix = 'outbox.draft.';
+
+  /// One channel's composer draft in a community's shared group, named by
+  /// this prefix and its draft key, valued as JSON. Kept in the metadata
+  /// table so no schema change is needed and an older version, which does
+  /// not know these names, leaves them alone.
+  static const channelDraftPrefix = 'composer.channel_draft.';
   static const syncLeaseName = 'sync.owner.lease';
   static const syncRecoveryName = 'sync.recovery';
 
@@ -1350,6 +1369,7 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
       'DELETE FROM local_metadata WHERE name LIKE ?',
       <Object?>['$outboxDraftPrefix%'],
     );
+    await _deleteChannelDrafts();
     await (delete(localMetadata)
           ..where(
             (table) =>
@@ -2420,14 +2440,30 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
           // The composer draft this message was sent from goes in the same
           // transaction, so a crash cannot leave a sent message and its draft
           // (W6). A draft edited since is a different draft and stays.
-          final draft = await (select(localDrafts)
-                ..where((table) => table.conversationId.equals(conversationId)))
-              .getSingleOrNull();
-          if (draft != null && draft.body.trim() == draftText.trim()) {
-            await (delete(
-              localDrafts,
-            )..where((table) => table.conversationId.equals(conversationId)))
-                .go();
+          // A post to a channel clears only that channel's draft.
+          final channel = sentChannelOf(messageEffects, conversationId);
+          if (channel == null) {
+            final draft = await (select(localDrafts)
+                  ..where(
+                      (table) => table.conversationId.equals(conversationId)))
+                .getSingleOrNull();
+            if (draft != null && draft.body.trim() == draftText.trim()) {
+              await (delete(
+                localDrafts,
+              )..where((table) => table.conversationId.equals(conversationId)))
+                  .go();
+            }
+          } else {
+            final name = '$channelDraftPrefix$conversationId\u001f$channel';
+            final row = await (select(localMetadata)
+                  ..where((table) => table.name.equals(name)))
+                .getSingleOrNull();
+            final stored = row == null ? null : _decodeChannelDraft(row.value);
+            if (stored != null && stored.text.trim() == draftText.trim()) {
+              await (delete(localMetadata)
+                    ..where((table) => table.name.equals(name)))
+                  .go();
+            }
           }
         }
         await _applyMessageEffects(messageEffects);
@@ -2769,7 +2805,10 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
         await delete(localConversations).go();
         // Drafts stay only when a session expires ([keepDrafts]): the person
         // signs in again to the same drafts. Explicit sign-out wipes them.
-        if (!keepDrafts) await delete(localDrafts).go();
+        if (!keepDrafts) {
+          await delete(localDrafts).go();
+          await _deleteChannelDrafts();
+        }
         await delete(localConversationMutes).go();
         if (!preserveOutbox) {
           await delete(localOutboxEntries).go();
@@ -2855,6 +2894,28 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
               (table) => OrderingTerm.asc(table.createdAt),
               (table) => OrderingTerm.asc(table.key),
             ]))
+          .get();
+
+  /// Like [readMessages], newest first, one page at a time.
+  Future<List<LocalMessage>> readNewestMessages(
+    String conversationId, {
+    required int limit,
+    int offset = 0,
+  }) =>
+      (select(localMessages)
+            ..where(
+              (table) =>
+                  table.conversationId.equals(conversationId) &
+                  (table.expiresAt.isNull() |
+                      table.expiresAt.isBiggerThanValue(
+                        DateTime.now().toUtc().millisecondsSinceEpoch,
+                      )),
+            )
+            ..orderBy([
+              (table) => OrderingTerm.desc(table.createdAt),
+              (table) => OrderingTerm.asc(table.key),
+            ])
+            ..limit(limit, offset: offset))
           .get();
 
   Future<List<LocalMessageReaction>> readReactions(String conversationId) {
@@ -3548,6 +3609,7 @@ END''');
       final rows = await customSelect(
         'SELECT m.key AS key, m.conversation_id AS conversation_id, '
         'm.sender_account_id AS sender, m.created_at AS created_at, '
+        'm.expires_at AS expires_at, m.channel_id AS channel_id, '
         "snippet($_searchTable, 0, '$snippetMatchStart', '$snippetMatchEnd', "
         "'…', 16) AS snippet "
         'FROM $_searchTable JOIN local_messages m ON m.search_id = '
@@ -3572,6 +3634,8 @@ END''');
             senderAccountId: row.read<String>('sender'),
             createdAt: row.read<int>('created_at'),
             snippet: row.read<String>('snippet'),
+            expiresAt: row.read<int?>('expires_at'),
+            channelId: row.read<String?>('channel_id'),
           ),
       ];
     }
@@ -3597,6 +3661,54 @@ END''');
           .go();
 
   Future<List<LocalDraft>> readDrafts() => select(localDrafts).get();
+
+  Future<void> saveChannelDraft(String key, String body, String? replyTo) =>
+      writeMetadata(
+        '$channelDraftPrefix$key',
+        jsonEncode(<String, Object?>{'text': body, 'reply_to': replyTo}),
+      );
+
+  Future<void> deleteChannelDraft(String key) => (delete(localMetadata)
+        ..where((table) => table.name.equals('$channelDraftPrefix$key')))
+      .go();
+
+  /// Every channel draft, by draft key. An unreadable row is skipped.
+  Future<Map<String, ({String text, String? replyTo})>>
+      readChannelDrafts() async => {
+            for (final row in await _channelDraftRows())
+              if (_decodeChannelDraft(row.value) case final draft?)
+                row.name.substring(channelDraftPrefix.length): draft,
+          };
+
+  Future<List<LocalMetadataData>> _channelDraftRows() {
+    const prefix = channelDraftPrefix;
+    return (select(localMetadata)
+          ..where(
+            (table) =>
+                table.name.isBiggerOrEqualValue(prefix) &
+                table.name.isSmallerThanValue('$prefix\u{10FFFF}'),
+          ))
+        .get();
+  }
+
+  static ({String text, String? replyTo})? _decodeChannelDraft(String value) {
+    try {
+      final decoded = jsonDecode(value);
+      if (decoded is! Map || decoded['text'] is! String) return null;
+      final reply = decoded['reply_to'];
+      return (
+        text: decoded['text'] as String,
+        replyTo: reply is String ? reply : null,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _deleteChannelDrafts() => customStatement(
+        'DELETE FROM local_metadata WHERE substr(name, 1, ?) = ?',
+        <Object?>[channelDraftPrefix.length, channelDraftPrefix],
+      );
 
   /// Remembers a mute until [mutedUntil] (epoch milliseconds), or without an
   /// end when it is null. [muted] false forgets it.

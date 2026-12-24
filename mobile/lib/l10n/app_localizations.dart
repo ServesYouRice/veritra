@@ -603,6 +603,12 @@ abstract class AppLocalizations {
   /// **'Sign out'**
   String get settingsSignOut;
 
+  /// No description provided for @settingsSignOutThisDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Only this device. Your other devices stay signed in.'**
+  String get settingsSignOutThisDevice;
+
   /// No description provided for @settingsSignOutOthers.
   ///
   /// In en, this message translates to:
@@ -1011,6 +1017,12 @@ abstract class AppLocalizations {
   /// **'Set up this server'**
   String get connectFreshInstanceAction;
 
+  /// No description provided for @connectRecoveryOffMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Account recovery is off on this server, so an account cannot be recovered after losing every device, and history backups are off. To turn them on, set PRIVATE_MESSENGER_PUBLIC_ORIGIN on the server.'**
+  String get connectRecoveryOffMessage;
+
   /// No description provided for @connectInstanceUrl.
   ///
   /// In en, this message translates to:
@@ -1398,8 +1410,14 @@ abstract class AppLocalizations {
   /// No description provided for @welcomeSetUpServer.
   ///
   /// In en, this message translates to:
-  /// **'Set up a new server'**
+  /// **'Create the first owner account'**
   String get welcomeSetUpServer;
+
+  /// No description provided for @welcomeSetUpServerDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Your Veritra server must already be running.'**
+  String get welcomeSetUpServerDetail;
 
   /// No description provided for @welcomeAccountTitle.
   ///
@@ -3903,6 +3921,18 @@ abstract class AppLocalizations {
   /// **'A message from a device that isn\'t approved was hidden.'**
   String get chatMessageUnapprovedDevice;
 
+  /// No description provided for @chatHiddenWhatHappened.
+  ///
+  /// In en, this message translates to:
+  /// **'What happened?'**
+  String get chatHiddenWhatHappened;
+
+  /// No description provided for @chatHiddenWhatHappenedDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'We couldn\'t confirm that this message came from one of the sender\'s approved devices, so it stays hidden and can\'t be shown. Compare safety numbers with them to check their devices.'**
+  String get chatHiddenWhatHappenedDetail;
+
   /// No description provided for @chatKeyRenewalNoAdmin.
   ///
   /// In en, this message translates to:
@@ -3927,6 +3957,24 @@ abstract class AppLocalizations {
   /// **'Some of {name}\'s devices haven\'t joined yet.'**
   String chatDevicesNotJoined(String name);
 
+  /// No description provided for @chatHoldNotSetUp.
+  ///
+  /// In en, this message translates to:
+  /// **'This chat isn\'t ready on this device yet, so nothing can be sent.'**
+  String get chatHoldNotSetUp;
+
+  /// No description provided for @chatHoldFinishSetUp.
+  ///
+  /// In en, this message translates to:
+  /// **'Finish setting up'**
+  String get chatHoldFinishSetUp;
+
+  /// No description provided for @chatHoldElsewhere.
+  ///
+  /// In en, this message translates to:
+  /// **'This chat was set up on another device and isn\'t ready here yet. Until it is, nothing can be sent from this device.'**
+  String get chatHoldElsewhere;
+
   /// No description provided for @chatHoldChecking.
   ///
   /// In en, this message translates to:
@@ -3938,6 +3986,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Waiting for {name} to open the app and approve their devices. Sending in this chat is paused.'**
   String chatHoldWaiting(String name);
+
+  /// No description provided for @chatHoldJoining.
+  ///
+  /// In en, this message translates to:
+  /// **'{name}\'s devices haven\'t joined this chat yet. Sending in this chat is paused until one does.'**
+  String chatHoldJoining(String name);
+
+  /// No description provided for @chatHoldBehind.
+  ///
+  /// In en, this message translates to:
+  /// **'The server has an older list of {name}\'s devices than this app has seen, usually after a server restore. Sending in this chat is paused until the list catches up.'**
+  String chatHoldBehind(String name);
 
   /// No description provided for @chatHoldRemoved.
   ///
@@ -3975,6 +4035,12 @@ abstract class AppLocalizations {
   /// **'Your device list changed in a way that can\'t be verified. Sending in this chat is paused.'**
   String get chatHoldOwnConflict;
 
+  /// No description provided for @chatHoldOutsider.
+  ///
+  /// In en, this message translates to:
+  /// **'{name} is also in this chat, which should only have you and one other person. Sending stays paused while they are in it.'**
+  String chatHoldOutsider(String name);
+
   /// No description provided for @chatHoldCheckAgain.
   ///
   /// In en, this message translates to:
@@ -4004,6 +4070,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'One of {name}\'s devices, or their recovery key, signed two different versions of their device list. Ask {name} to check their devices and remove any they don\'t recognise. Matching safety numbers show that you both see the same devices in this chat, but not which version is real. Trust the list only after {name} confirms the devices in this chat are theirs.'**
   String chatHoldTrustBody(String name);
+
+  /// No description provided for @chatHoldTrustBodyAbsent.
+  ///
+  /// In en, this message translates to:
+  /// **'One of {name}\'s devices, or their recovery key, signed two different versions of their device list, and the app can\'t tell which one is real. Ask {name} to check their devices and remove any they don\'t recognise. Trust the list only after {name} confirms the devices on it are theirs.'**
+  String chatHoldTrustBodyAbsent(String name);
 
   /// No description provided for @chatHoldTrustNewDevices.
   ///
@@ -4100,6 +4172,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Cancel reply'**
   String get chatCancelReply;
+
+  /// No description provided for @chatChannelChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'This channel changed. Check it and send again.'**
+  String get chatChannelChanged;
+
+  /// No description provided for @chatPostingIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Posting in #{channel} · {community}'**
+  String chatPostingIn(String channel, String community);
+
+  /// No description provided for @chatUnsentDraft.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsent text from before: {preview}'**
+  String chatUnsentDraft(String preview);
+
+  /// No description provided for @chatUnsentDraftUse.
+  ///
+  /// In en, this message translates to:
+  /// **'Use here'**
+  String get chatUnsentDraftUse;
 
   /// No description provided for @chatSendingFile.
   ///
@@ -4638,14 +4734,56 @@ abstract class AppLocalizations {
   /// No description provided for @errorConversationApprovalHeld.
   ///
   /// In en, this message translates to:
-  /// **'Sending is paused: a device in this chat isn\'t on its owner\'s approved list, or the list couldn\'t be checked yet.'**
+  /// **'Sending in this chat is paused because of someone\'s devices. The notice in the chat says whose and why.'**
   String get errorConversationApprovalHeld;
+
+  /// No description provided for @errorDirectChatPerson.
+  ///
+  /// In en, this message translates to:
+  /// **'This app couldn\'t confirm that this chat is with the person it was shown with, so nothing was sent. Go back to your chats, check the name and open it again.'**
+  String get errorDirectChatPerson;
+
+  /// No description provided for @errorDirectChatNotKnown.
+  ///
+  /// In en, this message translates to:
+  /// **'This device can\'t tell yet who this chat is with, so nothing was sent. Try again later.'**
+  String get errorDirectChatNotKnown;
+
+  /// No description provided for @errorDirectChatSomeoneElse.
+  ///
+  /// In en, this message translates to:
+  /// **'The server answered with a chat that isn\'t with {name}, so it wasn\'t opened. Nothing was changed or sent.'**
+  String errorDirectChatSomeoneElse(String name);
+
+  /// No description provided for @errorDirectChatUnsure.
+  ///
+  /// In en, this message translates to:
+  /// **'This device can\'t tell yet whether that chat is with {name}, so it wasn\'t opened. Try again later.'**
+  String errorDirectChatUnsure(String name);
 
   /// No description provided for @errorDeviceListNotApproved.
   ///
   /// In en, this message translates to:
   /// **'That device isn\'t on its owner\'s approved list yet. It will be added once it is.'**
   String get errorDeviceListNotApproved;
+
+  /// No description provided for @errorDeviceListsUnchecked.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t check {name}\'s devices. Check your connection and try again.'**
+  String errorDeviceListsUnchecked(String name);
+
+  /// No description provided for @errorDeviceListBehind.
+  ///
+  /// In en, this message translates to:
+  /// **'Can\'t add {name} yet. The server has an older list of their devices than this app has seen, usually after a server restore. Try again later.'**
+  String errorDeviceListBehind(String name);
+
+  /// No description provided for @errorOwnDeviceListBehind.
+  ///
+  /// In en, this message translates to:
+  /// **'Your devices can\'t be changed right now. This server has an older list of them, usually after a server restore. Check your connection and try again later. If a device is lost, change your password and remove the passkeys it could use. That signs out your other devices, and the lost one can\'t sign in again.'**
+  String get errorOwnDeviceListBehind;
 
   /// No description provided for @errorDeviceListConflict.
   ///

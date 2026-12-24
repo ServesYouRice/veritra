@@ -13,6 +13,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -481,7 +482,7 @@ func TestRestoreDrillUsesDataDirScratchWithoutTempDir(t *testing.T) {
 
 	// The scratch area is never pruned as, or copied into, a backup.
 	backupsDir := filepath.Join(live.DataDir, "backups")
-	if err := pruneBackups(live.DataDir, 0); err != nil {
+	if err := pruneBackups(live.DataDir, 0, backupName(time.Now()), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(drillBase); err != nil {

@@ -76,6 +76,7 @@ class SettingsScreen extends StatelessWidget {
           ),
           // Compact rows (48 dp) so the tab fits two screens (U18).
           body: ConstrainedBody(
+            maxWidth: BoneSpacing.maxSettingsWidth,
             child: ListTileTheme(
               data: ListTileTheme.of(
                 context,
@@ -453,8 +454,8 @@ class SettingsScreen extends StatelessWidget {
                     ],
                   ),
                   _header(l10n.settingsSectionDangerZone),
-                  // Destructive actions live together at the bottom, with Sign
-                  // out last (U18).
+                  // Destructive actions live at the bottom, with Sign out
+                  // last (U18).
                   TileGroup(
                     children: <Widget>[
                       ListTile(
@@ -471,6 +472,13 @@ class SettingsScreen extends StatelessWidget {
                             ? null
                             : () => _confirmDeleteAccount(context),
                       ),
+                    ],
+                  ),
+                  // Review 2026-12-12: signing out here is not deleting
+                  // anything, so it sits in its own group, still last.
+                  const SizedBox(height: BoneSpacing.md),
+                  TileGroup(
+                    children: <Widget>[
                       ListTile(
                         key: const ValueKey<String>('settings-sign-out'),
                         leading: Icon(
@@ -481,6 +489,7 @@ class SettingsScreen extends StatelessWidget {
                           l10n.settingsSignOut,
                           style: TextStyle(color: theme.colorScheme.error),
                         ),
+                        subtitle: Text(l10n.settingsSignOutThisDevice),
                         onTap:
                             state.busy ? null : () => _confirmLogout(context),
                       ),
@@ -921,6 +930,12 @@ class SettingsScreen extends StatelessWidget {
 class _AppearanceRow extends StatelessWidget {
   const _AppearanceRow({required this.controller});
 
+  /// Room a segment needs beside its name: padding and borders.
+  static const double _segmentPadding = 34;
+
+  /// An icon and the gap after it.
+  static const double _iconSpace = 26;
+
   final AppearanceController controller;
 
   @override
@@ -929,31 +944,61 @@ class _AppearanceRow extends StatelessWidget {
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.all(BoneSpacing.md),
-          child: SizedBox(
-            width: double.infinity,
-            child: SegmentedButton<ThemeMode>(
-              showSelectedIcon: false,
-              segments: <ButtonSegment<ThemeMode>>[
-                ButtonSegment<ThemeMode>(
-                  value: ThemeMode.system,
-                  icon: const Icon(Icons.brightness_auto_outlined),
-                  label: Text(context.l10n.appearanceSystem),
+          // Review 2026-12-12: the names never break inside a word. The
+          // icons go first when space is short, then the row turns into a
+          // list.
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final l10n = context.l10n;
+              final names = <ThemeMode, String>{
+                ThemeMode.system: l10n.appearanceSystem,
+                ThemeMode.light: l10n.appearanceLight,
+                ThemeMode.dark: l10n.appearanceDark,
+              };
+              const icons = <ThemeMode, IconData>{
+                ThemeMode.system: Icons.brightness_auto_outlined,
+                ThemeMode.light: Icons.light_mode_outlined,
+                ThemeMode.dark: Icons.dark_mode_outlined,
+              };
+              final scaler = MediaQuery.textScalerOf(context);
+              final style = Theme.of(context).textTheme.labelLarge;
+              var widest = 0.0;
+              for (final name in names.values) {
+                final painter = TextPainter(
+                  text: TextSpan(text: name, style: style),
+                  textScaler: scaler,
+                  textDirection: Directionality.of(context),
+                  maxLines: 1,
+                )..layout();
+                if (painter.width > widest) widest = painter.width;
+                painter.dispose();
+              }
+              // Per segment: the name, the padding and border around it,
+              // and the icon with its gap when shown.
+              final segment = constraints.maxWidth / names.length;
+              final withIcons =
+                  widest + _segmentPadding + _iconSpace <= segment;
+              final inRow = widest + _segmentPadding <= segment;
+              return SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<ThemeMode>(
+                  showSelectedIcon: false,
+                  direction: inRow ? Axis.horizontal : Axis.vertical,
+                  segments: <ButtonSegment<ThemeMode>>[
+                    for (final MapEntry(key: mode, value: name)
+                        in names.entries)
+                      ButtonSegment<ThemeMode>(
+                        value: mode,
+                        icon: withIcons ? Icon(icons[mode]) : null,
+                        label: Text(name),
+                      ),
+                  ],
+                  selected: <ThemeMode>{controller.mode},
+                  onSelectionChanged: (selection) =>
+                      controller.setMode(selection.single),
                 ),
-                ButtonSegment<ThemeMode>(
-                  value: ThemeMode.light,
-                  icon: const Icon(Icons.light_mode_outlined),
-                  label: Text(context.l10n.appearanceLight),
-                ),
-                ButtonSegment<ThemeMode>(
-                  value: ThemeMode.dark,
-                  icon: const Icon(Icons.dark_mode_outlined),
-                  label: Text(context.l10n.appearanceDark),
-                ),
-              ],
-              selected: <ThemeMode>{controller.mode},
-              onSelectionChanged: (selection) =>
-                  controller.setMode(selection.single),
-            ),
+              );
+            },
           ),
         ),
       ],

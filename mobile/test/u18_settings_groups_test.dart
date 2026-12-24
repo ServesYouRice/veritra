@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/features/settings/profile_screen.dart';
 import 'package:private_messenger/features/settings/settings_screen.dart';
 import 'package:private_messenger/l10n/l10n.dart';
+import 'package:private_messenger/ui/widgets/tile_group.dart';
 
 import 'goldens/golden_harness.dart';
 
@@ -142,6 +143,34 @@ void main() {
       tester.element(find.byType(SettingsScreen)),
     ).colorScheme;
     expect(title.style?.color, scheme.error);
+  });
+
+  testWidgets(
+      'review 2026-12-12: Delete account stands apart from Sign out, which '
+      'says it is for this device only', (tester) async {
+    await _openSettings(tester, size: const Size(360, 4000));
+    final l10n = englishL10n;
+    TileGroup groupOf(String key) => tester.widget<TileGroup>(find
+        .ancestor(
+          of: find.byKey(ValueKey<String>(key), skipOffstage: false),
+          matching: find.byType(TileGroup),
+        )
+        .first);
+    expect(
+      identical(
+        groupOf('settings-delete-account'),
+        groupOf('settings-sign-out'),
+      ),
+      isFalse,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey<String>('settings-sign-out')),
+        matching: find.text(l10n.settingsSignOutThisDevice),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('Account ID sits under Profile > Advanced', (tester) async {

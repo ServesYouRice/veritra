@@ -5,7 +5,8 @@ set -eu
 # C1 join, approval and removal, C3 private channels and conversion, C6
 # reports, L2-3 sealed sender with the app killed mid-post, and the L1-5 run
 # (register, link, message, revoke, recover, and a server that offers a
-# device no signed list names).
+# device no signed list names), the repair of a DM nobody set up, and a server
+# restored from a backup that gets the owner's newer device list back.
 #
 # The L1-5 run needs a server built with the veritra_testhooks tag. That
 # binary is built here only; it refuses to serve, and its hook refuses to
@@ -28,7 +29,7 @@ fi
 mkdir -p "$TEMP_ROOT/data"
 
 if [ "$#" -eq 0 ]; then
-  set -- test/c1_c3_c6_live_e2e_test.dart test/sealed_live_e2e_test.dart test/l1_live_e2e_test.dart
+  set -- test/c1_c3_c6_live_e2e_test.dart test/sealed_live_e2e_test.dart test/l1_live_e2e_test.dart test/dm_repair_live_e2e_test.dart test/l1_restore_live_e2e_test.dart
 fi
 
 # flutter test resolves the project from the current directory.

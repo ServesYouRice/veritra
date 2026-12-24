@@ -997,6 +997,27 @@ class ApiClient {
     return version;
   }
 
+  /// `POST /api/v1/account/device-list/history`: versions of this account's
+  /// list that a restored server lost, in order and as they were signed.
+  /// Returns the server's newest version now, which may be an earlier one
+  /// than the last sent.
+  Future<int> restoreDeviceListHistory(
+    String token,
+    List<List<int>> statements,
+  ) async {
+    final json = await _jsonRequest(
+      'POST',
+      '/api/v1/account/device-list/history',
+      token: token,
+      body: <String, Object?>{
+        'device_lists': [for (final item in statements) base64Encode(item)],
+      },
+    );
+    final version = json['version'];
+    if (version is! int) throw const ApiResponseException();
+    return version;
+  }
+
   /// Returns one bounded page of the versioned account export. The server
   /// requires recent authentication and keeps message bodies as ciphertext.
   Future<Map<String, Object?>> exportAccountPage(

@@ -34,6 +34,9 @@ class InviteScreen extends StatefulWidget {
 }
 
 class _InviteScreenState extends State<InviteScreen> {
+  /// The narrowest a dropdown here reads well at normal text size.
+  static const double _minFieldWidth = 140;
+
   int maxUses = 1;
   int? expiresInDays = 7;
 
@@ -74,51 +77,72 @@ class _InviteScreenState extends State<InviteScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: <Widget>[
-                          Row(
-                            children: <Widget>[
-                              Expanded(
-                                child: _Labelled(
-                                  label: l10n.inviteMaxUses,
-                                  child: DropdownButtonFormField<int>(
-                                    initialValue: maxUses,
-                                    items: <DropdownMenuItem<int>>[
-                                      for (final count in const <int>[
-                                        1,
-                                        5,
-                                        10,
-                                        25,
-                                      ])
-                                        DropdownMenuItem(
-                                          value: count,
-                                          child: Text(
-                                            l10n.inviteMaxUsesOption(count),
-                                          ),
+                          // Review 2026-12-12: side by side only while
+                          // both fit; at large text they stack.
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              final uses = _Labelled(
+                                label: l10n.inviteMaxUses,
+                                child: DropdownButtonFormField<int>(
+                                  isExpanded: true,
+                                  initialValue: maxUses,
+                                  items: <DropdownMenuItem<int>>[
+                                    for (final count in const <int>[
+                                      1,
+                                      5,
+                                      10,
+                                      25,
+                                    ])
+                                      DropdownMenuItem(
+                                        value: count,
+                                        child: Text(
+                                          l10n.inviteMaxUsesOption(count),
                                         ),
-                                    ],
-                                    onChanged: (value) =>
-                                        setState(() => maxUses = value ?? 1),
-                                  ),
+                                      ),
+                                  ],
+                                  onChanged: (value) =>
+                                      setState(() => maxUses = value ?? 1),
                                 ),
-                              ),
-                              const SizedBox(width: BoneSpacing.md),
-                              Expanded(
-                                child: _Labelled(
-                                  label: l10n.inviteExpires,
-                                  child: DropdownButtonFormField<int?>(
-                                    initialValue: expiresInDays,
-                                    items: <DropdownMenuItem<int?>>[
-                                      for (final days in const <int>[1, 7, 30])
-                                        DropdownMenuItem(
-                                          value: days,
-                                          child: Text(l10n.durationDays(days)),
-                                        ),
-                                    ],
-                                    onChanged: (value) =>
-                                        setState(() => expiresInDays = value),
-                                  ),
+                              );
+                              final expires = _Labelled(
+                                label: l10n.inviteExpires,
+                                child: DropdownButtonFormField<int?>(
+                                  isExpanded: true,
+                                  initialValue: expiresInDays,
+                                  items: <DropdownMenuItem<int?>>[
+                                    for (final days in const <int>[1, 7, 30])
+                                      DropdownMenuItem(
+                                        value: days,
+                                        child: Text(l10n.durationDays(days)),
+                                      ),
+                                  ],
+                                  onChanged: (value) =>
+                                      setState(() => expiresInDays = value),
                                 ),
-                              ),
-                            ],
+                              );
+                              final scale =
+                                  MediaQuery.textScalerOf(context).scale(1);
+                              if (constraints.maxWidth <
+                                  2 * _minFieldWidth * scale) {
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: <Widget>[
+                                    uses,
+                                    const SizedBox(height: BoneSpacing.md),
+                                    expires,
+                                  ],
+                                );
+                              }
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Expanded(child: uses),
+                                  const SizedBox(width: BoneSpacing.md),
+                                  Expanded(child: expires),
+                                ],
+                              );
+                            },
                           ),
                           const SizedBox(height: BoneSpacing.lg),
                           FilledButton.icon(

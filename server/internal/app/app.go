@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -91,9 +92,10 @@ const (
 )
 
 // warnNewerSchema logs, once at start, that the database was migrated by a
-// newer server than this binary (a rollback). The binary starts anyway; the
-// warning is what tells an operator the older code is running on a schema it
-// does not know, which is safe only if those migrations were additive.
+// newer server than this binary (a rollback). Migrate has already refused a
+// database past a contract step this binary does not carry, so what is left
+// should be additive; the warning still tells an operator the older code is
+// running on a schema it does not know.
 func warnNewerSchema(ctx context.Context, logger *slog.Logger, store *storage.Store, known fs.FS) {
 	unknown, err := store.UnknownAppliedMigrations(ctx, known)
 	if err != nil {
@@ -120,6 +122,10 @@ func New(ctx context.Context, cfg config.Config, logger *slog.Logger) (*App, err
 	logLimits(logger, store.Limits(), storageSource)
 	if err := store.Migrate(ctx, migrations.FS); err != nil {
 		_ = store.Close()
+		if errors.Is(err, storage.ErrIncompatibleSchema) {
+			// Names only (the error carries migration names, no row data).
+			logger.Error("database_schema_incompatible", "err", err)
+		}
 		return nil, err
 	}
 	warnNewerSchema(ctx, logger, store, migrations.FS)
@@ -1115,6 +1121,7 @@ func (m *httpMetrics) handle(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprintf(w, "veritra_backup_last_restore_drill_timestamp_seconds %d\n", lastDrill)
 		_, _ = fmt.Fprint(w, "# TYPE veritra_backup_last_restore_drill_success gauge\n")
 		_, _ = fmt.Fprintf(w, "veritra_backup_last_restore_drill_success %d\n", drillPassed)
+		writePlacedBackupMetrics(w, status, recorded)
 	}
 	if m.realtimeConnections != nil {
 		_, _ = fmt.Fprint(w, "# TYPE veritra_realtime_connections gauge\n")
@@ -1615,4 +1622,43 @@ func roomMedia(cfg config.Config) webrtc.RoomMedia {
 		return nil
 	}
 	return webrtc.LiveKit{PublicURL: cfg.SFUURL, APIKey: cfg.SFUAPIKey, APISecret: cfg.SFUAPISecret}
+}
+
+// writePlacedBackupMetrics reports the local backup, the off-host copy and
+// the last restore of such a copy apart. A platform that copies backups
+// itself (the owner's cluster) leaves offhost_configured at 0, and its own
+// alerts cover that copy.
+func writePlacedBackupMetrics(w io.Writer, status backupstatus.Status, recorded bool) {
+	if !recorded {
+		status = backupstatus.Status{}
+	}
+	unix := func(at *time.Time) int64 {
+		if at == nil {
+			return 0
+		}
+		return at.Unix()
+	}
+	flag := func(on bool) int64 {
+		if on {
+			return 1
+		}
+		return 0
+	}
+	age := int64(-1)
+	if status.LastOffsiteSuccessAt != nil {
+		age = int64(time.Since(*status.LastOffsiteSuccessAt).Seconds())
+	}
+	for _, gauge := range []struct {
+		name  string
+		value int64
+	}{
+		{"veritra_backup_local_last_success_timestamp_seconds", unix(status.LastLocalSuccessAt)},
+		{"veritra_backup_offhost_configured", flag(status.OffsiteConfigured)},
+		{"veritra_backup_offhost_last_success_timestamp_seconds", unix(status.LastOffsiteSuccessAt)},
+		{"veritra_backup_offhost_last_success_age_seconds", age},
+		{"veritra_backup_offhost_last_restore_drill_timestamp_seconds", unix(status.LastOffsiteDrillAt)},
+		{"veritra_backup_offhost_last_restore_drill_success", flag(status.LastOffsiteDrillAt != nil && status.LastOffsiteDrillPassed)},
+	} {
+		_, _ = fmt.Fprintf(w, "# TYPE %s gauge\n%s %d\n", gauge.name, gauge.name, gauge.value)
+	}
 }

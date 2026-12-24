@@ -71,6 +71,7 @@ chmod 0755 "$SECRETS" "$TMP/turn"
 
 export VERITRA_SECRETS_DIR="$SECRETS"
 export PRIVATE_MESSENGER_BACKUP_OFFSITE_PATH="$OFFSITE"
+export PRIVATE_MESSENGER_PUBLIC_ORIGIN="https://localhost:$HTTPS_PORT"
 export SMOKE_HTTP_PORT="$HTTP_PORT" SMOKE_HTTPS_PORT="$HTTPS_PORT"
 export SMOKE_CADDYFILE="$TMP/Caddyfile"
 export SMOKE_TURN_CONF="$TMP/turn/turnserver.conf"
@@ -94,6 +95,9 @@ cleanup() {
   fi
   "${COMPOSE[@]}" --profile backup down --volumes --remove-orphans >/dev/null 2>&1 || true
   "${RESTORE[@]}" --profile backup down --volumes --remove-orphans >/dev/null 2>&1 || true
+  if [ "$OFFSITE_MOUNTED" -eq 1 ]; then
+    umount "$OFFSITE" >/dev/null 2>&1 || true
+  fi
   if [ "$KEEP" -eq 1 ]; then
     echo "kept $TMP (throwaway test secrets inside; delete it when done)"
   else
@@ -105,7 +109,22 @@ cleanup() {
   fi
   exit "$status"
 }
+OFFSITE_MOUNTED=0
 trap cleanup EXIT
+
+# The backup job refuses an off-host directory on the live data's file system
+# (C13). On a Linux host, $TMP and Docker's volumes usually share one, so as
+# root the run mounts a tmpfs there to stand in for separate storage. Docker
+# Desktop's root directory is inside its VM, so nothing is compared there.
+DOCKER_ROOT="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)"
+if [ -n "$DOCKER_ROOT" ] && [ -d "$DOCKER_ROOT" ] &&
+  [ "$(stat -c %d "$OFFSITE")" = "$(stat -c %d "$DOCKER_ROOT")" ]; then
+  [ "$(id -u)" -eq 0 ] || fail "$OFFSITE is on Docker's file system, and the backup job refuses that; run as root (a tmpfs is mounted there) or set TMPDIR to a separate mount"
+  mount -t tmpfs -o size=1g,mode=0700 veritra-smoke-offsite "$OFFSITE" || fail "could not mount a tmpfs at $OFFSITE"
+  OFFSITE_MOUNTED=1
+fi
+# The marker the backup job looks for on mounted off-host storage.
+: > "$OFFSITE/veritra-off-host"
 
 step "image"
 if [ -z "$IMAGE" ]; then
