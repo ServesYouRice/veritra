@@ -30,7 +30,9 @@
 # ports SMOKE_HTTP_PORT (18080) and SMOKE_HTTPS_PORT (18443). Run as root
 # (or with sudo) to test the documented secret-file ownership (uid 65532,
 # mode 0400); otherwise the throwaway secrets are mode 0444 inside a private
-# temporary directory.
+# temporary directory. Without root on Linux, set SMOKE_TMPDIR to a directory
+# on another file system than Docker's, for example /dev/shm: the backup job
+# refuses an off-host copy next to the live data.
 set -euo pipefail
 
 ROOT="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -42,7 +44,7 @@ COTURN_IMAGE="coturn/coturn:4.18.0-alpine@sha256:c29135c08565810d37053f384584392
 TURN_IP="172.28.250.30"
 TURN_URLS="turn:$TURN_IP:3478?transport=udp"
 
-usage() { sed -n '2,33p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; }
 while [ $# -gt 0 ]; do
   case "$1" in
     --image) IMAGE="${2:?--image needs a value}"; shift 2 ;;
@@ -61,7 +63,7 @@ for tool in docker go; do
 done
 docker compose version >/dev/null 2>&1 || fail "docker compose v2 is required"
 
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/veritra-smoke.XXXXXX")"
+TMP="$(mktemp -d "${SMOKE_TMPDIR:-${TMPDIR:-/tmp}}/veritra-smoke.XXXXXX")"
 chmod 0700 "$TMP"
 SECRETS="$TMP/secrets"
 OFFSITE="$TMP/offsite"
@@ -119,7 +121,7 @@ trap cleanup EXIT
 DOCKER_ROOT="$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)"
 if [ -n "$DOCKER_ROOT" ] && [ -d "$DOCKER_ROOT" ] &&
   [ "$(stat -c %d "$OFFSITE")" = "$(stat -c %d "$DOCKER_ROOT")" ]; then
-  [ "$(id -u)" -eq 0 ] || fail "$OFFSITE is on Docker's file system, and the backup job refuses that; run as root (a tmpfs is mounted there) or set TMPDIR to a separate mount"
+  [ "$(id -u)" -eq 0 ] || fail "$OFFSITE is on Docker's file system, and the backup job refuses that; run as root (a tmpfs is mounted there) or set SMOKE_TMPDIR to a separate mount, for example /dev/shm"
   mount -t tmpfs -o size=1g,mode=0700 veritra-smoke-offsite "$OFFSITE" || fail "could not mount a tmpfs at $OFFSITE"
   OFFSITE_MOUNTED=1
 fi
