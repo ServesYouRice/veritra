@@ -5,8 +5,8 @@
 //! "VAP1" inner_length:u32be inner_json[inner_length] random padding
 //! ```
 //!
-//! The framed value is padded to the next 256-byte bucket and is at most
-//! 64 KiB. The inner JSON repeats the routing context (conversation, sender
+//! The framed value is a multiple of 256 bytes and at most 64 KiB. Senders pad
+//! it to at least 1024 bytes, then to the Padmé length ([`framed_length`]). The inner JSON repeats the routing context (conversation, sender
 //! device, action ID), which the receiver compares with the envelope after
 //! decryption so ciphertext cannot be replayed into another row.
 //!
@@ -29,6 +29,8 @@ pub const MAX_TEXT_UTF16: usize = 16384;
 pub const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
 const HEADER: usize = 8;
 const BUCKET: usize = 256;
+/// The shortest value a sender writes, so ordinary messages share one size.
+const MIN_PADDED: usize = 1024;
 const MAGIC: [u8; 4] = *b"VAP1";
 const MAX_ID: usize = 128;
 /// Year 9999 in epoch milliseconds: a later sender expiry reads as absent.
@@ -157,14 +159,23 @@ pub enum Outcome {
     Invalid,
 }
 
-/// The framed length for an inner JSON of `inner` bytes (`framedLength`).
+/// The length a sender pads an inner JSON of `inner` bytes to
+/// (`vapPaddedLength`, D146): at least 1024 bytes, and above that the Padmé
+/// length of header and JSON, rounded up to 256. The app follows the same
+/// rule; both read `testing/vectors/vap-padding-v1.json`.
 pub fn framed_length(inner: usize) -> Result<usize, SdkError> {
     if inner > MAX_PAYLOAD_BYTES - HEADER {
         return Err(SdkError::InvalidArgument(
             "application payload is too large",
         ));
     }
-    Ok((HEADER + inner).div_ceil(BUCKET) * BUCKET)
+    let unpadded = HEADER + inner;
+    if unpadded <= MIN_PADDED {
+        return Ok(MIN_PADDED);
+    }
+    let exponent = unpadded.ilog2();
+    let mask = (1usize << (exponent - exponent.ilog2() - 1)) - 1;
+    Ok(((unpadded + mask) & !mask).div_ceil(BUCKET) * BUCKET)
 }
 
 /// Frames `inner` and fills the padding with `fill` (random bytes in
@@ -413,7 +424,7 @@ mod tests {
             ..TextBody::default()
         };
         let padded = encode(TextType::Text, CTX, &body, None).unwrap();
-        assert_eq!(padded.len(), 256);
+        assert_eq!(padded.len(), 1024);
         match classify(&padded, CTX, None, false) {
             Outcome::Decoded(d) => {
                 assert_eq!(d.kind, TextType::Text);

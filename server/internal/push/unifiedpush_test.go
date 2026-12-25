@@ -20,6 +20,7 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/hkdf"
+	"private-messenger/server/internal/domain"
 )
 
 func decryptRFC8291(t *testing.T, encrypted []byte, privKey []byte, receiverPubKeyB64, authSecretB64 string) []byte {
@@ -303,6 +304,70 @@ func TestUnifiedPushDeliveryWithVAPID(t *testing.T) {
 	}
 	if payload["version"] != "v1" || payload["event"] != "new_encrypted_event_available" {
 		t.Fatalf("unexpected payload: %v", payload)
+	}
+}
+
+// The push service must not tell the notification modes apart by size.
+func TestEncryptedPushBodiesHaveOneLength(t *testing.T) {
+	curve := elliptic.P256()
+	key := func() (string, []byte) {
+		private, x, y, err := elliptic.GenerateKey(curve, rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return base64.RawURLEncoding.EncodeToString(elliptic.Marshal(curve, x, y)), private
+	}
+	receiverPublic, receiverPrivate := key()
+	vapidPublic, vapidPrivate := key()
+	auth := base64.RawURLEncoding.EncodeToString([]byte("0123456789abcdef"))
+	configs := map[string]UnifiedPushConfig{
+		"without VAPID": {},
+		"with VAPID": {VAPID: WebPushConfig{
+			Subscriber: "mailto:ops@example.org",
+			PublicKey:  vapidPublic,
+			PrivateKey: base64.RawURLEncoding.EncodeToString(vapidPrivate),
+		}},
+	}
+	for name, config := range configs {
+		for _, mode := range []string{domain.PushNotificationLegacy, domain.PushNotificationLocalDecrypt} {
+			t.Run(name+" "+mode, func(t *testing.T) {
+				provider, err := NewUnifiedPushProvider(config)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var body []byte
+				provider.client.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+					var err error
+					body, err = io.ReadAll(r.Body)
+					return respond(http.StatusCreated, ""), err
+				})
+				if err := provider.SendEncryptedEventAvailable(context.Background(), Notification{
+					Provider: "unifiedpush", Endpoint: "https://push.example.org/endpoint",
+					PublicKey: receiverPublic, AuthSecret: auth, NotificationMode: mode,
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if len(body) != 4096 {
+					t.Fatalf("body is %d bytes, want 4096", len(body))
+				}
+				var payload map[string]any
+				if err := json.Unmarshal(decryptRFC8291(t, body, receiverPrivate, receiverPublic, auth), &payload); err != nil {
+					t.Fatal(err)
+				}
+				assertWakePayload(t, payload, mode)
+			})
+		}
+	}
+
+	const room = 4096 - 86 - 16 - 1
+	for size, fits := range map[int]bool{room: true, room + 1: false} {
+		body, err := encryptRFC8291(bytes.Repeat([]byte("x"), size), receiverPublic, auth)
+		if fits && (err != nil || len(body) != 4096) {
+			t.Fatalf("%d bytes: length %d, error %v", size, len(body), err)
+		}
+		if !fits && err == nil {
+			t.Fatalf("%d bytes were accepted", size)
+		}
 	}
 }
 
