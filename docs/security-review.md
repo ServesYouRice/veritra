@@ -10,24 +10,34 @@ the crypto surface since the freeze is in [`crypto.md`](crypto.md).
 
 ## Frozen design surface
 
-The numbers below can fall behind the code. For the candidate under review,
-`dist/release-inventory.json` (written by `scripts/release-inventory.py`, and
-published with each release) gives the ABI version, local database version,
-server migrations, crypto crate versions, lock hashes, toolchains, server
-build flags and artifact hashes read from that commit; it wins where they
-differ. Sign it together with the commit it names.
+This page names no version numbers for the crypto ABI, the local database, the
+server migrations or the crypto crates, because a list kept by hand falls
+behind the code. Read them from the candidate itself:
 
-- MLS 1.0 through OpenMLS 0.10.0-rc.1 (0.9.2 until 2026-12-06, D144) using
-  `MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519`.
+```sh
+python3 scripts/release-inventory.py --commit <candidate sha>
+```
+
+It also gives the lock hashes, toolchains, server build flags and artifact
+hashes. Each release publishes it as `dist/release-inventory.json`. Sign it
+together with the commit it names.
+
+- MLS 1.0 through OpenMLS, with one suite,
+  `MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87` (0x0906, D145): ML-KEM-1024 for
+  key exchange and ML-DSA-87 for signatures. There is no classical suite and no
+  switch; key packages, Welcomes, groups and sealed state of any other suite are
+  refused. The OpenMLS crates and the ML-DSA crate are release candidates or
+  unaudited (D144, D146), an accepted and stated limit.
 - Application marker `mls10-openmls-v1`; the server rejects other markers.
-- Native ABI v6 (sender binding D25, staged membership commits D28) in
-  `crypto/rust/include/veritra_crypto.h`.
+- The native ABI in `crypto/rust/include/veritra_crypto.h`. The app refuses a
+  library with another ABI version. It includes sender binding (D25) and staged
+  membership commits (D28).
 - Credentials bind length-prefixed account/device identity and the MLS
   signature key. Key packages are checked against the expected account/device.
 - Local state uses SQLite3MC ChaCha20 with a random 256-bit key in platform
   secure storage (Windows DPAPI and the Linux Secret Service on desktop, D26).
   MLS state, rollback counter, affected ciphertext rows, decrypted history,
-  dedupe marker, and sync cursor commit atomically. Local schema v12.
+  dedupe marker, and sync cursor commit atomically.
 - Other readable copies, all inside the same encrypted database and nowhere
   else: unsent composer drafts (`local_drafts`, W6, and one row per channel
   of a community's shared group in `local_metadata` under
@@ -47,7 +57,9 @@ differ. Sign it together with the commit it names.
   `<sender_device_id>:<action_id>`. Edits and deletes apply only when the
   authenticated sender account matches the original. Server-visible
   `crypto_metadata` does not name the payload type.
-- `VAP1` application payloads use versioned JSON padded to 256-byte classes.
+- `VAP1` application payloads use versioned JSON, padded to at least 1,024 bytes
+  and above that by the Padmé rule in 256-byte steps (D146). What padding does
+  not hide is listed in [`crypto.md`](crypto.md#l2-padding-abi-23).
   Authenticated context duplicates and verifies conversation, sender device,
   action ID, type, and version after decryption.
 - Attachments and backups use independently authenticated AES-256-GCM chunks
@@ -71,9 +83,10 @@ differ. Sign it together with the commit it names.
 - `crypto/rust/src/mls.rs`, `mls/state.rs`, `attachment.rs`, `ffi.rs`, `lib.rs`
 - `mobile/lib/crypto/`, `mobile/lib/storage/`, `mobile/lib/calls/`
 - server MLS, message, attachment, backup, revocation, push, and call paths
-- migrations 0021-0029 (MLS messages, revocations, recovery, push wake jobs,
-  session lifetimes, call authorization, group membership), including
-  rollback and upgrade behaviour
+- every migration in `server/migrations/` that touches MLS messages, key
+  packages, devices and signed device lists, revocations, recovery, backups,
+  push wake jobs, sessions, call authorization or group membership, including
+  rollback and upgrade behaviour. The inventory names the first and the latest
 - Android/iOS native push and native crypto packaging
 - in-memory voice playback on iOS, macOS and Linux
   (`mobile/lib/features/chat/loopback_clip_server.dart`): a decrypted note is
@@ -112,7 +125,11 @@ failures.
 The server is untrusted for confidentiality. It necessarily observes account,
 device, membership, conversation, timing, ciphertext sizes, call lifecycle,
 push-provider token, and attachment/backup size metadata. Anonymous routing,
-federation, post-quantum protection, and hidden metadata are not claimed.
+federation and hidden metadata are not claimed. Post-quantum protection covers
+the MLS groups and device signatures only. Recovery keys, franking, sealed
+sender, the device-history transfer, the update signature and app transport
+still use classical keys ([`designs/PQ-non-MLS.md`](designs/PQ-non-MLS.md)), so
+the product is not called quantum-proof (D62).
 
 ## Reviewer reproduction
 
