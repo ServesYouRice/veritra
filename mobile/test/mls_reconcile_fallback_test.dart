@@ -29,7 +29,9 @@ const _session = Session(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('a non-coordinator commits a change after the fallback', () async {
+  Future<({AppState state, _Api api, _Crypto crypto})> start({
+    required double spread,
+  }) async {
     FlutterSecureStorage.setMockInitialValues({});
     final store = MemoryLocalStore();
     await store.saveSession(_session);
@@ -50,9 +52,42 @@ void main() {
       syncServiceFactory: (_, __) => _QuietSync(),
     );
     addTearDown(state.dispose);
-    state.reconcileFallback = const Duration(milliseconds: 500);
-    state.handleAppLifecycleState(AppLifecycleState.resumed);
+    state
+      ..reconcileFallback = const Duration(milliseconds: 500)
+      ..reconcileSpread = spread
+      ..handleAppLifecycleState(AppLifecycleState.resumed);
     await state.tryRestoreSession();
+    return (state: state, api: api, crypto: crypto);
+  }
+
+  test('each run picks its own wait of three to five minutes', () {
+    final spreads = <double>{};
+    for (var i = 0; i < 20; i++) {
+      final state = AppState(
+        apiClientFactory: (_) => _Api(),
+        cryptoService: _Crypto(),
+        localStore: MemoryLocalStore(),
+        syncServiceFactory: (_, __) => _QuietSync(),
+      );
+      addTearDown(state.dispose);
+      expect(state.reconcileFallback, const Duration(minutes: 3));
+      expect(state.reconcileSpread, inInclusiveRange(0, 2 / 3));
+      spreads.add(state.reconcileSpread);
+    }
+    expect(spreads.length, greaterThan(1));
+  });
+
+  test('members do not all claim a key package at the same moment', () async {
+    final early = await start(spread: 0);
+    final late = await start(spread: 4);
+    await _until(() => early.crypto.staged.contains('conv-a'));
+    expect(late.api.claims, isEmpty, reason: 'its own wait is not over');
+    await _until(() => late.crypto.staged.contains('conv-a'));
+    expect(late.api.claims, contains('conv-a'));
+  });
+
+  test('a non-coordinator commits a change after the fallback', () async {
+    final (state: _, :api, :crypto) = await start(spread: 0);
 
     // The first pass reads the change and leaves it to its coordinator.
     await _until(() => api.reads >= 1);

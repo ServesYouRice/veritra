@@ -24,6 +24,10 @@ type Limits struct {
 	// target's single-use pool (50 packages), so without it any conversation
 	// member could empty it.
 	KeyPackageClaimsPerTarget int
+	// KeyPackageClaimsTotal is the most key packages all other accounts
+	// together may claim from one device in a day (D100). It stays under the
+	// 50 a device may hold, so some are always left for its own account.
+	KeyPackageClaimsTotal int
 	// MLSSelfUpdateMinutes is the shortest time between two update-only MLS
 	// commits (a self-update that adds and removes no one) from one device
 	// in one conversation. Each accepted commit moves the group to a new
@@ -69,6 +73,11 @@ const (
 	// which still covers setting up that many groups with it.
 	DefaultKeyPackageClaimsPerTarget = 25
 	MaxKeyPackageClaimsPerTarget     = 50
+	// DefaultKeyPackageClaimsTotal leaves 10 of the 50 packages of a device
+	// that uploads none meanwhile. A server whose people join more groups
+	// than this in a day raises it.
+	DefaultKeyPackageClaimsTotal = 40
+	MaxKeyPackageClaimsTotal     = 1000
 	// DefaultMLSSelfUpdateMinutes allows one self-update an hour per device
 	// and conversation. Apps refresh after 100 sent messages or 7 days, so
 	// only a device sending more than 100 messages an hour in one chat waits.
@@ -106,6 +115,7 @@ var limitSettings = []limitSetting{
 	{"PRIVATE_MESSENGER_LIMIT_CONVERSATION_MEMBERS", 2, 1000, 1, func(l *Limits, v int64) { l.ConversationMembers = int(v) }},
 	{"PRIVATE_MESSENGER_LIMIT_CONVERSATIONS_PER_ACCOUNT", 10, 10_000, 1, func(l *Limits, v int64) { l.ConversationsPerAccount = int(v) }},
 	{"PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_PER_TARGET", 1, MaxKeyPackageClaimsPerTarget, 1, func(l *Limits, v int64) { l.KeyPackageClaimsPerTarget = int(v) }},
+	{"PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_TOTAL", 1, MaxKeyPackageClaimsTotal, 1, func(l *Limits, v int64) { l.KeyPackageClaimsTotal = int(v) }},
 	{"PRIVATE_MESSENGER_LIMIT_MLS_SELF_UPDATE_MINUTES", 1, MaxMLSSelfUpdateMinutes, 1, func(l *Limits, v int64) { l.MLSSelfUpdateMinutes = int(v) }},
 	{"PRIVATE_MESSENGER_LIMIT_DELIVERIES_PER_MINUTE", 60, 1_000_000, 1, func(l *Limits, v int64) { l.DeliveriesPerMinute = int(v) }},
 	{"PRIVATE_MESSENGER_LIMIT_WRITE_MIB_PER_HOUR", 16, 65_536, mib, func(l *Limits, v int64) { l.WriteBytesPerHour = v }},
@@ -161,6 +171,9 @@ func (l Limits) WithDefaults() Limits {
 	}
 	if l.KeyPackageClaimsPerTarget == 0 {
 		l.KeyPackageClaimsPerTarget = DefaultKeyPackageClaimsPerTarget
+	}
+	if l.KeyPackageClaimsTotal == 0 {
+		l.KeyPackageClaimsTotal = DefaultKeyPackageClaimsTotal
 	}
 	if l.MLSSelfUpdateMinutes == 0 {
 		l.MLSSelfUpdateMinutes = DefaultMLSSelfUpdateMinutes

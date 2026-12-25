@@ -11154,7 +11154,7 @@ class AppState extends ChangeNotifier
       final coordinator = change.coordinatorDeviceId == null ||
           change.coordinatorDeviceId == current.deviceId ||
           _mlsReconcileNow.contains(change.conversationId);
-      if (!coordinator && now.difference(firstSeen) < reconcileFallback) {
+      if (!coordinator && now.difference(firstSeen) < _reconcileWait) {
         continue;
       }
       // Each conversation is reconciled on its own: one refusal (a device
@@ -11380,6 +11380,15 @@ class AppState extends ChangeNotifier
   @visibleForTesting
   Duration reconcileFallback = const Duration(minutes: 3);
 
+  /// How much longer than [reconcileFallback] this device waits, as a part of
+  /// it: random per run, up to two thirds (2 minutes). The members of a group
+  /// see a change at the same moment. Without this all of them would claim a
+  /// single-use key package at once, and only one commit can win.
+  @visibleForTesting
+  double reconcileSpread = Random().nextDouble() * 2 / 3;
+
+  Duration get _reconcileWait => reconcileFallback * (1 + reconcileSpread);
+
   /// A little past the fallback, so a timer that fires early by a clock
   /// rounding still finds it over.
   static const _reconcileFallbackMargin = Duration(seconds: 1);
@@ -11550,7 +11559,7 @@ class AppState extends ChangeNotifier
     // above, not by a wake that would fire again at once.
     final now = DateTime.now().toUtc();
     for (final firstSeen in _mlsPendingSeen.values) {
-      final due = firstSeen.add(reconcileFallback + _reconcileFallbackMargin);
+      final due = firstSeen.add(_reconcileWait + _reconcileFallbackMargin);
       if (due.isAfter(now)) yield due;
     }
   }

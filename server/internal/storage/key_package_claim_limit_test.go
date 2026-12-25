@@ -167,3 +167,50 @@ func TestDeviceKeyPackageClaimsSkipADeviceOverItsAllowance(t *testing.T) {
 		t.Fatalf("key package rejections = %d, want the skipped claim counted", got)
 	}
 }
+
+// Several accounts together cannot empty one device's supply either: past the
+// total a claim skips it, while the device's own account still adds it.
+func TestDeviceKeyPackageClaimsAreCappedForAllAccountsTogether(t *testing.T) {
+	ctx := context.Background()
+	store := newLimitedStore(t, config.Limits{})
+	limits := config.Limits{}.WithDefaults()
+	owner := createTestOwner(t, ctx, store)
+	members := registerMembers(t, ctx, store, owner, "bob", "carol", "dave", "erin")
+	bob := members[0]
+	addTestDevice(t, ctx, store, bob.Account.ID, "dev_bob_tablet")
+	conversation, err := store.CreateConversation(ctx, CreateConversationInput{Kind: "group", CreatedBy: bob.Account.ID,
+		MemberAccountIDs: []string{members[1].Account.ID, members[2].Account.ID, members[3].Account.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const supply = 50 // the most a device may hold
+	seedKeyPackages(t, ctx, store, bob.Device.ID, supply-unclaimedKeyPackages(t, ctx, store, bob.Device.ID))
+	taken := 0
+	for _, claimer := range members[1:] {
+		for i := 0; i < limits.KeyPackageClaimsPerTarget; i++ {
+			claimed, err := store.ClaimDeviceKeyPackages(ctx, conversation.ID, claimer.Account.ID, claimer.Device.ID, []string{bob.Device.ID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			taken += len(claimed)
+		}
+	}
+	if taken != limits.KeyPackageClaimsTotal {
+		t.Fatalf("three accounts took %d packages, want the total of %d", taken, limits.KeyPackageClaimsTotal)
+	}
+	left := unclaimedKeyPackages(t, ctx, store, bob.Device.ID)
+	if left != supply-limits.KeyPackageClaimsTotal || left < 1 {
+		t.Fatalf("%d packages left, want %d", left, supply-limits.KeyPackageClaimsTotal)
+	}
+	// Bob's own claims are not limited, and they use up nobody's allowance.
+	if claimed, err := store.ClaimDeviceKeyPackages(ctx, conversation.ID, bob.Account.ID, "dev_bob_tablet", []string{bob.Device.ID}); err != nil || len(claimed) != 1 {
+		t.Fatalf("own account's claim: %d packages, err = %v", len(claimed), err)
+	}
+	old := formatTime(time.Now().UTC().Add(-KeyPackageClaimWindow - time.Hour))
+	if _, err := store.db.ExecContext(ctx, `UPDATE device_key_packages SET claimed_at = ? WHERE id = (SELECT id FROM device_key_packages WHERE device_id = ? AND claimed_by_device_id = ? LIMIT 1)`, old, bob.Device.ID, members[1].Device.ID); err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := store.ClaimDeviceKeyPackages(ctx, conversation.ID, members[3].Account.ID, members[3].Device.ID, []string{bob.Device.ID}); err != nil || len(claimed) != 1 {
+		t.Fatalf("claim after one of the total passed out of the window: %d packages, err = %v", len(claimed), err)
+	}
+}
