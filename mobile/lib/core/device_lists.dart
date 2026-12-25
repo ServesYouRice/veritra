@@ -278,18 +278,16 @@ class DeviceListPins {
     _lastFetch[accountId] = now;
     final check = _nextCheck(accountId);
     _fresh.remove(accountId);
-    final DeviceListStatus status;
+    DeviceListStatus answer;
     try {
-      status = pin == null
+      answer = pin == null
           ? await _firstSight(accountId)
           : await _advance(accountId, pin);
     } on Object catch (err) {
       // The network, a bad page or a verify failure: the server can always
       // deny service, so this is not treated as an attack. A pin is kept for
       // what it already approved, but it is not fresh.
-      final state =
-          pin == null ? DeviceListState.unavailable : DeviceListState.ok;
-      _lastState[accountId] = state;
+      answer = const DeviceListStatus(DeviceListState.unavailable, null);
       if (_checks[accountId] == check) {
         _fresh.remove(accountId);
         err is _DeviceListBehind
@@ -299,15 +297,37 @@ class DeviceListPins {
             ? _notShown.add(accountId)
             : _notShown.remove(accountId);
       }
-      return DeviceListStatus(state, pin);
+      return _afterCheck(accountId, answer);
     }
-    _lastState[accountId] = status.state;
     if (_checks[accountId] == check) {
-      status.fresh ? _fresh.add(accountId) : _fresh.remove(accountId);
+      answer.fresh ? _fresh.add(accountId) : _fresh.remove(accountId);
       _behind.remove(accountId);
       _notShown.remove(accountId);
     }
-    return status;
+    return _afterCheck(accountId, answer);
+  }
+
+  /// What a finished check returns: the pin stored now, not the one read
+  /// before the network answered. Another check, or a version this device
+  /// signed, may have moved it meanwhile. It is fresh only when the newest
+  /// check says so. A failed read here is passed on, so no caller decides on
+  /// the earlier copy.
+  Future<DeviceListStatus> _afterCheck(
+    String accountId,
+    DeviceListStatus answer,
+  ) async {
+    final pin = await store.loadDeviceListPin(accountId);
+    final state = pin != null
+        ? (pin.conflict ? DeviceListState.conflict : DeviceListState.ok)
+        : answer.state == DeviceListState.empty
+            ? DeviceListState.empty
+            : DeviceListState.unavailable;
+    _lastState[accountId] = state;
+    return DeviceListStatus(
+      state,
+      pin,
+      fresh: state == DeviceListState.ok && _fresh.contains(accountId),
+    );
   }
 
   /// The versions the server shows after [after], in order and unverified.

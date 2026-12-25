@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -175,6 +176,50 @@ void main() {
     );
     expect(await alice.store.pendingMlsMessages(), isEmpty);
   }, skip: skip);
+
+  for (final existing in [false, true]) {
+    test(
+        'an add that waited in the queue is checked again '
+        '(${existing ? 'membership change' : 'new group'})', () async {
+      final store = _PausedStateStore();
+      final alice = await _Client.enroll(
+        bindings,
+        'acct_alice',
+        'dev_alice',
+        store: store,
+      );
+      final bob = await client('acct_bob', 'dev_bob');
+      await alice.trust(bob);
+      if (existing) {
+        await alice.service.initializeConversation('conv_1', const []);
+        await _accept(alice, const [], const []);
+      }
+      final package = await bob.keyPackage();
+      // Earlier native work holds the queue; the approval was read before it.
+      store.pause = true;
+      final earlier = alice.service.createReplenishmentKeyPackages(count: 1);
+      await store.entered.future;
+      final Future<void> queued = existing
+          ? alice.service.stageMembershipChange('conv_1', adds: [package])
+          : alice.service.initializeConversation('conv_1', [package]);
+      final outcome = existing
+          ? expectLater(queued, throwsA(isA<DeviceListNotApprovedException>()))
+          : queued;
+      await Future<void>.delayed(Duration.zero);
+      alice.lists.remove('acct_bob', 'dev_bob');
+      store.release.complete();
+      await earlier;
+      await outcome;
+      final pending = await store.pendingMlsMessages();
+      if (existing) {
+        expect(pending, isEmpty);
+      } else {
+        final bundle = MlsCommitBundle.decode(pending.single.payload);
+        expect(bundle.added, isEmpty);
+        expect(bundle.hasCommit, isFalse);
+      }
+    }, skip: skip);
+  }
 
   test(
     'a signed removal overrides cached approval before encryption',
@@ -975,6 +1020,23 @@ class _Members implements ConversationAuthority {
   String? conversationChannel(String conversationId) => null;
 }
 
+/// Stops the next read of the MLS state until the test releases it.
+class _PausedStateStore extends MemoryLocalStore {
+  bool pause = false;
+  final Completer<void> entered = Completer<void>();
+  final Completer<void> release = Completer<void>();
+
+  @override
+  Future<StoredCryptoState?> loadCryptoState() async {
+    if (pause) {
+      pause = false;
+      entered.complete();
+      await release.future;
+    }
+    return super.loadCryptoState();
+  }
+}
+
 class _Client {
   _Client(this.service, this.store, this.accountId, this.deviceId, this.lists);
 
@@ -988,9 +1050,10 @@ class _Client {
   static Future<_Client> enroll(
     NativeCryptoBindings bindings,
     String accountId,
-    String deviceId,
-  ) async {
-    final local = MemoryLocalStore();
+    String deviceId, {
+    MemoryLocalStore? store,
+  }) async {
+    final local = store ?? MemoryLocalStore();
     final service = NativeCryptoService(bindings: bindings, localStore: local);
     final lists = TestDeviceLists();
     service.deviceListPins = lists;

@@ -254,6 +254,81 @@ void main() {
     });
   });
 
+  group('an answer that arrives after a newer check', () {
+    late _SlowAnswer slow;
+
+    setUp(() {
+      slow = _SlowAnswer(server);
+      pins = DeviceListPins(
+        store: store,
+        source: slow,
+        verifier: _Verifier(),
+        clock: () => now,
+      );
+    });
+
+    final answers = <String, void Function()>{
+      'with the older list': () {},
+      'as a failure': () => server.offline = true,
+      'as an unknown account': () => server.gone = true,
+    };
+    for (final MapEntry(key: name, value: answer) in answers.entries) {
+      test('$name approves nothing the newer one removed', () async {
+        // The add gate and a leaf check wait on a slow server.
+        answer();
+        final gate = slow.holdNext();
+        final add = pins.approvedKey(account, 'dev_2');
+        await gate.reached;
+        server
+          ..offline = false
+          ..gone = false
+          ..chain = [
+            ...server.chain,
+            _statement(3, [1]),
+          ];
+        final newer = await pins.refresh(account, force: true);
+        expect(newer.pin!.version, 3);
+        gate.release();
+        expect(await add, isNull);
+        expect(await pins.approvedKey(account, 'dev_1'), _key(1));
+      });
+    }
+
+    test('is not used for a leaf check either', () async {
+      final gate = slow.holdNext();
+      final refreshed = pins.refresh(account);
+      await gate.reached;
+      server.chain = [
+        ...server.chain,
+        _statement(3, [1]),
+      ];
+      await pins.refresh(account, force: true);
+      gate.release();
+      final status = await refreshed;
+      expect(status.pin!.version, 3);
+      expect(status.pin!.listedKey(_id(2)), isNull);
+    });
+
+    test('a pin that cannot be read again is an error, not an approval',
+        () async {
+      final failing = _FailingReads();
+      pins = DeviceListPins(
+        store: failing,
+        source: slow,
+        verifier: _Verifier(),
+        clock: () => now,
+      );
+      await pins.refresh(account);
+      later();
+      final gate = slow.holdNext();
+      final add = pins.approvedKey(account, 'dev_2');
+      await gate.reached;
+      failing.failReads = true;
+      gate.release();
+      await expectLater(add, throwsStateError);
+    });
+  });
+
   test('a check that never answers holds adds as well', () async {
     server.offline = false;
     final hung = DeviceListPins(
@@ -299,5 +374,52 @@ class _Gate implements DeviceListSource {
       await release.future;
     }
     return inner.fetchDeviceList(accountId, after: after);
+  }
+}
+
+/// Reads one answer from the server, then delivers it late.
+class _SlowAnswer implements DeviceListSource {
+  _SlowAnswer(this.inner);
+  final _Server inner;
+  _Held? _next;
+
+  _Held holdNext() => _next = _Held();
+
+  @override
+  Future<DeviceListPage?> fetchDeviceList(
+    String accountId, {
+    required int after,
+  }) async {
+    final held = _next;
+    if (held == null) return inner.fetchDeviceList(accountId, after: after);
+    _next = null;
+    DeviceListPage? page;
+    Object? failure;
+    try {
+      page = await inner.fetchDeviceList(accountId, after: after);
+    } catch (error) {
+      failure = error;
+    }
+    held._reached.complete();
+    await held._released.future;
+    if (failure != null) throw failure;
+    return page;
+  }
+}
+
+class _Held {
+  final Completer<void> _reached = Completer<void>();
+  final Completer<void> _released = Completer<void>();
+  Future<void> get reached => _reached.future;
+  void release() => _released.complete();
+}
+
+class _FailingReads extends MemoryLocalStore {
+  bool failReads = false;
+
+  @override
+  Future<DeviceListPin?> loadDeviceListPin(String accountId) async {
+    if (failReads) throw StateError('storage unavailable');
+    return super.loadDeviceListPin(accountId);
   }
 }

@@ -548,6 +548,7 @@ impl MlsDevice {
             group
                 .merge_staged_commit(&self.provider, held.staged)
                 .map_err(|_| MlsError::GroupOperation)?;
+            self.drop_past_epochs_after_removal(group, outcome.removed_any)?;
             Ok(outcome)
         })?;
         if !group.is_active() {
