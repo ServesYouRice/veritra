@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -924,6 +925,46 @@ BEGIN SELECT RAISE(ABORT, 'injected failure'); END
     final pending = await first.pendingEnvelopes();
     expect(pending, hasLength(100));
     expect(pending.map((item) => item.idempotencyKey).toSet(), hasLength(100));
+  });
+
+  test('a queued message waits while another store opens the same file',
+      () async {
+    // Opening writes too. When both run at once, SQLite answers the later
+    // writer that had already read with "database is locked".
+    final first = createStore();
+    await first.pendingEnvelopes();
+    final opening = Completer<void>();
+    final finishOpen = Completer<void>();
+    final second = SecureLocalStore(
+      storage: secureStorage,
+      directoryProvider: () async => directory,
+      databaseFactory: (file, keyHex) {
+        final database = openEncryptedLocalDatabase(file, keyHex);
+        databases.add(database);
+        return database;
+      },
+      backupExclusion: (_) async {
+        if (!opening.isCompleted) opening.complete();
+        await finishOpen.future;
+      },
+    );
+    final opened = second.pendingEnvelopes();
+    await opening.future;
+
+    var queued = false;
+    final enqueue = first
+        .enqueueEnvelope(_outboxEnvelope('while_opening'))
+        .whenComplete(() => queued = true);
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    final queuedDuringOpen = queued;
+    finishOpen.complete();
+    await Future.wait([opened, enqueue]);
+
+    expect(queuedDuringOpen, isFalse);
+    expect(
+      (await second.pendingEnvelopes()).map((e) => e.idempotencyKey),
+      ['while_opening'],
+    );
   });
 
   test('outbox capacity refuses the 101st item without eviction', () async {
