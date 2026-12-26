@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 
 import '../crypto/mls_limits.dart';
@@ -658,6 +659,14 @@ class MlsMessage {
         syncEventId: (json['sync_event_id'] as num).toInt(),
         createdAt: _parseStrictTime(json['created_at']),
       );
+}
+
+/// One `GET /api/v1/mls/revocations` read. [keyPackagesLow] is the server's
+/// hint that this device should publish more key packages.
+class MlsRevocations extends UnmodifiableListView<MlsRevocation> {
+  MlsRevocations(super.items, {this.keyPackagesLow = false});
+
+  final bool keyPackagesLow;
 }
 
 class MlsRevocation {

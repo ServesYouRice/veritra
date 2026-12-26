@@ -516,7 +516,7 @@ extension AppStateL1Joins on AppState {
         await _noteMissingJoins(id, accounts, now);
         // An honest server reports the change and names a coordinator:
         // give that the first turn.
-        final waitUntil = firstSeen.add(reconcileFallback);
+        final waitUntil = firstSeen.add(_reconcileWait);
         if (now.isBefore(waitUntil)) {
           _l1Joins.due[id] = waitUntil.add(AppState._reconcileFallbackMargin);
           continue;

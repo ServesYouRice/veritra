@@ -29,7 +29,11 @@ const _session = Session(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('a non-coordinator commits a change after the fallback', () async {
+  Future<({AppState state, _Api api, _Crypto crypto})> start({
+    required double spread,
+    Duration fallback = const Duration(milliseconds: 500),
+    List<MlsDeviceRef> removes = const [],
+  }) async {
     FlutterSecureStorage.setMockInitialValues({});
     final store = MemoryLocalStore();
     await store.saveSession(_session);
@@ -41,7 +45,7 @@ void main() {
       ),
       0,
     );
-    final api = _Api();
+    final api = _Api()..removes = removes;
     final crypto = _Crypto();
     final state = AppState(
       apiClientFactory: (_) => api,
@@ -50,9 +54,72 @@ void main() {
       syncServiceFactory: (_, __) => _QuietSync(),
     );
     addTearDown(state.dispose);
-    state.reconcileFallback = const Duration(milliseconds: 500);
-    state.handleAppLifecycleState(AppLifecycleState.resumed);
+    state
+      ..reconcileFallback = fallback
+      ..reconcileSpread = spread
+      ..handleAppLifecycleState(AppLifecycleState.resumed);
     await state.tryRestoreSession();
+    return (state: state, api: api, crypto: crypto);
+  }
+
+  test('each run picks its own wait of three to five minutes', () {
+    final spreads = <double>{};
+    for (var i = 0; i < 20; i++) {
+      final state = AppState(
+        apiClientFactory: (_) => _Api(),
+        cryptoService: _Crypto(),
+        localStore: MemoryLocalStore(),
+        syncServiceFactory: (_, __) => _QuietSync(),
+      );
+      addTearDown(state.dispose);
+      expect(state.reconcileFallback, const Duration(minutes: 3));
+      expect(state.reconcileSpread, inInclusiveRange(0, 2 / 3));
+      spreads.add(state.reconcileSpread);
+    }
+    expect(spreads.length, greaterThan(1));
+  });
+
+  test('members do not all claim a key package at the same moment', () async {
+    final early = await start(spread: 0);
+    final late = await start(spread: 4);
+    await _until(() => early.crypto.staged.contains('conv-a'));
+    expect(late.api.claims, isEmpty, reason: 'its own wait is not over');
+    await _until(() => late.crypto.staged.contains('conv-a'));
+    expect(late.api.claims, contains('conv-a'));
+  });
+
+  test('a removal does not wait for the spread', () async {
+    final (state: _, :api, :crypto) = await start(
+      spread: 1000,
+      removes: const [(accountId: 'carol', deviceId: 'dev_carol')],
+    );
+    await _until(() => crypto.staged.contains('conv-a'));
+    expect(crypto.removed, ['dev_carol']);
+    expect(api.claims, isEmpty, reason: 'the addition still waits');
+  });
+
+  test('additions keep their first time when the removals go first', () async {
+    final clock = Stopwatch()..start();
+    final (:state, :api, :crypto) = await start(
+      fallback: const Duration(seconds: 2),
+      spread: 1,
+      removes: const [(accountId: 'carol', deviceId: 'dev_carol')],
+    );
+    await _until(() => crypto.removed.isNotEmpty);
+    expect(api.claims, isEmpty);
+    // The removal is accepted: the server lists the addition at a new epoch.
+    api
+      ..epoch = 4
+      ..removes = const [];
+    crypto.epoch = 4;
+    state.handleAppLifecycleState(AppLifecycleState.resumed);
+    await _until(() => api.claims.isNotEmpty);
+    // 4 seconds after it was first seen, not after the removal.
+    expect(clock.elapsed, lessThan(const Duration(milliseconds: 6500)));
+  });
+
+  test('a non-coordinator commits a change after the fallback', () async {
+    final (state: _, :api, :crypto) = await start(spread: 0);
 
     // The first pass reads the change and leaves it to its coordinator.
     await _until(() => api.reads >= 1);
@@ -78,6 +145,8 @@ class _Api extends ApiClient with LegacySyncPageFake {
   _Api() : super(baseUrl: _origin);
   final List<String> claims = [];
   int reads = 0;
+  int epoch = 3;
+  List<MlsDeviceRef> removes = const [];
 
   @override
   void close() {}
@@ -96,9 +165,9 @@ class _Api extends ApiClient with LegacySyncPageFake {
     return [
       MlsPendingChange(
         conversationId: 'conv-a',
-        epoch: 3,
+        epoch: epoch,
         add: const [(accountId: 'bob', deviceId: 'dev_bob')],
-        remove: const [],
+        remove: removes,
         coordinatorDeviceId: 'dev_other',
       ),
     ];
@@ -130,11 +199,13 @@ class _Api extends ApiClient with LegacySyncPageFake {
 
 class _Crypto implements MlsConversationCryptoService {
   final List<String> staged = [];
+  final List<String> removed = [];
+  int epoch = 3;
   @override
   Future<({int epoch, bool pending})?> groupEpoch(
     String conversationId,
   ) async =>
-      (epoch: 3, pending: false);
+      (epoch: epoch, pending: false);
   @override
   Future<void> stageMembershipChange(
     String conversationId, {
@@ -142,6 +213,7 @@ class _Crypto implements MlsConversationCryptoService {
     List<MlsDeviceRef> removes = const [],
   }) async {
     staged.add(conversationId);
+    removed.addAll(removes.map((item) => item.deviceId));
   }
 
   @override

@@ -43,7 +43,8 @@ The public header is `crypto/rust/include/veritra_crypto.h`, which pins
   number of devices without merging it; `pm_crypto_group_merge_pending_commit`
   and `pm_crypto_group_clear_pending_commit` settle it after the server's
   answer; `pm_crypto_group_epoch` reports the epoch and whether a commit waits.
-  Groups keep two past epochs for decryption only (`max_past_epochs`).
+  Groups keep two past epochs for decryption only (`max_past_epochs`). A commit
+  that adds a device again drops those that knew it before.
 
 Key-package size checks mirror the server transport boundary (64 bytes through
 48 KiB). Passing that check does **not** verify an MLS key package. The server
@@ -138,7 +139,10 @@ device record. Design: [D70](designs/D70-per-group-sealed-state.md).
 `openmls_memory_storage`) version bump must re-check the storage labels
 and key shapes in `LABELS` (`crypto/rust/src/mls/storage.rs`) and the
 storage-method list in its routing test. A label the classifier does not
-know makes every restore fail closed with `InvalidState`.
+know makes every restore fail closed with `InvalidState`. The test
+`past_epochs_are_read_from_the_stored_record` (`crypto/rust/src/mls.rs`) must
+pass on every bump too: `parse_past_epochs` reads the members of past epochs
+from the stored `MessageSecrets` record, whose shape is OpenMLS's own.
 
 Before production message sending:
 
@@ -239,8 +243,9 @@ a real account. L1, the signed approved-device list, must give the core:
 - a defined result when the list is unavailable or stale: fail closed for
   adds and joins, with a visible state instead of silent acceptance.
 
-With L1 the identity-only check on past-epoch senders (TASK-008) can also
-compare signing keys.
+The check on past-epoch senders (TASK-008) compares the identity and the
+signature key the sender had in that epoch, so an identity that returns with
+another key never inherits an older message.
 
 **Built: L1-1 (crypto, ABI 14), L1-2 (server, migration 0051) and L1-3
 (mobile, local schema 26); see the change log.** The design is
@@ -383,7 +388,7 @@ step L2-1, defaults accepted (D106). What each uploaded blob does now:
 
 | Blob | Size the server sees | Where the padding is |
 | --- | --- | --- |
-| Application message | 256-byte multiple | `VAP1` (256-byte buckets) inside an MLS `PrivateMessage`, itself padded to 256 by MLS |
+| Application message | At least 1,024 bytes of `VAP1`, then the Padmé rule below | `VAP1` inside an MLS `PrivateMessage`, itself padded to 256 by MLS |
 | Commit | 256-byte multiple | Groups use OpenMLS's default pure-ciphertext wire format, so every commit is a `PrivateMessage` padded by `padding_size(256)`. The design's guess (65 %) that commits went out as `PublicMessage` was wrong; a Rust test pins `PrivateMessage` for add and remove commits |
 | Welcome | L2 bucket (below) | **New.** A pad extension in the GroupInfo, which is encrypted and signed |
 | Key package | L2 bucket | **New.** A pad extension in the signed key package |
@@ -401,6 +406,24 @@ checked by Rust (`crypto/rust/src/l2_tests.rs`), Go
 (`server/internal/mlswire/l2_padding_test.go`, which re-states the rule and
 runs the structural key-package check on the padded package) and Dart
 (`mobile/test/l2_padding_native_test.dart`, through FFI).
+
+**Application messages (D146).** Sender rule, in the app
+(`AppPayloadCodec.vapPaddedLength`) and in the SDK (`payload::framed_length`):
+for `L` = 8 header bytes plus the inner JSON, 1,024 bytes when `L` fits;
+otherwise the Padmé length of `L` (with `E = floor(log2 L)` and
+`S = floor(log2 E) + 1`, the low `E - S` bits rounded up to zero), rounded up to
+a multiple of 256. That leaves 77 lengths up to 64 KiB instead of 256, and gives
+short texts, reactions, receipts and edits one size. A typical message grows by
+512 bytes on the wire (about 9 %); above 4 KiB the padding adds at most about
+6 %. Both sides read `testing/vectors/vap-padding-v1.json`. It is no wire
+change: a receiver accepts any multiple of 256 up to 64 KiB, so older and newer
+apps read each other. `history_sync` keeps its exact size (table above).
+
+**What padding does not hide:** when and how often messages are sent; the kind
+of an upload (messages, commits, Welcomes and key packages use different
+routes); the roster in a commit bundle; the number of attachments; a signed C7
+history change or C4 leave notice, which is as long as a long text; and the
+number of channels in a `history_sync`.
 
 **The pad.** One MLS extension of type `0xF0A2` (private use; C4 uses
 `0xF0C4`) whose data is zero bytes. RFC 9420 requires a key package's
@@ -1347,6 +1370,40 @@ device key, the code-signing certificate or the recovery key).
 
 The crypto surface (ABI v5, payload semantics, local schema v7) froze after
 Stage 1. Every later change is listed here for the G25 reviewer.
+
+- **Device-list checks and message padding (2026-12-25; no ABI, migration,
+  schema or wire format change):**
+  - **A late message counts for the device that sent it.** OpenMLS names the
+    sender of a late message by its ids, not its key, and ids can return with
+    another key. Two rules cover that. A past-epoch message opens only while
+    its sender is a member with the signature key it had in that epoch
+    (`late_sender_left`); otherwise it is `PM_CRYPTO_SENDER_REMOVED`, as
+    before. And every path that merges a commit with an Add proposal deletes,
+    in the same stored state, the message secrets of the past epochs that
+    already knew an added identity, and of those before them
+    (`drop_past_epochs_of_returning`); this also covers a device that returns
+    with its old key. Late messages from members who stay still open across a
+    removal (I51). They are lost only across a commit that adds a device again
+    that was a member in the epoch they were sent in or in a later one that is
+    still kept. The member lists of past epochs are read from the message
+    secrets record that OpenMLS stores; a record of another shape is an error,
+    and `past_epochs_are_read_from_the_stored_record` pins the shape. Tests:
+    `a_removal_keeps_the_late_messages_of_members_who_stay`,
+    `a_late_message_never_counts_as_a_device_added_again`,
+    `a_device_added_again_with_its_old_key_does_not_revive_old_messages`,
+    `a_late_message_is_judged_by_the_key_its_sender_had`.
+  - **A list check answers with the stored pin.** `DeviceListPins.refresh`
+    reads the pin again after the network answered or failed, and calls it fresh
+    only when the newest check says so. A storage error is passed on.
+  - **Adds are judged twice.** The keys approved before a change waits for the
+    native queue are judged again inside it, against the stored pins and
+    without the network (`_recheckAdds`).
+  - **A recovery version is kept until it is stored.** The signed statement of
+    a recovered device is deleted only once the device's own copy of the list
+    names it. A refused statement is reported as a failure.
+  - **Padding.** Application messages follow the D146 rule ("L2 padding"). The
+    app's own RFC 8291 push body is padded to 4,096 bytes, as webpush-go's is,
+    so both notification modes have one length.
 
 - **Owner decisions on the post-quantum branch (2026-12-07, D146; no ABI,
   migration or schema change):** the server verifies ML-DSA-87 with Go
@@ -3819,7 +3876,8 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     the state and cursor commit with an `unverifiable` row. Mapping it to
     `PM_CRYPTO_ERROR` instead would roll back and stop global sync (I33)
     on that honest race. The check compares identities only; past-epoch
-    signature keys are not exposed by OpenMLS.
+    signature keys are not exposed by OpenMLS. (Since 2026-12-26 it compares
+    the signature key too.)
   - TASK-009: `pm_crypto_device_restore` returns
     `PM_CRYPTO_STATE_FORMAT_UNSUPPORTED` (-6) for sealed state with the
     right magic and a format version this build does not read (format 1,
@@ -4178,7 +4236,8 @@ notification.
 **Frozen for every future version:**
 
 - **Framing:** `VAP1`, a big-endian u32 length, the JSON, then random
-  padding to a 256-byte bucket, at most 64 KiB in all.
+  padding to a multiple of 256 bytes, at most 64 KiB in all. How far a sender
+  pads is its own choice ("L2 padding").
 - **Required top-level keys:** `v`, `type`, `conversation_id`,
   `sender_device_id`, `action_id`, `body`.
 - **Optional top-level keys, frozen in meaning:**
@@ -4641,7 +4700,7 @@ device" for star, archive and pinned chats.
 
 | What | Limit |
 |---|---|
-| Padded payload | 64 KiB, 256-byte buckets (unchanged) |
+| Padded payload | 64 KiB, a multiple of 256 bytes (unchanged) |
 | `text` | 16,384 UTF-16 units (unchanged) |
 | `entities` / `mentions` | 256 / 50 entries |
 | Link preview (§5.8) | `url` 2,048; `title` 200; `description` 400; `thumb` 16 KiB PNG, 160 px; text + preview 48 KiB |

@@ -15,7 +15,7 @@ func TestLimitsDefaultWhenUnset(t *testing.T) {
 	}
 	got := cfg.Limits.WithDefaults()
 	want := Limits{AccountStorageBytes: 512 << 20, AccountBlobs: 10000, DevicesPerAccount: 4, ConversationMembers: 250,
-		ConversationsPerAccount: 1000, KeyPackageClaimsPerTarget: 25, MLSSelfUpdateMinutes: 60, DeliveriesPerMinute: 1000, WriteBytesPerHour: 64 << 20, AttachmentBytes: 48 << 20, SocketsPerIPv6Prefix: 200, SocketsPerIPv4Address: 20}
+		ConversationsPerAccount: 1000, KeyPackageClaimsPerTarget: 25, KeyPackageClaimsTotal: 40, KeyPackageClaimsShare: 1, KeyPackageSupplyLow: 3, MLSSelfUpdateMinutes: 60, DeliveriesPerMinute: 1000, WriteBytesPerHour: 64 << 20, AttachmentBytes: 48 << 20, SocketsPerIPv6Prefix: 200, SocketsPerIPv4Address: 20}
 	if got != want {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
 	}
@@ -46,6 +46,9 @@ func TestLimitsParseAndBound(t *testing.T) {
 		"PRIVATE_MESSENGER_LIMIT_WRITE_MIB_PER_HOUR":            "-1",
 		"PRIVATE_MESSENGER_LIMIT_ATTACHMENT_MIB":                "49",
 		"PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_PER_TARGET": "51",
+		"PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_TOTAL":      "1001",
+		"PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_SHARE":      "51",
+		"PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_SUPPLY_LOW":        "41",
 		"PRIVATE_MESSENGER_LIMIT_MLS_SELF_UPDATE_MINUTES":       "10081",
 	} {
 		t.Run(key, func(t *testing.T) {
@@ -75,6 +78,39 @@ func TestLimitsRelations(t *testing.T) {
 	t.Setenv("PRIVATE_MESSENGER_LIMIT_INSTANCE_STORAGE_MIB", "1024")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "must not exceed") {
 		t.Fatalf("account above instance accepted: %v", err)
+	}
+}
+
+// Lowering only the total names the default of the setting it conflicts with.
+func TestKeyPackageClaimTotalBelowTheDefaultForOneAccount(t *testing.T) {
+	t.Setenv("PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_TOTAL", "20")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PER_TARGET (25; 25 when not set)") {
+		t.Fatalf("err = %v, want it to name the default of 25", err)
+	}
+	t.Setenv("PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_PER_TARGET", "20")
+	if _, err := Load(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestKeyPackageClaimLimitRelations(t *testing.T) {
+	const prefix = "PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_"
+	t.Setenv(prefix+"PER_TARGET", "50")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("a raised limit for one account alone is refused: %v", err)
+	}
+	if got := cfg.Limits.WithDefaults().KeyPackageClaimsTotal; got != 50 {
+		t.Fatalf("unset total = %d, want it to follow the limit of 50 for one account", got)
+	}
+	t.Setenv(prefix+"TOTAL", "49")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PER_TARGET (50; 25 when not set) must not exceed") {
+		t.Fatalf("a limit for one account above the total is accepted: %v", err)
+	}
+	t.Setenv(prefix+"PER_TARGET", "2")
+	t.Setenv(prefix+"SHARE", "3")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SHARE (3) must not exceed") {
+		t.Fatalf("a share above the limit for one account is accepted: %v", err)
 	}
 }
 

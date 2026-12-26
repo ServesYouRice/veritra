@@ -167,3 +167,114 @@ func TestDeviceKeyPackageClaimsSkipADeviceOverItsAllowance(t *testing.T) {
 		t.Fatalf("key package rejections = %d, want the skipped claim counted", got)
 	}
 }
+
+// The claims of some accounts never take away another account's share, and
+// the target's own account is not limited.
+func TestKeyPackageClaimTotalLeavesEveryAccountItsShare(t *testing.T) {
+	ctx := context.Background()
+	store := newLimitedStore(t, config.Limits{})
+	limits := config.Limits{}.WithDefaults()
+	bob, others, claim := keyPackageClaimers(t, ctx, store, "carol", "dave", "erin")
+	const supply = 50 // the most a device may hold
+	seedKeyPackages(t, ctx, store, bob.Device.ID, supply-unclaimedKeyPackages(t, ctx, store, bob.Device.ID))
+	take := func(by AccountDevice) (taken int) {
+		t.Helper()
+		for i := 0; i < limits.KeyPackageClaimsPerTarget+1; i++ {
+			taken += claim(by.Account.ID, by.Device.ID)
+		}
+		return taken
+	}
+	if got := take(others[0]) + take(others[1]); got != limits.KeyPackageClaimsTotal {
+		t.Fatalf("two accounts took %d packages, want the total of %d", got, limits.KeyPackageClaimsTotal)
+	}
+	if got := take(others[2]); got != limits.KeyPackageClaimsShare {
+		t.Fatalf("a third account took %d packages, want its share of %d", got, limits.KeyPackageClaimsShare)
+	}
+	// Bob's own claims are not limited, and they use up nobody's allowance.
+	if claim(bob.Account.ID, "dev_bob_tablet") != 1 {
+		t.Fatal("own account's claim was refused")
+	}
+	old := formatTime(time.Now().UTC().Add(-KeyPackageClaimWindow - time.Hour))
+	if _, err := store.db.ExecContext(ctx, `UPDATE device_key_packages SET claimed_at = ? WHERE device_id = ? AND claimed_by_device_id = ?`, old, bob.Device.ID, others[0].Device.ID); err != nil {
+		t.Fatal(err)
+	}
+	if claim(others[2].Account.ID, others[2].Device.ID) != 1 {
+		t.Fatal("claim refused after the total passed out of the window")
+	}
+}
+
+// With the 6 packages a new device really has, one account stops at the low
+// mark and a second one at its share, so there is one left for a third and
+// for the device's own account. Publishing more ends the low supply.
+func TestALowKeyPackageSupplyIsSharedOut(t *testing.T) {
+	ctx := context.Background()
+	store := newLimitedStore(t, config.Limits{})
+	bob, others, claim := keyPackageClaimers(t, ctx, store, "carol", "dave", "erin")
+	seedKeyPackages(t, ctx, store, bob.Device.ID, 5)
+	low := func(want bool) {
+		t.Helper()
+		if got, err := store.KeyPackageSupplyLow(ctx, bob.Device.ID); err != nil || got != want {
+			t.Fatalf("supply low = %v, err = %v, want %v", got, err, want)
+		}
+	}
+	low(false)
+	for i, want := range []int{3, 1, 1} {
+		taken := 0
+		for call := 0; call < 6; call++ {
+			taken += claim(others[i].Account.ID, others[i].Device.ID)
+		}
+		if taken != want {
+			t.Fatalf("account %d took %d packages, want %d", i+1, taken, want)
+		}
+		low(true)
+	}
+	if claim(bob.Account.ID, "dev_bob_tablet") != 1 {
+		t.Fatal("nothing left for the device's own account")
+	}
+	// Expired packages are no supply.
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO device_key_packages(id, device_id, key_package, ciphersuite, created_at, expires_at)
+		WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 9)
+		SELECT 'kp_expired_' || i, ?, X'02', ?, '2020-01-01T00:00:00Z', '2020-01-02T00:00:00Z' FROM n`, bob.Device.ID, openMLSCiphersuite); err != nil {
+		t.Fatal(err)
+	}
+	low(true)
+	if _, err := store.PublishDeviceKeyPackages(ctx, bob.Device.ID, []NewDeviceKeyPackage{
+		{KeyPackage: []byte{3}, Ciphersuite: openMLSCiphersuite, ExpiresAt: time.Now().Add(time.Hour)},
+		{KeyPackage: []byte{4}, Ciphersuite: openMLSCiphersuite, ExpiresAt: time.Now().Add(time.Hour)},
+		{KeyPackage: []byte{5}, Ciphersuite: openMLSCiphersuite, ExpiresAt: time.Now().Add(time.Hour)},
+		{KeyPackage: []byte{6}, Ciphersuite: openMLSCiphersuite, ExpiresAt: time.Now().Add(time.Hour)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	low(false)
+	if claim(others[1].Account.ID, others[1].Device.ID) != 1 {
+		t.Fatal("claim refused after the device published more")
+	}
+}
+
+// keyPackageClaimers registers bob, with a second device dev_bob_tablet, and
+// the named accounts in one conversation. The returned func claims one
+// package of bob's first device and says how many came back.
+func keyPackageClaimers(t *testing.T, ctx context.Context, store *Store, names ...string) (AccountDevice, []AccountDevice, func(accountID, deviceID string) int) {
+	t.Helper()
+	owner := createTestOwner(t, ctx, store)
+	members := registerMembers(t, ctx, store, owner, append([]string{"bob"}, names...)...)
+	bob, others := members[0], members[1:]
+	addTestDevice(t, ctx, store, bob.Account.ID, "dev_bob_tablet")
+	accountIDs := make([]string, 0, len(others))
+	for _, other := range others {
+		accountIDs = append(accountIDs, other.Account.ID)
+	}
+	conversation, err := store.CreateConversation(ctx, CreateConversationInput{Kind: "group", CreatedBy: bob.Account.ID, MemberAccountIDs: accountIDs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bob, others, func(accountID, deviceID string) int {
+		t.Helper()
+		claimed, err := store.ClaimDeviceKeyPackages(ctx, conversation.ID, accountID, deviceID, []string{bob.Device.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(claimed)
+	}
+}
