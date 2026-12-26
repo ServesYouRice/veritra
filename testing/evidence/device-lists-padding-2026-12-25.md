@@ -1,8 +1,9 @@
 # Device-list checks, message padding, key-package limit (2026-12-25)
 
 Checked on Linux (Go 1.27.5, Rust 1.94.0, Flutter 3.44.0) with the native
-crypto library built from the same tree. Each test below was also run with the
-earlier code in place and failed there.
+crypto library built from the same tree. The first table names what each test
+did with the earlier code in place; the second section says which of its tests
+were run that way.
 
 | Change | Test | With the earlier code |
 |---|---|---|
@@ -24,7 +25,8 @@ earlier code in place and failed there.
 
 ## After the second review (2026-12-26)
 
-An independent review of the first version asked for changes. The tests for them:
+An independent review of the first version (4105bc2a) asked for changes, and a
+second look at those (79ae74ad) for a few more. The tests for them:
 
 | Change | Test |
 |---|---|
@@ -34,3 +36,10 @@ An independent review of the first version asked for changes. The tests for them
 | The app publishes more when the server says the supply is low | `app_state_catch_up_followups_test.dart`, "a low key-package supply is topped up" |
 | A removal does not wait for the random part of the fallback | `mls_reconcile_fallback_test.dart`, "a removal does not wait for the spread" |
 | The claim limits are checked against each other | `limits_test.go` `TestKeyPackageClaimLimitRelations` |
+| The refills after a low-supply hint are capped at 10 a day, across a restart | `app_state_catch_up_followups_test.dart`, "a server that always says low gets a capped supply" |
+| Additions keep their waiting time when the removals go first | `mls_reconcile_fallback_test.dart`, "additions keep their first time when the removals go first" |
+
+- The last two were also run on 79ae74ad and failed there.
+- The three `mls.rs` tests about a device added again were also run with the
+  signature-key check and the drop of its past epochs switched off, and failed.
+- The others in this section were run on the new code only.

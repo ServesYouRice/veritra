@@ -31,6 +31,7 @@ void main() {
 
   Future<({AppState state, _Api api, _Crypto crypto})> start({
     required double spread,
+    Duration fallback = const Duration(milliseconds: 500),
     List<MlsDeviceRef> removes = const [],
   }) async {
     FlutterSecureStorage.setMockInitialValues({});
@@ -54,7 +55,7 @@ void main() {
     );
     addTearDown(state.dispose);
     state
-      ..reconcileFallback = const Duration(milliseconds: 500)
+      ..reconcileFallback = fallback
       ..reconcileSpread = spread
       ..handleAppLifecycleState(AppLifecycleState.resumed);
     await state.tryRestoreSession();
@@ -97,6 +98,26 @@ void main() {
     expect(api.claims, isEmpty, reason: 'the addition still waits');
   });
 
+  test('additions keep their first time when the removals go first', () async {
+    final clock = Stopwatch()..start();
+    final (:state, :api, :crypto) = await start(
+      fallback: const Duration(seconds: 2),
+      spread: 1,
+      removes: const [(accountId: 'carol', deviceId: 'dev_carol')],
+    );
+    await _until(() => crypto.removed.isNotEmpty);
+    expect(api.claims, isEmpty);
+    // The removal is accepted: the server lists the addition at a new epoch.
+    api
+      ..epoch = 4
+      ..removes = const [];
+    crypto.epoch = 4;
+    state.handleAppLifecycleState(AppLifecycleState.resumed);
+    await _until(() => api.claims.isNotEmpty);
+    // 4 seconds after it was first seen, not after the removal.
+    expect(clock.elapsed, lessThan(const Duration(milliseconds: 6500)));
+  });
+
   test('a non-coordinator commits a change after the fallback', () async {
     final (state: _, :api, :crypto) = await start(spread: 0);
 
@@ -124,6 +145,7 @@ class _Api extends ApiClient with LegacySyncPageFake {
   _Api() : super(baseUrl: _origin);
   final List<String> claims = [];
   int reads = 0;
+  int epoch = 3;
   List<MlsDeviceRef> removes = const [];
 
   @override
@@ -143,7 +165,7 @@ class _Api extends ApiClient with LegacySyncPageFake {
     return [
       MlsPendingChange(
         conversationId: 'conv-a',
-        epoch: 3,
+        epoch: epoch,
         add: const [(accountId: 'bob', deviceId: 'dev_bob')],
         remove: removes,
         coordinatorDeviceId: 'dev_other',
@@ -178,11 +200,12 @@ class _Api extends ApiClient with LegacySyncPageFake {
 class _Crypto implements MlsConversationCryptoService {
   final List<String> staged = [];
   final List<String> removed = [];
+  int epoch = 3;
   @override
   Future<({int epoch, bool pending})?> groupEpoch(
     String conversationId,
   ) async =>
-      (epoch: 3, pending: false);
+      (epoch: epoch, pending: false);
   @override
   Future<void> stageMembershipChange(
     String conversationId, {

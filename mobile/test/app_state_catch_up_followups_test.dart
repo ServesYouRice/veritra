@@ -62,6 +62,45 @@ void main() {
     harness.dispose();
   });
 
+  test('a server that always says low gets a capped supply', () async {
+    final api = _ScriptedApi()..keyPackagesLow = true;
+    final store = MemoryLocalStore();
+    var harness = await _Harness.start(api, store: store);
+    Future<void> catchUp(int times) async {
+      for (var i = 0; i < times; i++) {
+        final reads = api.revocationReads;
+        harness.state.handleAppLifecycleState(AppLifecycleState.resumed);
+        await harness.waitFor(() => api.revocationReads > reads);
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+      }
+    }
+
+    // Every hint is followed at once up to the cap, and no further.
+    await catchUp(6);
+    expect(api.published, hasLength(greaterThan(5)));
+    await catchUp(9);
+    expect(api.published, List<int>.filled(10, 5));
+
+    // A restart keeps the count.
+    harness.dispose();
+    harness = await _Harness.start(api, store: store);
+    await catchUp(2);
+    expect(api.published, hasLength(10));
+
+    // The next day has its own.
+    const setting = 'mls.key_package_need';
+    final record =
+        jsonDecode((await store.loadSetting(setting))!) as Map<String, Object?>;
+    expect(record['refills'], 10);
+    record['refills_from'] = DateTime.now()
+        .subtract(const Duration(days: 1, minutes: 1))
+        .millisecondsSinceEpoch;
+    await store.saveSetting(setting, jsonEncode(record));
+    await catchUp(1);
+    expect(api.published, hasLength(11));
+    harness.dispose();
+  });
+
   test('a repeated low-supply hint owes no second batch', () async {
     final api = _ScriptedApi()
       ..keyPackagesLow = true

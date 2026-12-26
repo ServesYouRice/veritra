@@ -236,10 +236,10 @@ func (l Limits) Validate() error {
 		return fmt.Errorf("PRIVATE_MESSENGER_LIMIT_CONVERSATION_MEMBERS × PRIVATE_MESSENGER_LIMIT_DEVICES_PER_ACCOUNT must be at most %d (MLS leaves per group), is %d", MaxGroupLeaves, l.ConversationMembers*l.DevicesPerAccount)
 	}
 	if l.KeyPackageClaimsPerTarget > l.KeyPackageClaimsTotal {
-		return fmt.Errorf("PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_PER_TARGET must not exceed PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_TOTAL")
+		return fmt.Errorf("PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_PER_TARGET (%d; %d when not set) must not exceed PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_TOTAL (%d)", l.KeyPackageClaimsPerTarget, DefaultKeyPackageClaimsPerTarget, l.KeyPackageClaimsTotal)
 	}
 	if l.KeyPackageClaimsShare > l.KeyPackageClaimsPerTarget {
-		return fmt.Errorf("PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_SHARE must not exceed PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_PER_TARGET")
+		return fmt.Errorf("PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_SHARE (%d) must not exceed PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_PER_TARGET (%d; %d when not set)", l.KeyPackageClaimsShare, l.KeyPackageClaimsPerTarget, DefaultKeyPackageClaimsPerTarget)
 	}
 	if l.InstanceStorageBytes != 0 && l.AccountStorageBytes > l.InstanceStorageBytes {
 		return fmt.Errorf("PRIVATE_MESSENGER_LIMIT_ACCOUNT_STORAGE_MIB must not exceed PRIVATE_MESSENGER_LIMIT_INSTANCE_STORAGE_MIB")

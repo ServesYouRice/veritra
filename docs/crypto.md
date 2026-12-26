@@ -139,7 +139,10 @@ device record. Design: [D70](designs/D70-per-group-sealed-state.md).
 `openmls_memory_storage`) version bump must re-check the storage labels
 and key shapes in `LABELS` (`crypto/rust/src/mls/storage.rs`) and the
 storage-method list in its routing test. A label the classifier does not
-know makes every restore fail closed with `InvalidState`.
+know makes every restore fail closed with `InvalidState`. The test
+`past_epochs_are_read_from_the_stored_record` (`crypto/rust/src/mls.rs`) must
+pass on every bump too: `parse_past_epochs` reads the members of past epochs
+from the stored `MessageSecrets` record, whose shape is OpenMLS's own.
 
 Before production message sending:
 

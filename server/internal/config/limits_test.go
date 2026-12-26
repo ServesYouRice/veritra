@@ -81,6 +81,18 @@ func TestLimitsRelations(t *testing.T) {
 	}
 }
 
+// Lowering only the total names the default of the setting it conflicts with.
+func TestKeyPackageClaimTotalBelowTheDefaultForOneAccount(t *testing.T) {
+	t.Setenv("PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_TOTAL", "20")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PER_TARGET (25; 25 when not set)") {
+		t.Fatalf("err = %v, want it to name the default of 25", err)
+	}
+	t.Setenv("PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_PER_TARGET", "20")
+	if _, err := Load(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestKeyPackageClaimLimitRelations(t *testing.T) {
 	const prefix = "PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_"
 	t.Setenv(prefix+"PER_TARGET", "50")
@@ -92,12 +104,12 @@ func TestKeyPackageClaimLimitRelations(t *testing.T) {
 		t.Fatalf("unset total = %d, want it to follow the limit of 50 for one account", got)
 	}
 	t.Setenv(prefix+"TOTAL", "49")
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PER_TARGET must not exceed") {
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PER_TARGET (50; 25 when not set) must not exceed") {
 		t.Fatalf("a limit for one account above the total is accepted: %v", err)
 	}
 	t.Setenv(prefix+"PER_TARGET", "2")
 	t.Setenv(prefix+"SHARE", "3")
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SHARE must not exceed") {
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SHARE (3) must not exceed") {
 		t.Fatalf("a share above the limit for one account is accepted: %v", err)
 	}
 }

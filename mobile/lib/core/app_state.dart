@@ -348,6 +348,16 @@ extension on _ChannelMove {
   bool get private => access == 'private';
 }
 
+/// What a device owes the server in key packages (see
+/// [AppState._keyPackageNeedSetting]): the count, the last Welcome counted,
+/// and the refills after low-supply hints since [refillsFrom] (milliseconds).
+typedef _KeyPackageNeed = ({
+  int need,
+  String? welcome,
+  int refills,
+  int refillsFrom,
+});
+
 class AppState extends ChangeNotifier
     implements
         ConversationAuthority,
@@ -1393,6 +1403,10 @@ class AppState extends ChangeNotifier
   final Map<String, PausedMlsUpdate> _failedMlsConversations =
       <String, PausedMlsUpdate>{};
   final Map<String, DateTime> _mlsPendingSeen = <String, DateTime>{};
+
+  /// Additions this device left waiting when it committed the removals of
+  /// the same change, by conversation: they keep the time they were seen.
+  final Map<String, ({DateTime since, Set<String> devices})> _mlsAddsLeft = {};
 
   /// L1 complete-adds audit and incomplete-join clocks (app_state_l1_joins).
   final _L1JoinAudit _l1Joins = _L1JoinAudit();
@@ -10359,6 +10373,7 @@ class AppState extends ChangeNotifier
     _c7ImportBackoff.clear();
     _failedMlsConversations.clear();
     _mlsPendingSeen.clear();
+    _mlsAddsLeft.clear();
     _l1Joins.clear();
     _l1Holds.clear();
     _mlsReconcileNow.clear();
@@ -11140,7 +11155,14 @@ class AppState extends ChangeNotifier
     for (final change in changes) {
       final key = _pendingChangeKey(change);
       stillPending.add(key);
-      final firstSeen = _mlsPendingSeen.putIfAbsent(key, () => now);
+      final firstSeen = _mlsPendingSeen.putIfAbsent(key, () {
+        final left = _mlsAddsLeft.remove(change.conversationId);
+        return left != null &&
+                change.remove.isEmpty &&
+                change.add.every((ref) => left.devices.contains(ref.deviceId))
+            ? left.since
+            : now;
+      });
       // A change whose bundle was refused is neither claimed nor staged
       // again until its backoff passes.
       if (_mlsChangeWaiting(change.conversationId, change.epoch, now)) {
@@ -11251,6 +11273,12 @@ class AppState extends ChangeNotifier
           removes: change.remove,
         );
         _mlsReconcileNow.remove(change.conversationId);
+        if (addsWait && change.add.isNotEmpty) {
+          _mlsAddsLeft[change.conversationId] = (
+            since: firstSeen,
+            devices: {for (final ref in change.add) ref.deviceId},
+          );
+        }
         staged = true;
       } catch (err) {
         // A revoked session ends the whole pass; anything else is local to
@@ -11279,6 +11307,10 @@ class AppState extends ChangeNotifier
             !changes.any((change) => change.conversationId == conversationId),
       );
     }
+    _mlsAddsLeft.removeWhere(
+      (conversationId, _) =>
+          !changes.any((change) => change.conversationId == conversationId),
+    );
     // A change the server no longer lists, or lists at another epoch, starts
     // afresh.
     _mlsChangeRetries.removeWhere(
@@ -12086,6 +12118,13 @@ class AppState extends ChangeNotifier
   /// A new device's first batch (the native default).
   static const _initialKeyPackages = 5;
 
+  /// Most refills a low-supply hint gets in [_keyPackageRefillWindow], so
+  /// the answers of a server never decide how many private keys this device
+  /// stores. 50 packages a day cover the default daily claim total of 40;
+  /// they live 14 days, which stays below the 1,000 the core holds.
+  static const _keyPackageRefillCap = 10;
+  static const _keyPackageRefillWindow = Duration(days: 1);
+
   /// False only once this process has seen nothing owed for this session;
   /// spares a store read on every catch-up.
   bool _keyPackagesOwed = true;
@@ -12106,9 +12145,7 @@ class AppState extends ChangeNotifier
   }
 
   /// The stored record when it belongs to [owner]'s identity, else null.
-  Future<({int need, String? welcome})?> _readKeyPackageNeed(
-    Session owner,
-  ) async {
+  Future<_KeyPackageNeed?> _readKeyPackageNeed(Session owner) async {
     final raw = await localStore.loadSetting(_keyPackageNeedSetting);
     if (raw == null || raw.isEmpty) return null;
     try {
@@ -12118,9 +12155,13 @@ class AppState extends ChangeNotifier
       }
       final need = record['need'];
       final welcome = record['welcome'];
+      final refills = record['refills'];
+      final refillsFrom = record['refills_from'];
       return (
         need: need is int ? need.clamp(0, _keyPackageBatchCap) : 0,
         welcome: welcome is String ? welcome : null,
+        refills: refills is int ? refills : 0,
+        refillsFrom: refillsFrom is int ? refillsFrom : 0,
       );
     } on FormatException {
       return null;
@@ -12132,9 +12173,7 @@ class AppState extends ChangeNotifier
   /// cannot lose each other. Returns what [owner] owes afterwards.
   Future<int> _changeKeyPackageNeed(
     Session owner,
-    ({int need, String? welcome})? Function(
-      ({int need, String? welcome})? current,
-    ) change,
+    _KeyPackageNeed? Function(_KeyPackageNeed? current) change,
   ) {
     final done = _keyPackageNeedLock.then((_) async {
       final current = await _readKeyPackageNeed(owner);
@@ -12147,6 +12186,8 @@ class AppState extends ChangeNotifier
             'scope': _keyPackageScope(owner),
             'need': need,
             if (next.welcome != null) 'welcome': next.welcome,
+            if (next.refills > 0) 'refills': next.refills,
+            if (next.refills > 0) 'refills_from': next.refillsFrom,
           }),
         );
       }
@@ -12169,20 +12210,35 @@ class AppState extends ChangeNotifier
       return (
         need: (current?.need ?? 0) + count,
         welcome: welcome ?? current?.welcome,
+        refills: current?.refills ?? 0,
+        refillsFrom: current?.refillsFrom ?? 0,
       );
     });
   }
 
   /// The server holds few unclaimed packages of this device. Owes a first
   /// batch, and publishes it now if it was not owed yet; one that was goes
-  /// with [_retryOwedKeyPackages] and its backoff.
+  /// with [_retryOwedKeyPackages] and its backoff. After
+  /// [_keyPackageRefillCap] of them the hint is ignored until the window
+  /// ends; the count is stored, so a restart does not begin a new one.
   Future<void> _refillLowKeyPackages(Session owner) async {
     var owes = false;
     try {
       await _changeKeyPackageNeed(owner, (current) {
         if ((current?.need ?? 0) >= _initialKeyPackages) return null;
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final from = current?.refillsFrom ?? 0;
+        final sameWindow =
+            from <= now && now - from < _keyPackageRefillWindow.inMilliseconds;
+        final refills = sameWindow ? current?.refills ?? 0 : 0;
+        if (refills >= _keyPackageRefillCap) return null;
         owes = true;
-        return (need: _initialKeyPackages, welcome: current?.welcome);
+        return (
+          need: _initialKeyPackages,
+          welcome: current?.welcome,
+          refills: refills + 1,
+          refillsFrom: sameWindow ? from : now,
+        );
       });
     } catch (_) {
       return; // Said again at the next catch-up.
@@ -12196,7 +12252,12 @@ class AppState extends ChangeNotifier
         owner,
         (current) => current == null
             ? null
-            : (need: current.need - published, welcome: current.welcome),
+            : (
+                need: current.need - published,
+                welcome: current.welcome,
+                refills: current.refills,
+                refillsFrom: current.refillsFrom,
+              ),
       );
 
   /// Written before a new device's session is saved, so even a crash right
