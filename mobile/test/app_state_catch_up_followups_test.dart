@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/native.dart' show SqliteException;
@@ -46,6 +47,35 @@ void main() {
       harness.dispose();
     },
   );
+
+  test('a low key-package supply is topped up', () async {
+    final api = _ScriptedApi()..keyPackagesLow = true;
+    final harness = await _Harness.start(api);
+    await harness.waitFor(() => api.published.isNotEmpty);
+    // Nothing more once the server has enough.
+    api.keyPackagesLow = false;
+    final reads = api.revocationReads;
+    harness.state.handleAppLifecycleState(AppLifecycleState.resumed);
+    await harness.waitFor(() => api.revocationReads > reads);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(api.published, <int>[5]);
+    harness.dispose();
+  });
+
+  test('a repeated low-supply hint owes no second batch', () async {
+    final api = _ScriptedApi()
+      ..keyPackagesLow = true
+      ..failPublish = true;
+    final harness = await _Harness.start(api);
+    await harness.waitFor(() => api.published.isNotEmpty);
+    final reads = api.revocationReads;
+    harness.state.handleAppLifecycleState(AppLifecycleState.resumed);
+    await harness.waitFor(() => api.revocationReads > reads);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    final owed = await harness.store.loadSetting('mls.key_package_need');
+    expect((jsonDecode(owed!) as Map)['need'], 5);
+    harness.dispose();
+  });
 
   // L2-3, verification (d): a sync page that opened a sealed message ends
   // with one log checkpoint; a page with none does not checkpoint.
@@ -444,6 +474,10 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
   int conversationCalls = 0;
   int deviceCalls = 0;
   bool failDevicesDuringSync = false;
+  int revocationReads = 0;
+  bool keyPackagesLow = false;
+  bool failPublish = false;
+  final List<int> published = <int>[];
 
   @override
   Future<List<Conversation>> conversations(String token) async {
@@ -464,8 +498,13 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
   }
 
   @override
-  Future<List<MlsRevocation>> mlsRevocations(String token) async =>
-      const <MlsRevocation>[];
+  Future<List<MlsRevocation>> mlsRevocations(String token) async {
+    revocationReads++;
+    return MlsRevocations(
+      const <MlsRevocation>[],
+      keyPackagesLow: keyPackagesLow,
+    );
+  }
 
   @override
   Future<Map<String, Object?>> pushConfig(String token) async =>
@@ -518,7 +557,10 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
     String token,
     List<List<int>> keyPackages, {
     Duration lifetime = const Duration(days: 14),
-  }) async {}
+  }) async {
+    published.add(keyPackages.length);
+    if (failPublish) throw ApiException(503, '{"error":"unavailable"}');
+  }
 
   @override
   Future<ReceivedMessageEnvelope> message(

@@ -11154,7 +11154,10 @@ class AppState extends ChangeNotifier
       final coordinator = change.coordinatorDeviceId == null ||
           change.coordinatorDeviceId == current.deviceId ||
           _mlsReconcileNow.contains(change.conversationId);
-      if (!coordinator && now.difference(firstSeen) < _reconcileWait) {
+      // Only additions claim key packages, so only they wait longer.
+      final waited = now.difference(firstSeen);
+      final addsWait = !coordinator && waited < _reconcileWait;
+      if (addsWait && (change.remove.isEmpty || waited < reconcileFallback)) {
         continue;
       }
       // Each conversation is reconciled on its own: one refusal (a device
@@ -11172,7 +11175,8 @@ class AppState extends ChangeNotifier
         if (change.remove.isEmpty) {
           _mlsRemovalsFirst.remove(change.conversationId);
         }
-        final removalsOnly = _mlsRemovalsFirst.contains(change.conversationId);
+        final removalsOnly =
+            addsWait || _mlsRemovalsFirst.contains(change.conversationId);
         // L1 (D94): only devices on their account's approved list are
         // claimed and added; the rest wait, and no key package is spent.
         final discovery = mls is ApprovedDeviceDiscoveryCryptoService
@@ -11374,16 +11378,18 @@ class AppState extends ChangeNotifier
   }
 
   /// How long a device that is not the change's coordinator waits before it
-  /// commits the change itself. The wake armed by [_armMlsRetryWake] makes a
+  /// commits the change itself: its removals after this time, its additions
+  /// after [_reconcileWait]. The wake armed by [_armMlsRetryWake] makes a
   /// pass run when this ends, so the fallback does not depend on a sync event
   /// arriving by chance.
   @visibleForTesting
   Duration reconcileFallback = const Duration(minutes: 3);
 
-  /// How much longer than [reconcileFallback] this device waits, as a part of
-  /// it: random per run, up to two thirds (2 minutes). The members of a group
-  /// see a change at the same moment. Without this all of them would claim a
-  /// single-use key package at once, and only one commit can win.
+  /// How much longer than [reconcileFallback] this device waits before it adds
+  /// devices, as a part of it: random per run, up to two thirds (2 minutes).
+  /// The members of a group see a change at the same moment. Without this all
+  /// of them would claim a single-use key package at once, and only one commit
+  /// can win.
   @visibleForTesting
   double reconcileSpread = Random().nextDouble() * 2 / 3;
 
@@ -11559,8 +11565,10 @@ class AppState extends ChangeNotifier
     // above, not by a wake that would fire again at once.
     final now = DateTime.now().toUtc();
     for (final firstSeen in _mlsPendingSeen.values) {
-      final due = firstSeen.add(_reconcileWait + _reconcileFallbackMargin);
-      if (due.isAfter(now)) yield due;
+      for (final wait in [reconcileFallback, _reconcileWait]) {
+        final due = firstSeen.add(wait + _reconcileFallbackMargin);
+        if (due.isAfter(now)) yield due;
+      }
     }
   }
 
@@ -12056,9 +12064,10 @@ class AppState extends ChangeNotifier
   /// sign-in) or a crash is retried by restore, sign-in or catch-up.
   Future<void> _publishInitialMlsKeyPackages() => _publishOwedKeyPackages();
 
-  // Key-package supply (TASK-028). The server never says how many unclaimed
-  // packages this device has left, so the device keeps a durable count of
-  // those it owes: the first batch of a new device, plus one per Welcome.
+  // Key-package supply (TASK-028). The device keeps a durable count of the
+  // packages it owes: the first batch of a new device, one per Welcome, and
+  // another first batch when the server says that few are left (a claimed or
+  // expired package brings no Welcome).
   // The count lives in one local setting, scoped to the origin, account and
   // device that owe it; a record of another identity counts as nothing and
   // is replaced. It only goes down after the server accepted a publish (or
@@ -12162,6 +12171,23 @@ class AppState extends ChangeNotifier
         welcome: welcome ?? current?.welcome,
       );
     });
+  }
+
+  /// The server holds few unclaimed packages of this device. Owes a first
+  /// batch, and publishes it now if it was not owed yet; one that was goes
+  /// with [_retryOwedKeyPackages] and its backoff.
+  Future<void> _refillLowKeyPackages(Session owner) async {
+    var owes = false;
+    try {
+      await _changeKeyPackageNeed(owner, (current) {
+        if ((current?.need ?? 0) >= _initialKeyPackages) return null;
+        owes = true;
+        return (need: _initialKeyPackages, welcome: current?.welcome);
+      });
+    } catch (_) {
+      return; // Said again at the next catch-up.
+    }
+    if (owes) unawaited(_replenishKeyPackage());
   }
 
   /// Records [published] packages the server accepted for [owner].
@@ -12299,6 +12325,10 @@ class AppState extends ChangeNotifier
       return;
     }
     if (!_syncOwnerActive(current, ownerGeneration)) return;
+    if (revocations is MlsRevocations && revocations.keyPackagesLow) {
+      await _refillLowKeyPackages(current);
+      if (!_syncOwnerActive(current, ownerGeneration)) return;
+    }
     var failed = false;
     _revocationPendingGroups
       ..clear()

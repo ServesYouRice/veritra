@@ -156,6 +156,8 @@ func TestKeyPackagesMustCarryTheListedKey(t *testing.T) {
 		t.Fatalf("%d unclaimed packages after a listed publish, want the 2 listed ones", n)
 	}
 
+	// The share covers both claims: this test is about the key.
+	f.store.limits.KeyPackageClaimsShare = 25
 	// Every claim hands out only packages with the listed key; the stored
 	// ones with another key (the fixture's and the pre-list one) are dropped.
 	for i := 0; i < 2; i++ {

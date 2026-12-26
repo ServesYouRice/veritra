@@ -247,7 +247,7 @@ void main() {
   );
 
   test(
-    'a past-epoch message from a removed device is refused',
+    'a past-epoch message from a removed device is senderRemoved',
     () {
       final bindings = NativeCryptoBindings.open(libraryPath!);
       final alice = bindings.createDevice('acct_alice', 'dev_alice');
@@ -291,13 +291,11 @@ void main() {
           isA<NativeCryptoException>().having(
             (error) => error.kind,
             'kind',
-            NativeCryptoError.operationFailed,
+            NativeCryptoError.senderRemoved,
           ),
         ),
       );
-      // Merging the removal dropped the old epoch, so nothing is decrypted.
-      // senderRemoved stays for state stored before that rule: the service
-      // commits the ratchet and keeps a warning for both.
+      // The service commits the ratchet and keeps a warning for both.
       expect(NativeCryptoError.senderRemoved.ratchetAdvanced, isTrue);
       expect(NativeCryptoError.senderMismatch.ratchetAdvanced, isTrue);
       expect(NativeCryptoError.operationFailed.ratchetAdvanced, isFalse);

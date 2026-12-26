@@ -43,8 +43,8 @@ The public header is `crypto/rust/include/veritra_crypto.h`, which pins
   number of devices without merging it; `pm_crypto_group_merge_pending_commit`
   and `pm_crypto_group_clear_pending_commit` settle it after the server's
   answer; `pm_crypto_group_epoch` reports the epoch and whether a commit waits.
-  Groups keep two past epochs for decryption only (`max_past_epochs`), and none
-  across a removal: merging a commit that removes a member drops them.
+  Groups keep two past epochs for decryption only (`max_past_epochs`). A commit
+  that adds a device again drops those that knew it before.
 
 Key-package size checks mirror the server transport boundary (64 bytes through
 48 KiB). Passing that check does **not** verify an MLS key package. The server
@@ -240,9 +240,9 @@ a real account. L1, the signed approved-device list, must give the core:
 - a defined result when the list is unavailable or stale: fail closed for
   adds and joins, with a visible state instead of silent acceptance.
 
-The check on past-epoch senders (TASK-008) compares identities only. A removal
-therefore ends the past epochs, so an identity that returns with another key
-never inherits an older message.
+The check on past-epoch senders (TASK-008) compares the identity and the
+signature key the sender had in that epoch, so an identity that returns with
+another key never inherits an older message.
 
 **Built: L1-1 (crypto, ABI 14), L1-2 (server, migration 0051) and L1-3
 (mobile, local schema 26); see the change log.** The design is
@@ -1370,15 +1370,25 @@ Stage 1. Every later change is listed here for the G25 reviewer.
 
 - **Device-list checks and message padding (2026-12-25; no ABI, migration,
   schema or wire format change):**
-  - **Past epochs end at a removal.** Every path that merges a commit with a
-    Remove proposal also deletes the message secrets of the past epochs, in the
-    same stored state (`drop_past_epochs_after_removal`). OpenMLS names the
+  - **A late message counts for the device that sent it.** OpenMLS names the
     sender of a late message by its ids, not its key, and ids can return with
-    another key. The cost: a message from any member that was sent before the
-    removal and read after it becomes a "couldn't unlock" placeholder (D54).
-    Senders already hold their messages while a removal is pending (D68), which
-    keeps that window short. Commits that only add or update keep two past
-    epochs (I51). Test: `a_late_message_never_counts_as_a_device_added_again`.
+    another key. Two rules cover that. A past-epoch message opens only while
+    its sender is a member with the signature key it had in that epoch
+    (`late_sender_left`); otherwise it is `PM_CRYPTO_SENDER_REMOVED`, as
+    before. And every path that merges a commit with an Add proposal deletes,
+    in the same stored state, the message secrets of the past epochs that
+    already knew an added identity, and of those before them
+    (`drop_past_epochs_of_returning`); this also covers a device that returns
+    with its old key. Late messages from members who stay still open across a
+    removal (I51). They are lost only across a commit that adds a device again
+    that was a member in the epoch they were sent in or in a later one that is
+    still kept. The member lists of past epochs are read from the message
+    secrets record that OpenMLS stores; a record of another shape is an error,
+    and `past_epochs_are_read_from_the_stored_record` pins the shape. Tests:
+    `a_removal_keeps_the_late_messages_of_members_who_stay`,
+    `a_late_message_never_counts_as_a_device_added_again`,
+    `a_device_added_again_with_its_old_key_does_not_revive_old_messages`,
+    `a_late_message_is_judged_by_the_key_its_sender_had`.
   - **A list check answers with the stored pin.** `DeviceListPins.refresh`
     reads the pin again after the network answered or failed, and calls it fresh
     only when the newest check says so. A storage error is passed on.
@@ -3863,9 +3873,8 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     the state and cursor commit with an `unverifiable` row. Mapping it to
     `PM_CRYPTO_ERROR` instead would roll back and stop global sync (I33)
     on that honest race. The check compares identities only; past-epoch
-    signature keys are not exposed by OpenMLS. (Since 2026-12-25 merging a
-    removal also drops the past epochs, so such a message no longer decrypts;
-    this check stays for state stored before that.)
+    signature keys are not exposed by OpenMLS. (Since 2026-12-26 it compares
+    the signature key too.)
   - TASK-009: `pm_crypto_device_restore` returns
     `PM_CRYPTO_STATE_FORMAT_UNSUPPORTED` (-6) for sealed state with the
     right magic and a format version this build does not read (format 1,

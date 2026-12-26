@@ -74,6 +74,8 @@ func logLimits(logger *slog.Logger, limits config.Limits, source string) {
 		"conversations_per_account", limits.ConversationsPerAccount,
 		"key_package_claims_per_target", limits.KeyPackageClaimsPerTarget,
 		"key_package_claims_total", limits.KeyPackageClaimsTotal,
+		"key_package_claims_share", limits.KeyPackageClaimsShare,
+		"key_package_supply_low", limits.KeyPackageSupplyLow,
 		"mls_self_update_minutes", limits.MLSSelfUpdateMinutes,
 		"deliveries_per_minute", limits.DeliveriesPerMinute,
 		"write_mib_per_hour", limits.WriteBytesPerHour>>20,

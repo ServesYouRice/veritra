@@ -64,7 +64,8 @@ discovery cannot run only on reported changes. After each catch-up, the app
 audits conversations it holds a group for that the last pending-change read
 did not report: at most 8 per pass, each at most every 15 minutes, oldest
 first. An audit runs the same signed-list discovery as above. A gap must last
-the reconcile fallback (3 to 5 minutes, random per device) before this device claims and stages,
+the reconcile fallback for additions (3 to 5 minutes, random per device; a
+removal waits 3 minutes) before this device claims and stages,
 which gives an honest server's pending change and its coordinator the first
 turn. Two devices that act together race on the epoch; the loser's bundle is
 refused and dropped as today, at a cost of one claimed package per missing

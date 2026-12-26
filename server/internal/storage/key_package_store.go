@@ -11,18 +11,20 @@ import (
 	"private-messenger/server/internal/mlswire"
 )
 
-// ErrKeyPackageClaimLimit means the account, or all other accounts together,
-// claimed as many key packages of one device as KeyPackageClaimWindow allows.
+// ErrKeyPackageClaimLimit means the account may not claim another key package
+// of a device now (keyPackageClaimAllowed).
 var ErrKeyPackageClaimLimit = errors.New("too many key packages of a device were claimed today")
 
 // KeyPackageClaimWindow is the span over which claims on one device count
-// against Limits.KeyPackageClaimsPerTarget and Limits.KeyPackageClaimsTotal.
+// against the KeyPackageClaims limits.
 const KeyPackageClaimWindow = 24 * time.Hour
 
 // keyPackageClaimAllowed reports whether requesterAccountID may claim one
-// more key package of targetDeviceID: it has claimed fewer than its limit
-// from that device within the window, counting every device of the account,
-// and so have all accounts but the device's own together (D100).
+// more key package of targetDeviceID. Claims within the window count, by
+// every device of an account. The account's first claims, up to its share,
+// need only its own limit. For more, all accounts but the device's own
+// together must be below the total (D100), and the device's supply must not
+// be low.
 // An account's claims on its own devices are not limited: they cannot take
 // anything from anyone else, and adding a new device to all of an account's
 // groups takes one claim per group.
@@ -40,7 +42,34 @@ func (s *Store) keyPackageClaimAllowed(ctx context.Context, q queryRower, target
 		requesterAccountID, targetDeviceID, formatTime(now.Add(-KeyPackageClaimWindow)), targetAccountID).Scan(&claimed, &total); err != nil {
 		return false, err
 	}
-	return claimed < s.limits.KeyPackageClaimsPerTarget && total < s.limits.KeyPackageClaimsTotal, nil
+	if claimed >= s.limits.KeyPackageClaimsPerTarget {
+		return false, nil
+	}
+	if claimed < s.limits.KeyPackageClaimsShare {
+		return true, nil
+	}
+	if total >= s.limits.KeyPackageClaimsTotal {
+		return false, nil
+	}
+	low, err := s.keyPackageSupplyLow(ctx, q, targetDeviceID, now)
+	return !low, err
+}
+
+func unclaimedKeyPackageCount(ctx context.Context, q queryRower, deviceID string, now time.Time) (int, error) {
+	var count int
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM device_key_packages WHERE device_id = ? AND claimed_at IS NULL AND expires_at > ?`, deviceID, formatTime(now)).Scan(&count)
+	return count, err
+}
+
+func (s *Store) keyPackageSupplyLow(ctx context.Context, q queryRower, deviceID string, now time.Time) (bool, error) {
+	count, err := unclaimedKeyPackageCount(ctx, q, deviceID, now)
+	return count <= s.limits.KeyPackageSupplyLow, err
+}
+
+// KeyPackageSupplyLow reports whether deviceID should publish more key
+// packages: Limits.KeyPackageSupplyLow or fewer are unclaimed and unexpired.
+func (s *Store) KeyPackageSupplyLow(ctx context.Context, deviceID string) (bool, error) {
+	return s.keyPackageSupplyLow(ctx, s.db, deviceID, time.Now().UTC())
 }
 
 // ErrKeyPackageNotListed means a key package's leaf signature key is not the
@@ -192,8 +221,8 @@ func (s *Store) PublishDeviceKeyPackages(ctx context.Context, deviceID string, p
 	if err := dropUnlistedKeyPackages(ctx, tx, accountID, deviceID); err != nil {
 		return nil, err
 	}
-	var available int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM device_key_packages WHERE device_id = ? AND claimed_at IS NULL AND expires_at > ?`, deviceID, nowString()).Scan(&available); err != nil {
+	available, err := unclaimedKeyPackageCount(ctx, tx, deviceID, time.Now().UTC())
+	if err != nil {
 		return nil, err
 	}
 	if available+len(packages) > 50 {

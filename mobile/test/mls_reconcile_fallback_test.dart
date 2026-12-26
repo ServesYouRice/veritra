@@ -31,6 +31,7 @@ void main() {
 
   Future<({AppState state, _Api api, _Crypto crypto})> start({
     required double spread,
+    List<MlsDeviceRef> removes = const [],
   }) async {
     FlutterSecureStorage.setMockInitialValues({});
     final store = MemoryLocalStore();
@@ -43,7 +44,7 @@ void main() {
       ),
       0,
     );
-    final api = _Api();
+    final api = _Api()..removes = removes;
     final crypto = _Crypto();
     final state = AppState(
       apiClientFactory: (_) => api,
@@ -86,6 +87,16 @@ void main() {
     expect(late.api.claims, contains('conv-a'));
   });
 
+  test('a removal does not wait for the spread', () async {
+    final (state: _, :api, :crypto) = await start(
+      spread: 1000,
+      removes: const [(accountId: 'carol', deviceId: 'dev_carol')],
+    );
+    await _until(() => crypto.staged.contains('conv-a'));
+    expect(crypto.removed, ['dev_carol']);
+    expect(api.claims, isEmpty, reason: 'the addition still waits');
+  });
+
   test('a non-coordinator commits a change after the fallback', () async {
     final (state: _, :api, :crypto) = await start(spread: 0);
 
@@ -113,6 +124,7 @@ class _Api extends ApiClient with LegacySyncPageFake {
   _Api() : super(baseUrl: _origin);
   final List<String> claims = [];
   int reads = 0;
+  List<MlsDeviceRef> removes = const [];
 
   @override
   void close() {}
@@ -133,7 +145,7 @@ class _Api extends ApiClient with LegacySyncPageFake {
         conversationId: 'conv-a',
         epoch: 3,
         add: const [(accountId: 'bob', deviceId: 'dev_bob')],
-        remove: const [],
+        remove: removes,
         coordinatorDeviceId: 'dev_other',
       ),
     ];
@@ -165,6 +177,7 @@ class _Api extends ApiClient with LegacySyncPageFake {
 
 class _Crypto implements MlsConversationCryptoService {
   final List<String> staged = [];
+  final List<String> removed = [];
   @override
   Future<({int epoch, bool pending})?> groupEpoch(
     String conversationId,
@@ -177,6 +190,7 @@ class _Crypto implements MlsConversationCryptoService {
     List<MlsDeviceRef> removes = const [],
   }) async {
     staged.add(conversationId);
+    removed.addAll(removes.map((item) => item.deviceId));
   }
 
   @override
