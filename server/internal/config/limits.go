@@ -20,10 +20,20 @@ type Limits struct {
 	ConversationMembers     int
 	ConversationsPerAccount int
 	// KeyPackageClaimsPerTarget is the most MLS key packages one account may
-	// claim from one device of another account in a day. Claims draw down the
-	// target's single-use pool (50 packages), so without it any conversation
-	// member could empty it.
+	// claim from one device of another account in a day.
 	KeyPackageClaimsPerTarget int
+	// KeyPackageClaimsTotal is the most key packages all other accounts
+	// together may claim from one device in a day (D100), apart from the
+	// share below.
+	KeyPackageClaimsTotal int
+	// KeyPackageClaimsShare is what each account may claim from one device
+	// in a day even when the total is used up or the supply is low, so the
+	// claims of some accounts do not refuse the first one of another.
+	KeyPackageClaimsShare int
+	// KeyPackageSupplyLow is the number of unclaimed key packages at which a
+	// device's supply counts as low: other accounts get no more than their
+	// share, and the device is told to publish more.
+	KeyPackageSupplyLow int
 	// MLSSelfUpdateMinutes is the shortest time between two update-only MLS
 	// commits (a self-update that adds and removes no one) from one device
 	// in one conversation. Each accepted commit moves the group to a new
@@ -69,6 +79,16 @@ const (
 	// which still covers setting up that many groups with it.
 	DefaultKeyPackageClaimsPerTarget = 25
 	MaxKeyPackageClaimsPerTarget     = 50
+	// DefaultKeyPackageClaimsTotal bounds how many packages a device has to
+	// replace in a day. A server whose people join more groups than this in
+	// a day raises it.
+	DefaultKeyPackageClaimsTotal = 40
+	MaxKeyPackageClaimsTotal     = 1000
+	DefaultKeyPackageClaimsShare = 1
+	// DefaultKeyPackageSupplyLow is half of what a new device holds: the app
+	// publishes 5 packages next to the one it enrolled with.
+	DefaultKeyPackageSupplyLow = 3
+	MaxKeyPackageSupplyLow     = 40
 	// DefaultMLSSelfUpdateMinutes allows one self-update an hour per device
 	// and conversation. Apps refresh after 100 sent messages or 7 days, so
 	// only a device sending more than 100 messages an hour in one chat waits.
@@ -106,6 +126,9 @@ var limitSettings = []limitSetting{
 	{"PRIVATE_MESSENGER_LIMIT_CONVERSATION_MEMBERS", 2, 1000, 1, func(l *Limits, v int64) { l.ConversationMembers = int(v) }},
 	{"PRIVATE_MESSENGER_LIMIT_CONVERSATIONS_PER_ACCOUNT", 10, 10_000, 1, func(l *Limits, v int64) { l.ConversationsPerAccount = int(v) }},
 	{"PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_PER_TARGET", 1, MaxKeyPackageClaimsPerTarget, 1, func(l *Limits, v int64) { l.KeyPackageClaimsPerTarget = int(v) }},
+	{"PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_TOTAL", 1, MaxKeyPackageClaimsTotal, 1, func(l *Limits, v int64) { l.KeyPackageClaimsTotal = int(v) }},
+	{"PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_SHARE", 1, MaxKeyPackageClaimsPerTarget, 1, func(l *Limits, v int64) { l.KeyPackageClaimsShare = int(v) }},
+	{"PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_SUPPLY_LOW", 1, MaxKeyPackageSupplyLow, 1, func(l *Limits, v int64) { l.KeyPackageSupplyLow = int(v) }},
 	{"PRIVATE_MESSENGER_LIMIT_MLS_SELF_UPDATE_MINUTES", 1, MaxMLSSelfUpdateMinutes, 1, func(l *Limits, v int64) { l.MLSSelfUpdateMinutes = int(v) }},
 	{"PRIVATE_MESSENGER_LIMIT_DELIVERIES_PER_MINUTE", 60, 1_000_000, 1, func(l *Limits, v int64) { l.DeliveriesPerMinute = int(v) }},
 	{"PRIVATE_MESSENGER_LIMIT_WRITE_MIB_PER_HOUR", 16, 65_536, mib, func(l *Limits, v int64) { l.WriteBytesPerHour = v }},
@@ -162,6 +185,17 @@ func (l Limits) WithDefaults() Limits {
 	if l.KeyPackageClaimsPerTarget == 0 {
 		l.KeyPackageClaimsPerTarget = DefaultKeyPackageClaimsPerTarget
 	}
+	if l.KeyPackageClaimsTotal == 0 {
+		// An unset total follows a larger limit for one account, so a
+		// server that raised only that one keeps what it set.
+		l.KeyPackageClaimsTotal = max(DefaultKeyPackageClaimsTotal, l.KeyPackageClaimsPerTarget)
+	}
+	if l.KeyPackageClaimsShare == 0 {
+		l.KeyPackageClaimsShare = DefaultKeyPackageClaimsShare
+	}
+	if l.KeyPackageSupplyLow == 0 {
+		l.KeyPackageSupplyLow = DefaultKeyPackageSupplyLow
+	}
 	if l.MLSSelfUpdateMinutes == 0 {
 		l.MLSSelfUpdateMinutes = DefaultMLSSelfUpdateMinutes
 	}
@@ -200,6 +234,12 @@ func (l Limits) Validate() error {
 	}
 	if l.ConversationMembers*l.DevicesPerAccount > MaxGroupLeaves {
 		return fmt.Errorf("PRIVATE_MESSENGER_LIMIT_CONVERSATION_MEMBERS × PRIVATE_MESSENGER_LIMIT_DEVICES_PER_ACCOUNT must be at most %d (MLS leaves per group), is %d", MaxGroupLeaves, l.ConversationMembers*l.DevicesPerAccount)
+	}
+	if l.KeyPackageClaimsPerTarget > l.KeyPackageClaimsTotal {
+		return fmt.Errorf("PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_PER_TARGET (%d; %d when not set) must not exceed PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_TOTAL (%d)", l.KeyPackageClaimsPerTarget, DefaultKeyPackageClaimsPerTarget, l.KeyPackageClaimsTotal)
+	}
+	if l.KeyPackageClaimsShare > l.KeyPackageClaimsPerTarget {
+		return fmt.Errorf("PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_SHARE (%d) must not exceed PRIVATE_MESSENGER_LIMIT_KEY_PACKAGE_CLAIMS_PER_TARGET (%d; %d when not set)", l.KeyPackageClaimsShare, l.KeyPackageClaimsPerTarget, DefaultKeyPackageClaimsPerTarget)
 	}
 	if l.InstanceStorageBytes != 0 && l.AccountStorageBytes > l.InstanceStorageBytes {
 		return fmt.Errorf("PRIVATE_MESSENGER_LIMIT_ACCOUNT_STORAGE_MIB must not exceed PRIVATE_MESSENGER_LIMIT_INSTANCE_STORAGE_MIB")

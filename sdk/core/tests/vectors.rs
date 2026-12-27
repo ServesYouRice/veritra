@@ -55,6 +55,57 @@ fn framed(inner: &str) -> Vec<u8> {
     payload::frame(inner.as_bytes(), |pad| pad.fill(0xa5)).unwrap()
 }
 
+/// The sender's padding rule, shared with the app (D146).
+#[test]
+fn vap_padding_vector() {
+    let path =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testing/vectors/vap-padding-v1.json");
+    let vector: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    for case in vector["cases"].as_array().unwrap() {
+        let inner = case["inner_bytes"].as_u64().unwrap() as usize;
+        assert_eq!(
+            payload::framed_length(inner).unwrap() as u64,
+            case["framed_bytes"].as_u64().unwrap(),
+            "{inner}"
+        );
+    }
+    let too_large = vector["too_large_inner_bytes"].as_u64().unwrap() as usize;
+    assert!(payload::framed_length(too_large).is_err());
+    let lengths: std::collections::BTreeSet<_> = (1..too_large)
+        .map(|inner| {
+            let length = payload::framed_length(inner).unwrap();
+            assert!(length >= inner + 8 && length.is_multiple_of(256) && length <= 65536);
+            length
+        })
+        .collect();
+    assert_eq!(
+        lengths.len() as u64,
+        vector["distinct_lengths"].as_u64().unwrap()
+    );
+}
+
+/// A payload padded by the older rule (the next 256-byte step) still reads.
+#[test]
+fn older_padding_still_reads() {
+    let inner = payload::inner_json(
+        TextType::Text,
+        CTX,
+        &TextBody {
+            text: "hello",
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    let mut old = payload::frame(&inner, |pad| pad.fill(0)).unwrap();
+    old.truncate((8 + inner.len()).div_ceil(256) * 256);
+    assert_eq!(old.len(), 256);
+    assert!(matches!(
+        payload::classify(&old, CTX, None, false),
+        Outcome::Decoded(_)
+    ));
+}
+
 #[test]
 fn vap1_vectors() {
     let long_text = "x".repeat(300);
@@ -144,7 +195,7 @@ fn vap1_vectors() {
     let mut short_length = framed(base);
     short_length[4..8].copy_from_slice(&0u32.to_be_bytes());
     let mut over_length = framed(base);
-    over_length[4..8].copy_from_slice(&300u32.to_be_bytes());
+    over_length[4..8].copy_from_slice(&1100u32.to_be_bytes());
     let mut bad_magic = framed(base);
     bad_magic[3] = b'2';
     let mut bad_utf8 = framed(base);

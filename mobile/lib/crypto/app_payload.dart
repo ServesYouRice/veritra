@@ -11,6 +11,7 @@ import 'report_key_announcement.dart';
 const int appPayloadVersion = 2;
 const int _headerLength = 8;
 const int _paddingBucket = 256;
+const int _minPaddedBytes = 1024;
 const int _maxPayloadBytes = 64 * 1024;
 
 /// Longest message text, in UTF-16 code units, a payload body may carry. The
@@ -472,9 +473,26 @@ class AppPayloadCodec {
         }),
       );
 
-  /// The length of the `VAP1` value for an inner JSON of [innerBytes]: the
-  /// 8-byte header, then the next 256-byte bucket. C7 budgets its record
+  /// The length a sender pads an inner JSON of [innerBytes] to (D146): at
+  /// least 1024 bytes, so ordinary messages share one size, and above that
+  /// the Padmé length of header and JSON, rounded up to 256. The SDK follows
+  /// the same rule; both read `testing/vectors/vap-padding-v1.json`.
+  static int vapPaddedLength(int innerBytes) {
+    if (innerBytes > _maxPayloadBytes - _headerLength) {
+      throw const FormatException('application payload is too large');
+    }
+    final unpadded = _headerLength + innerBytes;
+    if (unpadded <= _minPaddedBytes) return _minPaddedBytes;
+    final exponent = unpadded.bitLength - 1;
+    final mask = (1 << (exponent - exponent.bitLength)) - 1;
+    final padme = (unpadded + mask) & ~mask;
+    return ((padme + _paddingBucket - 1) ~/ _paddingBucket) * _paddingBucket;
+  }
+
+  /// The shortest legal `VAP1` value for an inner JSON of [innerBytes]: the
+  /// 8-byte header, then the next 256-byte step. C7 budgets its record
   /// message against this (`docs/designs/C7-channel-history.md` decision 3).
+  /// Senders pad further, see [vapPaddedLength].
   static int framedLength(int innerBytes) {
     if (innerBytes > _maxPayloadBytes - _headerLength) {
       throw const FormatException('application payload is too large');
@@ -484,8 +502,8 @@ class AppPayloadCodec {
   }
 
   /// [paddedLength], when given, pads to exactly that many bytes instead of
-  /// the next bucket (C7's body0 is padded to `P(N)`, decision 5). It must be
-  /// a multiple of the bucket, within the cap, and at least the next bucket.
+  /// [vapPaddedLength] (C7's body0 is padded to `P(N)`, decision 5). It must be
+  /// a multiple of 256, within the cap, and at least [framedLength].
   Uint8List _frame(Uint8List encoded, {int? paddedLength}) {
     final bucket = framedLength(encoded.length);
     if (paddedLength != null &&
@@ -494,7 +512,7 @@ class AppPayloadCodec {
             paddedLength % _paddingBucket != 0)) {
       throw const FormatException('invalid application payload padding');
     }
-    final length = paddedLength ?? bucket;
+    final length = paddedLength ?? vapPaddedLength(encoded.length);
     final unpadded = _headerLength + encoded.length;
     final result = Uint8List(length);
     result.setRange(0, _magic.length, _magic);

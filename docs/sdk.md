@@ -52,7 +52,7 @@ Non-goals:
 | C ABI v6 | `crypto/rust/src/ffi.rs`, `include/veritra_crypto.h` | Opaque `PmCryptoHandle` (a `Mutex<MlsDevice>`), zero-on-free `PmOwnedBuffer`, `catch_unwind` on every call. |
 | Dart binding | `mobile/lib/crypto/native_crypto_bindings.dart` | Requires ABI 6 exactly; also encodes the ABI 6 membership-change byte format. |
 | MLS orchestration | `mobile/lib/crypto/native_crypto_service.dart` | Serialises every operation (`_serial`), seals the whole state after each mutation (`_sealNext`), commits it with the cursor (`commitMlsTransition`), reloads on counter drift (`_requiredState`), handles own commits, Welcome, sender mismatch tombstones. |
-| Payload codec | `mobile/lib/crypto/app_payload.dart` | `AppPayloadCodec`: `VAP1` magic, JSON, 256-byte padding, 64 KiB max, context check of conversation, sender device, action ID. |
+| Payload codec | `mobile/lib/crypto/app_payload.dart` | `AppPayloadCodec`: `VAP1` magic, JSON, padding by the shared rule (`testing/vectors/vap-padding-v1.json`), 64 KiB max, context check of conversation, sender device, action ID. |
 | Commit bundles | `mobile/lib/crypto/mls_commit_bundle.dart` | D28 bundle (commit, Welcome, roster change, epoch). |
 | Attachment files | `mobile/lib/crypto/attachment_crypto.dart` | 1 MiB chunks, 48 MiB cap, manifest; calls the native chunk functions. |
 | Sync and outbox | `mobile/lib/core/app_state.dart`, `mobile/lib/sync/` | `_runOwnedCatchUp` pages `GET /api/v1/sync/events` (200 per page), applies events one by one, then revocations and `_reconcileMlsMembership` (coordinator, 3-minute fallback); `_flushOutbox`; `AccountSyncEngine` coalesces requests; `WebSocketSyncService` reconnects with backoff and emits `sync.connected`. |

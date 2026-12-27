@@ -2575,11 +2575,15 @@ class ApiClient {
       '/api/v1/mls/revocations',
       token: token,
     );
-    return _rows(
-      json,
-      'mls_revocations',
-      MlsRevocation.fromJson,
-    ).toList(growable: false);
+    return MlsRevocations(
+      _rows(
+        json,
+        'mls_revocations',
+        MlsRevocation.fromJson,
+      ).toList(growable: false),
+      // Absent from older servers.
+      keyPackagesLow: json['key_packages_low'] == true,
+    );
   }
 
   Future<List<Map<String, Object?>>> callIceServers(String token) async {

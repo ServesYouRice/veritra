@@ -94,41 +94,53 @@ func TestTargetedKeyPackageExhaustionPreventedByClaimCap(t *testing.T) {
 	}
 }
 
-// Characterization of the defect before the per-target cap: without a per-target
-// cap (or if the cap were higher than available packages), an attacker could drain
-// all key packages via repeated non-consensual conversations until the target is
-// completely exhausted (its device is then skipped), leaving a legitimate user unable
-// to add the target.
-func TestTargetedKeyPackageExhaustionCharacterizationDrain(t *testing.T) {
-	// Set limit higher than total packages so the drain defect is observable.
+// A supply below the per-account limit is shared out as well: the account that
+// already claimed is skipped, another one still adds the device, and the
+// device learns that it should publish more.
+func TestTargetedKeyPackageLowSupplyIsKeptForOthers(t *testing.T) {
 	handler, ownerToken := newLimitedHandler(t, config.Limits{
 		KeyPackageClaimsPerTarget: 10,
 	})
-
-	targetToken, targetID := registerMemberWithID(t, handler, ownerToken, "targetdrain")
+	targetToken, targetID := registerMemberWithID(t, handler, ownerToken, "targetlow")
 	targetDevice := firstDeviceID(t, handler, targetToken)
-	// Target has 1 from register + 1 uploaded = 2 total.
-	uploadKeyPackages(t, handler, targetToken, 1)
-
-	attackerToken, _ := registerMemberWithID(t, handler, ownerToken, "attackerdrain")
-	legitimateToken, _ := registerMemberWithID(t, handler, ownerToken, "legitimatedrain")
-
-	// Attacker claims package 1
-	c1 := createGroupWithMember(t, handler, attackerToken, targetID)
-	if got := claimedPackages(t, handler, attackerToken, c1, targetDevice); got != 1 {
-		t.Fatalf("claim 1 returned %d packages, want 1", got)
+	supplyLow := func() bool {
+		t.Helper()
+		status, response := doJSON(t, handler, http.MethodGet, "/api/v1/mls/revocations", targetToken, nil)
+		var body struct {
+			Low *bool `json:"key_packages_low"`
+		}
+		if err := json.Unmarshal(response, &body); err != nil || status != http.StatusOK || body.Low == nil {
+			t.Fatalf("revocations status=%d body=%s err=%v", status, response, err)
+		}
+		return *body.Low
 	}
-
-	// Attacker claims package 2 (pool now empty)
-	c2 := createGroupWithMember(t, handler, attackerToken, targetID)
-	if got := claimedPackages(t, handler, attackerToken, c2, targetDevice); got != 1 {
-		t.Fatalf("claim 2 returned %d packages, want 1", got)
+	// One from the registration and three more.
+	uploadKeyPackages(t, handler, targetToken, 3)
+	if supplyLow() {
+		t.Fatal("4 packages were called low")
 	}
-
-	// Target is now exhausted: further claims skip it.
-	c3 := createGroupWithMember(t, handler, legitimateToken, targetID)
-	if got := claimedPackages(t, handler, legitimateToken, c3, targetDevice); got != 0 {
-		t.Fatalf("claim 3 returned %d packages, want none from an exhausted device", got)
+	firstToken, _ := registerMemberWithID(t, handler, ownerToken, "firstlow")
+	secondToken, _ := registerMemberWithID(t, handler, ownerToken, "secondlow")
+	for claim, want := range []int{1, 0, 0} {
+		conversation := createGroupWithMember(t, handler, firstToken, targetID)
+		if got := claimedPackages(t, handler, firstToken, conversation, targetDevice); got != want {
+			t.Fatalf("claim %d returned %d packages, want %d", claim+1, got, want)
+		}
+	}
+	if !supplyLow() {
+		t.Fatal("3 packages were not called low")
+	}
+	conversation := createGroupWithMember(t, handler, secondToken, targetID)
+	if got := claimedPackages(t, handler, secondToken, conversation, targetDevice); got != 1 {
+		t.Fatalf("another account's claim returned %d packages, want 1", got)
+	}
+	uploadKeyPackages(t, handler, targetToken, 5)
+	if supplyLow() {
+		t.Fatal("the supply is still low after publishing 5 more")
+	}
+	conversation = createGroupWithMember(t, handler, firstToken, targetID)
+	if got := claimedPackages(t, handler, firstToken, conversation, targetDevice); got != 1 {
+		t.Fatalf("claim after the refill returned %d packages, want 1", got)
 	}
 }
 

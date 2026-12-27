@@ -27,7 +27,7 @@
 //! length-prefixed id (`{"value":{"vec":[..]}}`).
 
 use super::MlsError;
-use openmls::prelude::{GroupId, KeyPackageBundle, LeafNode, LeafNodeIndex, MlsGroup};
+use openmls::prelude::{GroupId, KeyPackageBundle, LeafNode, LeafNodeIndex, Member, MlsGroup};
 use openmls_rust_crypto::{MemoryStorage, MemoryStorageError, RustCrypto};
 use openmls_traits::{
     storage::{traits, StorageProvider, CURRENT_VERSION},
@@ -231,8 +231,9 @@ const LABELS: &[(&[u8], Shape)] = &[
     (b"OwnLeafNodeIndex", Shape::Group),
     (b"EpochSecrets", Shape::Group),
     (b"ResumptionPsk", Shape::Group),
-    (b"MessageSecrets", Shape::Group),
+    (MESSAGE_SECRETS_LABEL, Shape::Group),
 ];
+const MESSAGE_SECRETS_LABEL: &[u8] = b"MessageSecrets";
 const OWN_LEAF_NODE_INDEX_LABEL: &[u8] = b"OwnLeafNodeIndex";
 const KEY_PACKAGE_LABEL: &[u8] = b"KeyPackage";
 const STANDALONE_LABEL: &[u8] = b"EncryptionKeyPair";
@@ -289,6 +290,46 @@ pub(crate) fn classify(key: &[u8]) -> Option<Owner> {
             (used == reference.len()).then_some(Owner::Group(raw))
         }
     }
+}
+
+/// The members of one past epoch whose message secrets are still kept.
+pub(crate) struct PastEpoch {
+    pub(crate) epoch: u64,
+    pub(crate) members: Vec<Member>,
+}
+
+/// Reads the past epochs, oldest first, out of the message secrets record
+/// OpenMLS writes. OpenMLS keeps these member lists to itself. Only they are
+/// parsed: the secrets next to them are stepped over and never copied. The
+/// shape is strict, as for the keys above, so a changed OpenMLS format is an
+/// error and not an empty answer.
+fn parse_past_epochs(record: &[u8]) -> Option<Vec<PastEpoch>> {
+    fn after<'a>(bytes: &'a [u8], mark: &[u8]) -> Option<&'a [u8]> {
+        let at = bytes.windows(mark.len()).position(|part| part == mark)?;
+        Some(&bytes[at + mark.len()..])
+    }
+    let mut epochs = Vec::new();
+    let mut rest = after(record, br#""past_epoch_trees":["#)?;
+    if rest.first() == Some(&b']') {
+        return Some(epochs);
+    }
+    loop {
+        rest = rest.strip_prefix(br#"{"epoch":"#)?;
+        let digits = rest.iter().take_while(|byte| byte.is_ascii_digit()).count();
+        let epoch = std::str::from_utf8(&rest[..digits]).ok()?.parse().ok()?;
+        rest = after(&rest[digits..], br#","leaves":"#)?;
+        let mut lists = serde_json::Deserializer::from_slice(rest).into_iter::<Vec<Member>>();
+        let members = lists.next()?.ok()?;
+        rest = rest[lists.byte_offset()..].strip_prefix(b"}")?;
+        epochs.push(PastEpoch { epoch, members });
+        match rest.split_first()? {
+            (b',', more) => rest = more,
+            (b']', _) => break,
+            _ => return None,
+        }
+    }
+    epochs.sort_by_key(|past| past.epoch);
+    Some(epochs)
 }
 
 /// Parses `{"value":{"vec":[b,b,...]}}` at the start of `bytes`: the JSON
@@ -681,6 +722,19 @@ impl PartitionedStorage {
             .map(|(id, store)| (id, store_from(store)))
             .collect();
         Ok(storage)
+    }
+
+    /// The past epochs whose message secrets the group `id` keeps, oldest
+    /// first, with the members each one had.
+    pub(crate) fn past_epochs(&self, id: &[u8]) -> Result<Vec<PastEpoch>, MlsError> {
+        let groups = self.groups.read().map_err(|_| MlsError::Storage)?;
+        let store = groups.get(id).ok_or(MlsError::Storage)?;
+        let values = store.values.read().map_err(|_| MlsError::Storage)?;
+        values
+            .iter()
+            .find(|(key, _)| key.starts_with(MESSAGE_SECRETS_LABEL))
+            .and_then(|(_, record)| parse_past_epochs(record))
+            .ok_or(MlsError::Storage)
     }
 
     /// Drops a group's whole store (own removal applied, or the user left or

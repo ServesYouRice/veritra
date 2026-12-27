@@ -78,7 +78,14 @@ func (a *API) listMLSRevocations(w http.ResponseWriter, r *http.Request, princip
 		handleStorageError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"mls_revocations": items})
+	// key_packages_low: this device should publish more key packages. Every
+	// catch-up reads this route, so the hint needs no request of its own.
+	low, err := a.Store.KeyPackageSupplyLow(r.Context(), principal.DeviceID)
+	if err != nil {
+		handleStorageError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"mls_revocations": items, "key_packages_low": low})
 }
 
 func (a *API) confirmMLSRevocation(w http.ResponseWriter, r *http.Request, principal domain.Principal) {

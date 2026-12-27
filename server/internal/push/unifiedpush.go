@@ -183,6 +183,10 @@ func (p *UnifiedPushProvider) SendEncryptedEventAvailable(ctx context.Context, n
 	return nil
 }
 
+// rfc8291BodySize is the length of every encrypted push body, headers
+// included, and the record size it names. It is webpush-go's default.
+const rfc8291BodySize = int(webpush.MaxRecordSize)
+
 func encryptRFC8291(payload []byte, peerPublicKeyB64, authSecretB64 string) ([]byte, error) {
 	dh, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(peerPublicKeyB64, "="))
 	if err != nil {
@@ -244,14 +248,20 @@ func encryptRFC8291(payload []byte, peerPublicKeyB64, authSecretB64 string) ([]b
 		return nil, err
 	}
 
-	// Delimiter 0x02 for the last record
-	record := append(append(make([]byte, 0, len(payload)+1), payload...), 0x02)
+	// One full-size last record: the payload, the 0x02 delimiter, then zeros.
+	// webpush-go fills its body the same way, so the two notification modes
+	// and the two ways of sending all have one length on the wire.
+	record := make([]byte, rfc8291BodySize-len(salt)-4-1-len(localPublicKey)-gcm.Overhead())
+	if len(payload) >= len(record) {
+		return nil, errors.New("push payload is too large for one record")
+	}
+	copy(record, payload)
+	record[len(payload)] = 0x02
 	ciphertext := gcm.Seal(nil, nonce, record, nil)
 
-	const recordSize uint32 = 4096
 	recordBuf := bytes.NewBuffer(salt)
 	rs := make([]byte, 4)
-	binary.BigEndian.PutUint32(rs, recordSize)
+	binary.BigEndian.PutUint32(rs, uint32(rfc8291BodySize))
 	recordBuf.Write(rs)
 	recordBuf.WriteByte(byte(len(localPublicKey)))
 	recordBuf.Write(localPublicKey)

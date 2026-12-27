@@ -545,9 +545,11 @@ impl MlsDevice {
         )?;
         let outcome = self.in_group(&id, || {
             let outcome = self.commit_outcome(&id, &held.staged, held.committer)?;
+            let added = added_identities(&held.staged);
             group
                 .merge_staged_commit(&self.provider, held.staged)
                 .map_err(|_| MlsError::GroupOperation)?;
+            self.drop_past_epochs_of_returning(group, &added)?;
             Ok(outcome)
         })?;
         if !group.is_active() {

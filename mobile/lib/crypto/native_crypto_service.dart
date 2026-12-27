@@ -2372,6 +2372,27 @@ class NativeCryptoService
     return out;
   }
 
+  /// Checks [adds] again inside the native queue, against the stored pins and
+  /// without the network. [_gateAdds] ran before this change waited for
+  /// earlier work, and that work may have learned that a device is gone.
+  Future<List<({DeviceKeyPackage package, Uint8List signingKey})>> _recheckAdds(
+    List<({DeviceKeyPackage package, Uint8List signingKey})> adds,
+  ) async {
+    final pins = _deviceListPins;
+    if (pins == null) return const [];
+    return [
+      for (final add in adds)
+        if (await pins.judge(
+              idBytes(add.package.accountId),
+              idBytes(add.package.deviceId),
+              add.signingKey,
+              refreshFirst: false,
+            ) ==
+            LeafVerdict.approved)
+          add,
+    ];
+  }
+
   /// Writes this device's view of the group after its own commit merged.
   /// Not atomic with the merge: if it is lost, the group has no rows and is
   /// judged before it is next used (fail closed).
@@ -2702,7 +2723,8 @@ class NativeCryptoService
     List<DeviceKeyPackage> claimedPackages,
   ) =>
       _gateAdds(claimedPackages).then(
-        (gated) => _serial(() async {
+        (discovered) => _serial(() async {
+          final gated = await _recheckAdds(discovered);
           await _learnMadeWith(conversationId, claimedPackages);
           // C3: a private channel's group starts with its creator's own
           // devices; the members its admin picks join by later commits.
@@ -2764,10 +2786,11 @@ class NativeCryptoService
     List<MlsDeviceRef> removes = const <MlsDeviceRef>[],
   }) =>
       _gateAdds(adds).then(
-        (approved) => _serial(() async {
+        (discovered) => _serial(() async {
           if (adds.isEmpty && removes.isEmpty) {
             throw ArgumentError('a membership change needs a device');
           }
+          final approved = await _recheckAdds(discovered);
           if (approved.isEmpty && removes.isEmpty) {
             // No device of this change is on its account's approved-device
             // list now: nothing is staged and the change stays pending.

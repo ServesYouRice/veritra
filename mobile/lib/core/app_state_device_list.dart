@@ -808,14 +808,12 @@ extension AppStateDeviceList on AppState {
       // Taken already (a lost answer), or the head moved: done only if the
       // head now names this device with its key.
       final status = await pins.refresh(account, force: true);
-      final own = await _listCrypto?.currentSigningKey();
-      final head = status.pin;
-      if (own != null &&
-          head != null &&
-          head.standing(idBytes(current.deviceId ?? ''), own) ==
-              PinStanding.approved) {
+      if (await _ownKeyApproved(current, status.pin)) {
         await localStore.saveSetting(_recoveryStatementSetting, '');
-      } else if (head != null &&
+        return;
+      }
+      final head = status.pin;
+      if (head != null &&
           status.state == DeviceListState.ok &&
           !_chainsOnHead(statement, head)) {
         // The head moved past it and does not name this device: the stored
@@ -825,10 +823,29 @@ extension AppStateDeviceList on AppState {
         await localStore.saveSetting(_recoveryStatementSetting, '');
         unawaited(_refreshOwnListState().catchError((Object _) {}));
       }
-      return;
+      rethrow; // Not recovered yet, so never reported as done.
+    }
+    // The server took it. The statement stays until this device's own copy
+    // of the list names it too: that write can fail or lose to another one,
+    // and then the next start sends the same signed bytes again.
+    await pins.pinOwnStep(account, statement);
+    if (!await _ownKeyApproved(
+      current,
+      await localStore.loadDeviceListPin(account),
+    )) {
+      throw StateError('recovery device approval was not stored');
     }
     await localStore.saveSetting(_recoveryStatementSetting, '');
-    await pins.pinOwnStep(account, statement);
+  }
+
+  /// Whether [pin] is not in conflict and lists this device with its own key.
+  Future<bool> _ownKeyApproved(Session current, DeviceListPin? pin) async {
+    final own = await _listCrypto?.currentSigningKey();
+    return own != null &&
+        pin != null &&
+        !pin.conflict &&
+        pin.standing(idBytes(current.deviceId ?? ''), own) ==
+            PinStanding.approved;
   }
 
   /// Whether [statement]'s `prev_hash` is [head]'s list hash, read from the

@@ -1081,6 +1081,58 @@ void main() {
     );
   }, skip: skip);
 
+  for (final loses in ['fails', 'is refused']) {
+    test(
+        'a typed-key recovery whose own list write $loses keeps the signed '
+        'version, and the next start finishes with the same bytes', () async {
+      final (:api, :key, other: _, chained: _) = await ownerWithRecoveryKey();
+      final store = _RecoveryPinStore();
+      final (:state, :crypto) = await recovered(api, store: store);
+      await state.refreshDevices();
+      await _until(() => state.recoveryListNeedsRetype);
+      final before = api.chain.length;
+      store
+        ..throwAbove = loses == 'fails' ? before : null
+        ..refuseAbove = loses == 'fails' ? null : before;
+      expect(await state.finishRecoveryWithTypedKey(key.display), isFalse);
+      expect(api.chain, hasLength(before + 1));
+      final kept = jsonDecode(
+        (await store.loadSetting('l1.recovery_list_statement'))!,
+      ) as Map;
+      expect(base64Decode(kept['statement'] as String), api.chain.last);
+
+      store
+        ..throwAbove = null
+        ..refuseAbove = null;
+      // The server has this version already, so it answers with a conflict.
+      api.conflictsLeft = 1;
+      await state.refreshDevices();
+      String? left = 'unread';
+      for (var i = 0; i < 200 && left != ''; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        left = await store.loadSetting('l1.recovery_list_statement');
+      }
+      expect(left, isEmpty);
+      expect(api.chain, hasLength(before + 1));
+      final pin = await store.loadDeviceListPin(_account);
+      expect(
+        pin!.standing(idBytes('dev_rec'), await crypto.currentSigningKey()),
+        PinStanding.approved,
+      );
+    }, skip: skip);
+  }
+
+  test('a refused typed-key recovery is not reported as done', () async {
+    final (:api, :key, other: _, chained: _) = await ownerWithRecoveryKey();
+    final (:state, crypto: _) = await recovered(api);
+    await state.refreshDevices();
+    await _until(() => state.recoveryListNeedsRetype);
+    final before = api.chain.length;
+    api.conflictsLeft = 1;
+    expect(await state.finishRecoveryWithTypedKey(key.display), isFalse);
+    expect(api.chain, hasLength(before));
+  }, skip: skip);
+
   test(
     'with sealed sending on, the typed-key recovery lists its own key',
     () async {
@@ -5741,6 +5793,24 @@ class _AuditApi extends _DiscoveryApi {
   Future<List<MlsPendingChange>> mlsPendingChanges(String token) async {
     if (pendingList.isNotEmpty) _servedStale = true;
     return pendingList;
+  }
+}
+
+/// Loses this device's own write of a list version above the limit.
+class _RecoveryPinStore extends MemoryLocalStore {
+  int? throwAbove;
+  int? refuseAbove;
+
+  @override
+  Future<bool> saveDeviceListPin(
+    DeviceListPin pin, {
+    required int? expectedVersion,
+  }) async {
+    if (throwAbove != null && pin.version > throwAbove!) {
+      throw StateError('list write failed');
+    }
+    if (refuseAbove != null && pin.version > refuseAbove!) return false;
+    return super.saveDeviceListPin(pin, expectedVersion: expectedVersion);
   }
 }
 

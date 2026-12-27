@@ -5441,12 +5441,18 @@ class SecureLocalStore implements LocalStore {
     final databaseFile = _databaseFileIn(directory);
     final path = databaseFile.absolute.path;
     _databasePath = path;
+    // An open writes too (schema, markers, repairs). Beside a queued message
+    // of another store on this file, SQLite refuses the later writer at once
+    // when that one has already read, so the two take turns.
     return _serializeProfile(
       path,
-      () => _openDatabaseLocked(
-        directory,
-        databaseFile,
-        existingOnly: existingOnly,
+      () => _serializeDatabaseWrite(
+        path,
+        () => _openDatabaseLocked(
+          directory,
+          databaseFile,
+          existingOnly: existingOnly,
+        ),
       ),
     );
   }

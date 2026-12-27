@@ -19,6 +19,53 @@ void main() {
           int.parse(text.substring(i, i + 2), radix: 16),
       ]);
 
+  test('the app pads a payload by the shared rule (D146)', () {
+    final vector = jsonDecode(
+      File('../testing/vectors/vap-padding-v1.json').readAsStringSync(),
+    ) as Map<String, Object?>;
+    for (final raw in vector['cases'] as List<Object?>) {
+      final item = raw as Map<String, Object?>;
+      final inner = item['inner_bytes'] as int;
+      expect(
+        AppPayloadCodec.vapPaddedLength(inner),
+        item['framed_bytes'],
+        reason: '$inner',
+      );
+      expect(
+        AppPayloadCodec.framedLength(inner),
+        lessThanOrEqualTo(item['framed_bytes'] as int),
+      );
+    }
+    final tooLarge = vector['too_large_inner_bytes'] as int;
+    expect(
+      () => AppPayloadCodec.vapPaddedLength(tooLarge),
+      throwsFormatException,
+    );
+    expect(
+      {for (var n = 1; n < tooLarge; n++) AppPayloadCodec.vapPaddedLength(n)},
+      hasLength(vector['distinct_lengths'] as int),
+    );
+  });
+
+  test('a payload padded by the older rule still reads', () {
+    final codec = AppPayloadCodec();
+    final padded = codec.encode(
+      type: AppPayloadType.text,
+      conversationId: 'conv-1',
+      senderDeviceId: 'dev-a',
+      actionId: 'act-1',
+      body: const {'text': 'hello'},
+    );
+    expect(padded, hasLength(1024));
+    final outcome = codec.classify(
+      padded.sublist(0, 256),
+      conversationId: 'conv-1',
+      senderDeviceId: 'dev-a',
+      actionId: 'act-1',
+    );
+    expect((outcome as DecodedAppPayload).payload.body['text'], 'hello');
+  });
+
   group('VAP1', () {
     final vector = load('vap1-v1.json');
     final context = vector['context'] as Map<String, Object?>;

@@ -727,10 +727,87 @@ impl MlsDevice {
         let id = group.group_id().as_slice().to_vec();
         self.held.forget(&id)?;
         self.in_group(&id, || {
+            let added = match group.pending_commit() {
+                Some(staged) => added_identities(staged),
+                None => Vec::new(),
+            };
             group
                 .merge_pending_commit(&self.provider)
-                .map_err(|_| MlsError::GroupOperation)
+                .map_err(|_| MlsError::GroupOperation)?;
+            self.drop_past_epochs_of_returning(group, &added)
         })
+    }
+
+    /// Drops the past epochs that knew a member the merged commit added
+    /// again, and those before them. While that member was away its late
+    /// messages were refused ([`Self::late_sender_left`]); being a member
+    /// again must not bring them back. Every other past epoch stays (I51),
+    /// so a removal costs no late message of a member who stays. Stored with
+    /// the merge.
+    fn drop_past_epochs_of_returning(
+        &self,
+        group: &mut MlsGroup,
+        added: &[Vec<u8>],
+    ) -> Result<(), MlsError> {
+        // An inactive group is dropped as a whole.
+        if added.is_empty() || !group.is_active() {
+            return Ok(());
+        }
+        let past = self
+            .provider
+            .storage()
+            .past_epochs(group.group_id().as_slice())?;
+        let knew_one = |epoch: &storage::PastEpoch| {
+            epoch.members.iter().any(|member| {
+                added
+                    .iter()
+                    .any(|id| id == member.credential.serialized_content())
+            })
+        };
+        let keep = past
+            .iter()
+            .rev()
+            .take_while(|epoch| !knew_one(epoch))
+            .count();
+        if keep == past.len() {
+            return Ok(());
+        }
+        // Nothing is older than the longest duration: only the count acts.
+        let newest =
+            PastEpochDeletion::older_than_duration(std::time::Duration::MAX).max_past_epochs(keep);
+        group
+            .delete_past_epoch_secrets(&self.provider, newest)
+            .map_err(|_| MlsError::Storage)
+    }
+
+    /// Whether `processed` is from a past epoch and its sender is not in the
+    /// group any more under the ids and the signature key it had then. The
+    /// key counts because a device's ids can return with another one.
+    fn late_sender_left(
+        &self,
+        group: &MlsGroup,
+        processed: &ProcessedMessage,
+    ) -> Result<bool, MlsError> {
+        if processed.epoch() == group.epoch() {
+            return Ok(false);
+        }
+        let Sender::Member(index) = processed.sender() else {
+            return Ok(true);
+        };
+        let past = self
+            .provider
+            .storage()
+            .past_epochs(group.group_id().as_slice())?;
+        let sender = past
+            .iter()
+            .find(|past| past.epoch == processed.epoch().as_u64())
+            .and_then(|past| past.members.iter().find(|member| member.index == *index));
+        Ok(!sender.is_some_and(|sender| {
+            group.members().any(|member| {
+                member.credential == sender.credential
+                    && member.signature_key == sender.signature_key
+            })
+        }))
     }
 
     /// C7 (ABI 13): merges this device's own staged commit and reports what
@@ -755,10 +832,12 @@ impl MlsDevice {
                 device_id: self.device_id.clone(),
                 signing_key: self.signing_public_key().to_vec(),
             };
+            let added = added_identities(staged);
             let outcome = self.commit_outcome(group.group_id().as_slice(), staged, own)?;
             group
                 .merge_pending_commit(&self.provider)
                 .map_err(|_| MlsError::GroupOperation)?;
+            self.drop_past_epochs_of_returning(group, &added)?;
             Ok(outcome)
         })
     }
@@ -960,9 +1039,11 @@ impl MlsDevice {
         // replaces the epoch secrets. A failed merge drops (and wipes) it.
         let outcome =
             self.commit_outcome(group.group_id().as_slice(), &staged_commit, committer_pair)?;
+        let added = added_identities(&staged_commit);
         group
             .merge_staged_commit(&self.provider, *staged_commit)
             .map_err(|_| MlsError::GroupOperation)?;
+        self.drop_past_epochs_of_returning(group, &added)?;
         Ok(outcome)
     }
 
@@ -1353,12 +1434,7 @@ impl MlsDevice {
         // removal. A past-epoch message counts only while its sender is
         // still a member. Q-003: a genuine late message from a removed
         // device is dropped too; the receiver cannot tell the two apart.
-        // Past-epoch signature keys are not exposed, so this compares the
-        // identity only (L1 binds identities to keys).
-        let removed = processed.epoch() != group.epoch()
-            && !group
-                .members()
-                .any(|member| member.credential.serialized_content() == expected_identity);
+        let removed = self.late_sender_left(group, &processed)?;
         match processed.into_content() {
             ProcessedMessageContent::ApplicationMessage(message) if !sender_matches => {
                 wipe(message.into_bytes());
@@ -1404,10 +1480,7 @@ impl MlsDevice {
                 .map_err(|_| MlsError::InvalidMessage)
         })?;
         let identity = processed.credential().serialized_content().to_vec();
-        let removed = processed.epoch() != group.epoch()
-            && !group
-                .members()
-                .any(|member| member.credential.serialized_content() == identity.as_slice());
+        let removed = self.late_sender_left(group, &processed)?;
         let content = processed.into_content();
         let sender = decode_device_identity(&identity)
             .map(|(account, device)| (account.to_vec(), device.to_vec()));
@@ -1559,6 +1632,17 @@ fn group_create_config_with(extensions: Option<Extensions<GroupContext>>) -> Mls
         None => builder,
     }
     .build()
+}
+
+/// The device identities the Add proposals of `staged` bring in.
+fn added_identities(staged: &StagedCommit) -> Vec<Vec<u8>> {
+    staged
+        .add_proposals()
+        .map(|proposal| {
+            let leaf = proposal.add_proposal().key_package().leaf_node();
+            leaf.credential().serialized_content().to_vec()
+        })
+        .collect()
 }
 
 /// Drops plaintext that is not handed out through a non-elidable wipe.
@@ -2823,6 +2907,261 @@ mod tests {
             alice.decrypt(&mut alice_group, &late, b"acct_bob", b"dev_bob"),
             Err(MlsError::SenderRemoved)
         );
+    }
+
+    /// The same ids can return with another key, in one commit or in two.
+    /// What the first key wrote must not be read as the second one's.
+    #[test]
+    fn a_late_message_never_counts_as_a_device_added_again() {
+        for (reviewed, one_commit) in [(false, true), (true, true), (false, false), (true, false)] {
+            let id = format!("conv_again_{reviewed}_{one_commit}").into_bytes();
+            let ([alice, bob, carol], [mut alice_group, mut bob_group, mut carol_group]) =
+                three_members(&id);
+            let withheld = carol.encrypt(&mut carol_group, b"first key").unwrap();
+            let again = MlsDevice::new(b"acct_carol", b"dev_carol").unwrap();
+            let package = again.create_key_package().unwrap();
+            let adds = [MemberAdd {
+                key_package: &package,
+                account_id: b"acct_carol",
+                device_id: b"dev_carol",
+            }];
+            let removes = [MemberIdentity {
+                account_id: b"acct_carol",
+                device_id: b"dev_carol",
+            }];
+            let steps: Vec<(&[MemberAdd], &[MemberIdentity])> = if one_commit {
+                vec![(&adds, &removes)]
+            } else {
+                vec![(&[], &removes), (&adds, &[])]
+            };
+            let mut welcome = Vec::new();
+            for (adds, removes) in steps {
+                let change = bob
+                    .stage_membership_commit(&mut bob_group, adds, removes)
+                    .unwrap();
+                if reviewed {
+                    alice
+                        .stage_incoming_commit(&mut alice_group, &change.commit)
+                        .unwrap();
+                    alice
+                        .merge_incoming_commit(&mut alice_group, &change.commit)
+                        .unwrap();
+                    bob.merge_pending_commit_with_outcome(&mut bob_group)
+                        .unwrap();
+                } else {
+                    alice
+                        .process_commit(&mut alice_group, &change.commit)
+                        .unwrap();
+                    bob.merge_pending_commit(&mut bob_group).unwrap();
+                }
+                welcome = change.welcome;
+            }
+            // The rule holds for the stored group as well.
+            for (device, group) in [(&alice, &alice_group), (&bob, &bob_group)] {
+                let mut stored = device.load_group(&id).unwrap();
+                assert_eq!(stored.epoch(), group.epoch());
+                assert_eq!(
+                    device.decrypt(&mut stored, &withheld, b"acct_carol", b"dev_carol"),
+                    Err(MlsError::InvalidMessage)
+                );
+            }
+            assert_eq!(
+                alice.decrypt(&mut alice_group, &withheld, b"acct_carol", b"dev_carol"),
+                Err(MlsError::InvalidMessage)
+            );
+            let mut again_group = again.join_group(&id, &welcome).unwrap();
+            let genuine = again.encrypt(&mut again_group, b"second key").unwrap();
+            assert_eq!(
+                alice
+                    .decrypt(&mut alice_group, &genuine, b"acct_carol", b"dev_carol")
+                    .unwrap(),
+                b"second key"
+            );
+        }
+    }
+
+    fn remove_carol<'a>() -> [MemberIdentity<'a>; 1] {
+        [MemberIdentity {
+            account_id: b"acct_carol",
+            device_id: b"dev_carol",
+        }]
+    }
+
+    fn add_carol(key_package: &[u8]) -> [MemberAdd<'_>; 1] {
+        [MemberAdd {
+            key_package,
+            account_id: b"acct_carol",
+            device_id: b"dev_carol",
+        }]
+    }
+
+    /// Bob sends, somebody else is removed, and only then his message is
+    /// read: by the committer and by a member on each processing path.
+    #[test]
+    fn a_removal_keeps_the_late_messages_of_members_who_stay() {
+        for reviewed in [false, true] {
+            let id = format!("conv_stayer_{reviewed}").into_bytes();
+            let ([alice, bob, _carol], [mut alice_group, mut bob_group, _]) = three_members(&id);
+            let dave = MlsDevice::new(b"acct_dave", b"dev_dave").unwrap();
+            let package = dave.create_key_package().unwrap();
+            let add = alice
+                .stage_membership_commit(
+                    &mut alice_group,
+                    &[MemberAdd {
+                        key_package: &package,
+                        account_id: b"acct_dave",
+                        device_id: b"dev_dave",
+                    }],
+                    &[],
+                )
+                .unwrap();
+            alice.merge_pending_commit(&mut alice_group).unwrap();
+            bob.process_commit(&mut bob_group, &add.commit).unwrap();
+            let mut dave_group = dave.join_group(&id, &add.welcome).unwrap();
+
+            let late = bob.encrypt(&mut bob_group, b"sent before it").unwrap();
+            let removal = alice
+                .stage_membership_commit(&mut alice_group, &[], &remove_carol())
+                .unwrap();
+            if reviewed {
+                alice
+                    .merge_pending_commit_with_outcome(&mut alice_group)
+                    .unwrap();
+                dave.stage_incoming_commit(&mut dave_group, &removal.commit)
+                    .unwrap();
+                dave.merge_incoming_commit(&mut dave_group, &removal.commit)
+                    .unwrap();
+            } else {
+                alice.merge_pending_commit(&mut alice_group).unwrap();
+                dave.process_commit(&mut dave_group, &removal.commit)
+                    .unwrap();
+            }
+            for (device, group) in [(&alice, &alice_group), (&dave, &dave_group)] {
+                let mut stored = device.load_group(&id).unwrap();
+                assert_eq!(stored.epoch(), group.epoch());
+                assert_eq!(
+                    device
+                        .decrypt(&mut stored, &late, b"acct_bob", b"dev_bob")
+                        .unwrap(),
+                    b"sent before it"
+                );
+            }
+        }
+    }
+
+    /// A device can also return with the key it had. What it wrote before
+    /// its removal stays refused, and what members who stay wrote between
+    /// the two commits still opens.
+    #[test]
+    fn a_device_added_again_with_its_old_key_does_not_revive_old_messages() {
+        let id = b"conv_same_key";
+        let ([alice, bob, carol], [mut alice_group, mut bob_group, mut carol_group]) =
+            three_members(id);
+        let withheld = carol.encrypt(&mut carol_group, b"before").unwrap();
+        let removal = alice
+            .stage_membership_commit(&mut alice_group, &[], &remove_carol())
+            .unwrap();
+        alice.merge_pending_commit(&mut alice_group).unwrap();
+        bob.process_commit(&mut bob_group, &removal.commit).unwrap();
+        // Her own app applied the removal, so she can join again.
+        carol
+            .process_commit(&mut carol_group, &removal.commit)
+            .unwrap();
+        let between = bob.encrypt(&mut bob_group, b"between").unwrap();
+        let package = carol.create_key_package().unwrap();
+        let add = alice
+            .stage_membership_commit(&mut alice_group, &add_carol(&package), &[])
+            .unwrap();
+        alice.merge_pending_commit(&mut alice_group).unwrap();
+        let mut carol_group = carol.join_group(id, &add.welcome).unwrap();
+        assert_eq!(
+            alice.decrypt(&mut alice_group, &withheld, b"acct_carol", b"dev_carol"),
+            Err(MlsError::InvalidMessage)
+        );
+        assert_eq!(
+            alice
+                .decrypt(&mut alice_group, &between, b"acct_bob", b"dev_bob")
+                .unwrap(),
+            b"between"
+        );
+        let after = carol.encrypt(&mut carol_group, b"after").unwrap();
+        assert_eq!(
+            alice
+                .decrypt(&mut alice_group, &after, b"acct_carol", b"dev_carol")
+                .unwrap(),
+            b"after"
+        );
+    }
+
+    /// State stored by a build that kept every past epoch: the ids are
+    /// members again, but the late message has the first key.
+    #[test]
+    fn a_late_message_is_judged_by_the_key_its_sender_had() {
+        let id = b"conv_older_state";
+        let ([alice, bob, carol], [mut alice_group, mut bob_group, mut carol_group]) =
+            three_members(id);
+        let withheld: Vec<_> = (0..2)
+            .map(|_| carol.encrypt(&mut carol_group, b"first key").unwrap())
+            .collect();
+        let stays = bob.encrypt(&mut bob_group, b"stays").unwrap();
+        let again = MlsDevice::new(b"acct_carol", b"dev_carol").unwrap();
+        let package = again.create_key_package().unwrap();
+        alice
+            .stage_membership_commit(&mut alice_group, &add_carol(&package), &remove_carol())
+            .unwrap();
+        // The merge as OpenMLS does it, without the rule for past epochs.
+        alice
+            .in_group(id, || {
+                alice_group
+                    .merge_pending_commit(&alice.provider)
+                    .map_err(|_| MlsError::GroupOperation)
+            })
+            .unwrap();
+        assert_eq!(
+            alice.decrypt(&mut alice_group, &withheld[0], b"acct_carol", b"dev_carol"),
+            Err(MlsError::SenderRemoved)
+        );
+        assert_eq!(
+            alice.decrypt_sealed(&mut alice_group, &withheld[1]),
+            Err(MlsError::SenderRemoved)
+        );
+        assert_eq!(
+            alice
+                .decrypt(&mut alice_group, &stays, b"acct_bob", b"dev_bob")
+                .unwrap(),
+            b"stays"
+        );
+    }
+
+    /// The member lists read from the record of OpenMLS are the ones the
+    /// group had, for as many past epochs as it keeps.
+    #[test]
+    fn past_epochs_are_read_from_the_stored_record() {
+        let id = b"conv_past_lists";
+        let alice = MlsDevice::new(b"acct_alice", b"dev_alice").unwrap();
+        let mut group = alice.create_group(id).unwrap();
+        let mut known = Vec::new();
+        for step in 0..4_u8 {
+            let past = alice.provider.storage().past_epochs(id).unwrap();
+            let kept: Vec<_> = past
+                .iter()
+                .map(|past| (past.epoch, past.members.clone()))
+                .collect();
+            let newest = known.len().saturating_sub(2);
+            assert_eq!(kept, known[newest..]);
+            known.push((group.epoch().as_u64(), group.members().collect::<Vec<_>>()));
+            let account = [b"acct_".as_slice(), &[b'a' + step]].concat();
+            let added = MlsDevice::new(&account, b"dev").unwrap();
+            alice
+                .add_member(
+                    &mut group,
+                    &added.create_key_package().unwrap(),
+                    &account,
+                    b"dev",
+                )
+                .unwrap();
+            alice.merge_pending_commit(&mut group).unwrap();
+        }
     }
 
     #[test]
