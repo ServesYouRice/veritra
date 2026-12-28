@@ -818,6 +818,16 @@ class _BotsApi extends PhotoApi {
           ],
         ),
         ServiceAccount(
+          id: 'acct_bot3',
+          username: 'paused-alerts',
+          ownerAccountId: 'acct_owner',
+          status: 'suspended',
+          createdAt: DateTime.utc(2026, 11, 15),
+          devices: const <ServiceAccountDevice>[
+            ServiceAccountDevice(id: 'dev_bot3'),
+          ],
+        ),
+        ServiceAccount(
           id: 'acct_bot2',
           username: 'old-alerts',
           ownerAccountId: 'acct_bob',

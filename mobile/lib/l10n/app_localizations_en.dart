@@ -3293,6 +3293,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String botsCreateUnsure(String name) {
+    return 'The server\'s answer did not arrive. If the bot was created, its setup code is lost and the name @$name stays taken for 24 hours. Try again with another name.';
+  }
+
+  @override
   String get botsCodeCopied => 'Setup code copied.';
 
   @override
@@ -3316,6 +3321,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get botsRevoke => 'Revoke';
+
+  @override
+  String botsRevokeNamed(String name) {
+    return 'Revoke @$name';
+  }
 
   @override
   String get botsRevokeTitle => 'Revoke this bot?';

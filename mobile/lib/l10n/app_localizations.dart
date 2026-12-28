@@ -5331,6 +5331,12 @@ abstract class AppLocalizations {
   /// **'Works once, until {time}'**
   String botsCodeExpires(String time);
 
+  /// No description provided for @botsCreateUnsure.
+  ///
+  /// In en, this message translates to:
+  /// **'The server\'s answer did not arrive. If the bot was created, its setup code is lost and the name @{name} stays taken for 24 hours. Try again with another name.'**
+  String botsCreateUnsure(String name);
+
   /// No description provided for @botsCodeCopied.
   ///
   /// In en, this message translates to:
@@ -5378,6 +5384,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Revoke'**
   String get botsRevoke;
+
+  /// Screen reader label of a bot's Revoke button.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke @{name}'**
+  String botsRevokeNamed(String name);
 
   /// No description provided for @botsRevokeTitle.
   ///

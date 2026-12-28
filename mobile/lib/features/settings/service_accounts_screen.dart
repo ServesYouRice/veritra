@@ -1,7 +1,4 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../core/api_client.dart';
 import '../../core/app_state.dart';
@@ -10,6 +7,7 @@ import '../../core/service_account_models.dart';
 import '../../l10n/l10n.dart';
 import '../../ui/confirm.dart';
 import '../../ui/format.dart';
+import '../../ui/secret_clipboard.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets/empty_state.dart';
 import '../../ui/widgets/large_title_bar.dart';
@@ -17,10 +15,11 @@ import '../../ui/widgets/refresh_action.dart';
 import '../../ui/widgets/section_header.dart';
 import '../../ui/widgets/status_pill.dart';
 import '../../ui/widgets/tile_group.dart';
+import 'stacked_trailing_tile.dart';
 
 /// Bots (M6 service accounts) for owners and admins: create one, see them
 /// all, revoke one. Creating gives a one-use setup code for the bot's
-/// program, shown once and kept nowhere in the app. A bot is listed only
+/// program, shown once and not stored by the app. A bot is listed only
 /// after its program used the code.
 class ServiceAccountsScreen extends StatefulWidget {
   const ServiceAccountsScreen({
@@ -52,12 +51,6 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
   int _generation = 0;
   bool _busy = false;
 
-  /// Clears a copied setup code from the clipboard. It outlives the dialog
-  /// and the screen on purpose: the code cannot be shown again, so closing
-  /// them must not take it away before it is pasted.
-  Timer? _clipboardTimer;
-  static const Duration _clipboardLifetime = Duration(seconds: 90);
-
   @override
   void initState() {
     super.initState();
@@ -73,8 +66,14 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
   Future<void> _load() async {
     final client = widget.state.api;
     final token = widget.state.session?.token;
-    if (client == null || token == null) return;
     final generation = ++_generation;
+    if (client == null || token == null) {
+      // initState calls this, before the strings can be read.
+      await null;
+      if (!mounted || generation != _generation) return;
+      setState(() => _loadError = context.l10n.apiErrorSessionInvalid);
+      return;
+    }
     try {
       final bots = await client.listServiceAccounts(token);
       if (!mounted || generation != _generation) return;
@@ -90,22 +89,27 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
   }
 
   /// Runs [call], asking for the password and trying once more when the
-  /// server wants a fresh proof. Null when the person cancels or the session
-  /// ended; other failures are thrown.
+  /// server wants a fresh proof. Null when the person cancels; other
+  /// failures, an ended session included, are thrown.
   Future<T?> _withRecentAuth<T extends Object>(
     Future<T> Function(ApiClient client, String token) call,
   ) async {
+    final ended = context.l10n.apiErrorSessionInvalid;
     for (var reauthed = false;; reauthed = true) {
       final client = widget.state.api;
       final token = widget.state.session?.token;
-      if (client == null || token == null) return null;
+      if (client == null || token == null) {
+        throw UserFacingException(ended);
+      }
       try {
         return await call(client, token);
       } on ApiException catch (err) {
         if (err.serverCode != 'recent_auth_required' || reauthed) rethrow;
-        if (!mounted || !await widget.reauthenticate(context) || !mounted) {
-          return null;
-        }
+        if (!mounted) return null;
+        final proved = await widget.reauthenticate(context);
+        if (!mounted) return null;
+        if (widget.state.session == null) throw UserFacingException(ended);
+        if (!proved) return null;
       }
     }
   }
@@ -131,6 +135,8 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
     } catch (err) {
       if (err is ApiException && err.serverCode == 'username_taken') {
         if (mounted) setState(() => _nameError = l10n.botsNameTaken);
+      } else if (_answerLost(err)) {
+        if (mounted) setState(() => _nameError = l10n.botsCreateUnsure(name));
       } else {
         _showError(err);
       }
@@ -143,76 +149,82 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
     if (mounted) await _load();
   }
 
-  Future<void> _copyCode(String code, String copied) async {
-    await Clipboard.setData(ClipboardData(text: code));
-    _clipboardTimer?.cancel();
-    // Not read first: reading shows a paste notice on iOS.
-    _clipboardTimer = Timer(
-      _clipboardLifetime,
-      () => unawaited(Clipboard.setData(const ClipboardData(text: ''))),
-    );
-    if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(copied)));
-  }
+  /// Whether the server may have made the code although no code arrived. It
+  /// is not sent again, and until it expires it holds the name.
+  static bool _answerLost(Object err) =>
+      err is ApiException ? err.statusCode >= 500 : err is! UserFacingException;
 
   /// Shows the setup code, once. Only its button closes the dialog, so a
   /// stray tap or a back gesture does not lose the code.
-  Future<void> _showCode(String name, ServiceEnrollmentCode code) =>
-      showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) {
-          final l10n = dialogContext.l10n;
-          final theme = Theme.of(dialogContext);
-          return PopScope(
-            canPop: false,
-            child: AlertDialog(
-              scrollable: true,
-              title: Text(l10n.botsCodeTitle(name)),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(l10n.botsCodeMessage),
-                  const SizedBox(height: BoneSpacing.lg),
-                  SelectableText(
-                    code.code,
-                    key: const Key('bot-setup-code'),
-                    style: BoneType.mono.copyWith(
-                      fontSize: 15,
-                      color: theme.colorScheme.onSurface,
-                    ),
+  Future<void> _showCode(String name, ServiceEnrollmentCode code) {
+    var copied = false;
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => StatefulBuilder(builder: (dialogContext, setDialog) {
+        final l10n = dialogContext.l10n;
+        final theme = Theme.of(dialogContext);
+        return PopScope(
+          canPop: false,
+          child: AlertDialog(
+            scrollable: true,
+            title: Text(l10n.botsCodeTitle(name)),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(l10n.botsCodeMessage),
+                const SizedBox(height: BoneSpacing.lg),
+                // Not selectable: the system menu would copy it without
+                // the clearing, or send it to another app.
+                Text(
+                  code.code,
+                  key: const Key('bot-setup-code'),
+                  style: BoneType.mono.copyWith(
+                    fontSize: 15,
+                    color: theme.colorScheme.onSurface,
                   ),
+                ),
+                const SizedBox(height: BoneSpacing.sm),
+                Text(
+                  l10n.botsCodeExpires(
+                    formatDateTime(dialogContext, code.expiresAt.toLocal()),
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                // Here, not in a snackbar behind the dialog.
+                if (copied) ...<Widget>[
                   const SizedBox(height: BoneSpacing.sm),
-                  Text(
-                    l10n.botsCodeExpires(
-                      formatDateTime(dialogContext, code.expiresAt.toLocal()),
-                    ),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(l10n.botsCodeCopied),
                   ),
                 ],
-              ),
-              actions: <Widget>[
-                TextButton.icon(
-                  key: const Key('bot-code-copy'),
-                  icon: const Icon(Icons.copy_outlined),
-                  label: Text(l10n.commonCopy),
-                  onPressed: () => _copyCode(code.code, l10n.botsCodeCopied),
-                ),
-                FilledButton(
-                  key: const Key('bot-code-done'),
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: Text(l10n.botsCodeDone),
-                ),
               ],
             ),
-          );
-        },
-      );
+            actions: <Widget>[
+              TextButton.icon(
+                key: const Key('bot-code-copy'),
+                icon: const Icon(Icons.copy_outlined),
+                label: Text(l10n.commonCopy),
+                onPressed: () async {
+                  await SecretClipboard.instance.copy(code.code);
+                  if (dialogContext.mounted) setDialog(() => copied = true);
+                },
+              ),
+              FilledButton(
+                key: const Key('bot-code-done'),
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: Text(l10n.botsCodeDone),
+              ),
+            ],
+          ),
+        );
+      }),
+    );
+  }
 
   Future<void> _revoke(ServiceAccount bot) async {
     if (_busy) return;
@@ -319,7 +331,7 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
                 decoration: InputDecoration(
                   labelText: l10n.botsName,
                   errorText: _nameError,
-                  errorMaxLines: 3,
+                  errorMaxLines: 8,
                 ),
               ),
               const SizedBox(height: BoneSpacing.lg),
@@ -382,39 +394,53 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
         ? null
         : formatDate(context, bot.createdAt!.toLocal());
     final mine = bot.ownerAccountId == widget.state.session?.accountId;
-    return ListTile(
-      key: ValueKey<String>('bot-${bot.id}'),
-      title: Row(
-        children: <Widget>[
-          Flexible(child: Text('@${bot.username}')),
-          if (bot.revoked || bot.suspended) ...<Widget>[
-            const SizedBox(width: BoneSpacing.sm),
-            StatusPill(
-              label: bot.revoked ? l10n.botsRevokedPill : l10n.botsStoppedPill,
-              tone: bot.revoked ? StatusTone.neutral : StatusTone.warning,
-            ),
-          ],
+    final key = ValueKey<String>('bot-${bot.id}');
+    final title = Text('@${bot.username}');
+    // The pill sits under the name, not beside it: at large text or on a
+    // small phone it would leave the name a letter or two per line.
+    final subtitle = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          <String>[
+            mine ? l10n.botsAddedByYou : l10n.botsAddedByOther,
+            if (created != null) created,
+          ].join(' · '),
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        if (bot.revoked || bot.suspended) ...<Widget>[
+          const SizedBox(height: BoneSpacing.xs),
+          StatusPill(
+            label: bot.revoked ? l10n.botsRevokedPill : l10n.botsStoppedPill,
+            tone: bot.revoked ? StatusTone.neutral : StatusTone.warning,
+          ),
         ],
-      ),
-      subtitle: Text(
-        <String>[
-          mine ? l10n.botsAddedByYou : l10n.botsAddedByOther,
-          if (created != null) created,
-        ].join(' · '),
-        style: theme.textTheme.bodySmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
+      ],
+    );
+    if (bot.revoked)
+      return ListTile(key: key, title: title, subtitle: subtitle);
+    return StackedTrailingTile(
+      key: key,
+      title: title,
+      subtitle: subtitle,
+      trailingWidth: measureTextWidth(
+            context,
+            l10n.botsRevoke,
+            style: theme.textTheme.labelLarge,
+          ) +
+          32,
+      trailing: TextButton(
+        key: ValueKey<String>('bot-revoke-${bot.id}'),
+        style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
+        onPressed: _busy ? null : () => _revoke(bot),
+        child: Text(
+          l10n.botsRevoke,
+          semanticsLabel: l10n.botsRevokeNamed(bot.username),
         ),
       ),
-      trailing: bot.revoked
-          ? null
-          : TextButton(
-              key: ValueKey<String>('bot-revoke-${bot.id}'),
-              style: TextButton.styleFrom(
-                foregroundColor: theme.colorScheme.error,
-              ),
-              onPressed: _busy ? null : () => _revoke(bot),
-              child: Text(l10n.botsRevoke),
-            ),
     );
   }
 }

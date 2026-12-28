@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,10 +12,12 @@ import 'package:private_messenger/core/models.dart';
 import 'package:private_messenger/core/service_account_models.dart';
 import 'package:private_messenger/features/settings/service_accounts_screen.dart';
 import 'package:private_messenger/features/settings/settings_screen.dart';
+import 'package:private_messenger/features/settings/stacked_trailing_tile.dart';
 import 'package:private_messenger/l10n/app_localizations.dart';
 import 'package:private_messenger/l10n/l10n.dart' show englishL10n;
 import 'package:private_messenger/storage/local_store.dart';
 import 'package:private_messenger/sync/sync_service.dart';
+import 'package:private_messenger/ui/secret_clipboard.dart';
 
 import 'test_crypto_service.dart';
 
@@ -25,7 +28,7 @@ class _BotsApi extends ApiClient {
 
   bool needsReauth = false;
   bool failList = false;
-  ApiException? createError;
+  Object? createError;
   ApiException? revokeError;
   Completer<void>? holdCreate;
 
@@ -97,6 +100,31 @@ class _BotsApi extends ApiClient {
   }
 }
 
+/// The system clipboard. [text] is what it holds and [writes] every write;
+/// [readable] false is an app Android does not let read it.
+class _Clipboard {
+  _Clipboard(WidgetTester tester) {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        text = (call.arguments as Map)['text'] as String;
+        writes.add(text!);
+      }
+      if (call.method == 'Clipboard.getData' && readable && text != null) {
+        return <String, Object?>{'text': text};
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+  }
+
+  final List<String> writes = <String>[];
+  String? text;
+  bool readable = true;
+}
+
 class _NoSync implements SyncService {
   @override
   Stream<Map<String, Object?>> get events => const Stream.empty();
@@ -145,7 +173,8 @@ Session _session({String token = 'token', String role = 'admin'}) => Session(
       role: role,
     );
 
-Widget _app(Widget home) => MaterialApp(
+Widget _app(Widget home, {Locale? locale}) => MaterialApp(
+      locale: locale,
       localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
         AppLocalizations.delegate,
         GlobalMaterialLocalizations.delegate,
@@ -168,9 +197,14 @@ void main() {
     WidgetTester tester,
     _BotsApi api, {
     bool password = true,
+    Locale? locale,
+    Size size = const Size(600, 1200),
+    double scale = 1,
   }) async {
-    tester.view.physicalSize = const Size(1200, 2400);
     tester.view.devicePixelRatio = 2;
+    tester.view.physicalSize = size * 2;
+    tester.platformDispatcher.textScaleFactorTestValue = scale;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     addTearDown(tester.view.reset);
     final asked = <int>[];
     final state = _state(api);
@@ -198,6 +232,7 @@ void main() {
             child: const Text('open'),
           ),
         ),
+        locale: locale,
       ),
     );
     await tester.tap(find.text('open'));
@@ -207,20 +242,7 @@ void main() {
 
   testWidgets('creates a bot after the password and shows the code once',
       (tester) async {
-    final copied = <String>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      SystemChannels.platform,
-      (call) async {
-        if (call.method == 'Clipboard.setData') {
-          copied.add((call.arguments as Map)['text'] as String);
-        }
-        return null;
-      },
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger
-          .setMockMethodCallHandler(SystemChannels.platform, null),
-    );
+    final copied = _Clipboard(tester).writes;
     final api = _BotsApi()..needsReauth = true;
     final asked = await open(tester, api);
 
@@ -236,6 +258,14 @@ void main() {
     await tester.tap(find.byKey(const Key('bot-code-copy')));
     await tester.pumpAndSettle();
     expect(copied, <String>[_code]);
+    // Said in the dialog and to a screen reader, not behind it.
+    expect(find.byType(SnackBar), findsNothing);
+    expect(
+      tester.getSemantics(find.text(l10n.botsCodeCopied)),
+      isSemantics(isLiveRegion: true),
+    );
+    // The system menu's Copy and Share would go round the clearing.
+    expect(find.byType(SelectableText), findsNothing);
 
     // A stray tap beside the dialog or a back gesture does not lose it.
     await tester.tapAt(const Offset(5, 5));
@@ -257,6 +287,132 @@ void main() {
     expect(copied, <String>[_code]);
     await tester.pump(const Duration(seconds: 90));
     expect(copied, <String>[_code, '']);
+  });
+
+  testWidgets('an older code never clears a newer one', (tester) async {
+    final clipboard = _Clipboard(tester);
+    await SecretClipboard.instance.copy('code 1');
+    await tester.pump(const Duration(seconds: 80));
+    await SecretClipboard.instance.copy('code 2');
+    await tester.pump(const Duration(seconds: 89));
+    expect(clipboard.text, 'code 2');
+    await tester.pump(const Duration(seconds: 1));
+    expect(clipboard.text, '');
+  });
+
+  testWidgets('something else copied meanwhile stays', (tester) async {
+    final clipboard = _Clipboard(tester);
+    await SecretClipboard.instance.copy('code 1');
+    clipboard.text = 'a shopping list';
+    await tester.pump(const Duration(seconds: 200));
+    expect(clipboard.text, 'a shopping list');
+    expect(clipboard.writes, <String>['code 1']);
+  });
+
+  testWidgets('a clipboard it may not read is cleared on return',
+      (tester) async {
+    final clipboard = _Clipboard(tester);
+    await SecretClipboard.instance.copy('code 1');
+    void go(AppLifecycleState state) =>
+        tester.binding.handleAppLifecycleStateChanged(state);
+    go(AppLifecycleState.inactive);
+    go(AppLifecycleState.hidden);
+    go(AppLifecycleState.paused);
+    clipboard.readable = false;
+    await tester.pump(const Duration(seconds: 90));
+    expect(clipboard.text, 'code 1');
+    clipboard.readable = true;
+    go(AppLifecycleState.hidden);
+    go(AppLifecycleState.inactive);
+    go(AppLifecycleState.resumed);
+    await tester.pump(const Duration(seconds: 1));
+    expect(clipboard.text, '');
+  });
+
+  testWidgets('a lost answer to create says what may have happened',
+      (tester) async {
+    final api = _BotsApi();
+    await open(tester, api);
+    for (final lost in <Object>[
+      const SocketException('gone'),
+      TimeoutException('slow'),
+      ApiException(502),
+    ]) {
+      api.createError = lost;
+      await tester.enterText(name, 'alerts2');
+      await tester.tap(create);
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.botsCreateUnsure('alerts2')), findsOneWidget);
+    }
+    // A refusal is certain: nothing was made.
+    api.createError = ApiException(403, '{"error":"forbidden"}');
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.botsCreateUnsure('alerts2')), findsNothing);
+    expect(find.byType(SnackBar), findsOneWidget);
+  });
+
+  testWidgets('an ended session is said, not met with silence', (tester) async {
+    final api = _BotsApi();
+    await open(tester, api);
+    tester
+        .widget<ServiceAccountsScreen>(find.byType(ServiceAccountsScreen))
+        .state
+        .session = null;
+    await tester.enterText(name, 'alerts2');
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.apiErrorSessionInvalid), findsOneWidget);
+    expect(api.created, isEmpty);
+  });
+
+  for (final (locale, width, scale) in <(Locale, double, double)>[
+    (const Locale('en'), 360, 1),
+    (const Locale('en'), 360, 1.5),
+    (const Locale('en'), 360, 2),
+    (const Locale('en'), 320, 2),
+    (const Locale('sr'), 320, 1),
+    (const Locale('sr'), 320, 2),
+  ]) {
+    testWidgets('rows and the code fit: $locale $width x$scale',
+        (tester) async {
+      await open(
+        tester,
+        _BotsApi(),
+        locale: locale,
+        size: Size(width, 2400),
+        scale: scale,
+      );
+      for (final (id, label) in <(String, String)>[
+        ('live', '@alerts'),
+        ('held', '@paused'),
+        ('gone', '@old-alerts'),
+      ]) {
+        final row = find.byKey(ValueKey<String>('bot-$id'));
+        final text = tester.renderObject<RenderParagraph>(
+          find.descendant(of: row, matching: find.text(label)),
+        );
+        // The room the name is given, whatever its own length.
+        expect(
+          text.constraints.maxWidth,
+          greaterThanOrEqualTo(kMinRowTextWidth),
+          reason: label,
+        );
+      }
+      await tester.enterText(name, 'alerts2');
+      await tester.tap(create);
+      await tester.pumpAndSettle();
+      expect(find.text(_code), findsOneWidget);
+      await tester.tap(find.byKey(const Key('bot-code-done')));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('each Revoke button is read with its bot', (tester) async {
+    await open(tester, _BotsApi());
+    expect(find.bySemanticsLabel(l10n.botsRevokeNamed('alerts')), findsOne);
+    expect(find.bySemanticsLabel(l10n.botsRevokeNamed('paused')), findsOne);
   });
 
   testWidgets('nothing is made when the password is not given', (tester) async {

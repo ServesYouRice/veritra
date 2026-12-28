@@ -3312,10 +3312,15 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String botsCreateUnsure(String name) {
+    return 'Одговор сервера није стигао. Ако је бот направљен, његов код за подешавање је изгубљен, а име @$name остаје заузето 24 сата. Покушајте поново са другим именом.';
+  }
+
+  @override
   String get botsCodeCopied => 'Код за подешавање је копиран.';
 
   @override
-  String get botsCodeDone => 'Имам код';
+  String get botsCodeDone => 'Сачувао/ла сам код';
 
   @override
   String get botsList => 'Ботови на овом серверу';
@@ -3335,6 +3340,11 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get botsRevoke => 'Опозови';
+
+  @override
+  String botsRevokeNamed(String name) {
+    return 'Опозови бота @$name';
+  }
 
   @override
   String get botsRevokeTitle => 'Опозвати овог бота?';
@@ -9268,10 +9278,15 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   }
 
   @override
+  String botsCreateUnsure(String name) {
+    return 'Odgovor servera nije stigao. Ako je bot napravljen, njegov kod za podešavanje je izgubljen, a ime @$name ostaje zauzeto 24 sata. Pokušajte ponovo sa drugim imenom.';
+  }
+
+  @override
   String get botsCodeCopied => 'Kod za podešavanje je kopiran.';
 
   @override
-  String get botsCodeDone => 'Imam kod';
+  String get botsCodeDone => 'Sačuvao/la sam kod';
 
   @override
   String get botsList => 'Botovi na ovom serveru';
@@ -9291,6 +9306,11 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get botsRevoke => 'Opozovi';
+
+  @override
+  String botsRevokeNamed(String name) {
+    return 'Opozovi bota @$name';
+  }
 
   @override
   String get botsRevokeTitle => 'Opozvati ovog bota?';
