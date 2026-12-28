@@ -4293,6 +4293,12 @@ abstract class AppLocalizations {
   /// **'You were added to this conversation again, but this device is not in its encryption group yet. It cannot read or send new messages here until another member\'s app adds it. That happens by itself once one of them is online.'**
   String get chatWaitingForReadd;
 
+  /// No description provided for @chatWaitingForReaddHeld.
+  ///
+  /// In en, this message translates to:
+  /// **'Your message waits until then and is sent after that, as long as the app keeps running. Otherwise it stays in the text field.'**
+  String get chatWaitingForReaddHeld;
+
   /// No description provided for @chatNoPeerCheckFailed.
   ///
   /// In en, this message translates to:

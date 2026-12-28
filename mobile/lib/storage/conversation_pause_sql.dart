@@ -67,7 +67,7 @@ extension ConversationPauseSql on EncryptedLocalDatabase {
   /// resumes after the event just below it: every earlier event of the
   /// conversation was applied in order. A conversation already paused keeps
   /// its [ConversationPause.resumeAfter] (a replay that gets further moved
-  /// it) and gets the new failure with a higher generation; a failure at or
+  /// it), unless [resumeAfter] is higher, and gets the new failure with a higher generation; a failure at or
   /// below what was already replayed is refused.
   Future<ConversationPause> writeConversationPause({
     required String conversationId,
@@ -115,10 +115,11 @@ extension ConversationPauseSql on EncryptedLocalDatabase {
           if (failedEventId <= existing.resumeAfter) {
             throw StateError('pause failure is behind the replayed events');
           }
+          final resumeFrom = pauseResumeAfter(failedEventId, resumeAfter ?? 0);
           await customStatement(
             'UPDATE local_conversation_pauses SET failed_event_id = ?, '
             'failed_event_type = ?, failed_ref = ?, kind = ?, '
-            'recorded_at = ?, generation = generation + 1 '
+            'recorded_at = ?, resume_after = ?, generation = generation + 1 '
             'WHERE conversation_id = ?',
             [
               failedEventId,
@@ -126,6 +127,9 @@ extension ConversationPauseSql on EncryptedLocalDatabase {
               failedRef,
               kind.name,
               now,
+              resumeFrom > existing.resumeAfter
+                  ? resumeFrom
+                  : existing.resumeAfter,
               conversationId,
             ],
           );
@@ -134,13 +138,24 @@ extension ConversationPauseSql on EncryptedLocalDatabase {
         return (await _pauseRow(conversationId))!;
       });
 
-  /// See [LocalStore.lastAppliedMlsEvent]. Markers are
-  /// `<kind>:<sync event id>:<id>`, so both reads are ranges of the key.
-  Future<int> lastAppliedMlsEvent(String conversationId) async {
+  /// See [LocalStore.lastAppliedMlsEvent].
+  Future<int> lastAppliedMlsEvent(String conversationId) =>
+      _lastApplied(conversationId, const ['mls']);
+
+  /// See [LocalStore.lastAppliedCryptoEvent].
+  Future<int> lastAppliedCryptoEvent(String conversationId) =>
+      _lastApplied(conversationId, syncEventMarkerKinds);
+
+  /// Markers are `<kind>:<sync event id>:<id>`, so each kind is a range of
+  /// the key (`;` follows `:`).
+  Future<int> _lastApplied(String conversationId, List<String> kinds) async {
+    final ranges = [
+      for (final kind in kinds)
+        "(message_id >= '$kind:' AND message_id < '$kind;')",
+    ].join(' OR ');
     final row = await customSelect(
       'SELECT COALESCE(MAX(cursor), 0) AS last FROM local_mls_transitions '
-      "WHERE message_id >= 'mls:' AND message_id < 'mls;' "
-      'AND conversation_id = ?',
+      'WHERE ($ranges) AND conversation_id = ?',
       variables: <Variable<Object>>[Variable<String>(conversationId)],
     ).getSingle();
     return row.read<int>('last');

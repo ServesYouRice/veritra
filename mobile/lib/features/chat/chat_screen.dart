@@ -646,13 +646,15 @@ class _ChatScreenState extends State<ChatScreen> {
                     if (readOnly)
                       const _NoPeerReadOnlyNotice()
                     else if (conversation != null &&
-                        widget.state.waitingToBeAddedAgain(conversation.id))
-                      const _WaitingForReaddNotice()
-                    else if (conversation != null &&
                         widget.state.conversationSyncPaused(conversation.id))
                       _SyncPausedNotice(
                         state: widget.state,
                         conversationId: conversation.id,
+                      )
+                    else if (conversation != null &&
+                        widget.state.waitingToBeAddedAgain(conversation.id))
+                      _WaitingForReaddNotice(
+                        held: widget.state.sendHeldForReadd(conversation.id),
                       )
                     else if (conversation != null &&
                         widget.state.mlsConversationFailed(conversation.id))
@@ -1878,6 +1880,8 @@ List<Object?> _chatScreenSelection(AppState state, String conversationId) {
     state.conversationPauseFor(conversationId)?.generation,
     state.readOnlyWithoutPeer(conversationId),
     state.sendHeldForRemoval(conversationId),
+    state.sendHeldForReadd(conversationId),
+    state.waitingToBeAddedAgain(conversationId),
     state.channelKeyRenewalStuck(conversationId),
     ...state.approvalHoldAccounts(conversationId),
     state.approvalHoldRechecking(conversationId),
@@ -4429,7 +4433,10 @@ class _NoPeerReadOnlyNotice extends StatelessWidget {
 /// This device is out of the conversation's encrypted group until another
 /// member's device adds it again ([AppState.waitingToBeAddedAgain]).
 class _WaitingForReaddNotice extends StatelessWidget {
-  const _WaitingForReaddNotice();
+  const _WaitingForReaddNotice({required this.held});
+
+  /// A message waits here and goes out once the device is back.
+  final bool held;
 
   @override
   Widget build(BuildContext context) {
@@ -4452,7 +4459,10 @@ class _WaitingForReaddNotice extends StatelessWidget {
             const SizedBox(width: BoneSpacing.md),
             Expanded(
               child: Text(
-                context.l10n.chatWaitingForReadd,
+                held
+                    ? '${context.l10n.chatWaitingForReadd} '
+                        '${context.l10n.chatWaitingForReaddHeld}'
+                    : context.l10n.chatWaitingForReadd,
                 style: TextStyle(color: scheme.onSurface),
               ),
             ),

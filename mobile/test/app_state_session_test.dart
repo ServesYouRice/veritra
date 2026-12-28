@@ -14,6 +14,7 @@ import 'package:private_messenger/core/api_client.dart';
 import 'package:private_messenger/core/app_state.dart';
 import 'package:private_messenger/core/models.dart';
 import 'package:private_messenger/crypto/crypto_service.dart';
+import 'package:private_messenger/crypto/mls_commit_bundle.dart';
 import 'package:private_messenger/storage/encrypted_database.dart';
 import 'package:private_messenger/storage/local_store.dart';
 import 'package:private_messenger/sync/sync_service.dart';
@@ -591,6 +592,29 @@ void main() {
       h.dispose();
     });
 
+    test('a Welcome has the changes still open in its group read', () async {
+      final h = _Harness(mls: true);
+      await h.store.saveSession(_owner);
+      await h.state.tryRestoreSession();
+      await waitFor(() => h.api.pendingChangeReads > 0);
+      Future<void> pass() async {
+        final calls = h.api.syncCalls;
+        h.state.handleAppLifecycleState(AppLifecycleState.resumed);
+        await waitFor(() => h.api.syncCalls > calls);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+
+      await pass();
+      final before = h.api.pendingChangeReads;
+      await pass();
+      expect(h.api.pendingChangeReads, before, reason: 'nothing asks for it');
+
+      h.api.events.add(_welcomeEvent(1));
+      await pass();
+      await waitFor(() => h.api.pendingChangeReads > before);
+      h.dispose();
+    });
+
     // A simulated process death: the step never returns, the app is
     // dropped, and a new one restores from the same store and server.
     for (final point in <String>[
@@ -1001,6 +1025,14 @@ class _Api extends ApiClient with LegacySyncPageFake {
   @override
   Future<List<MlsRevocation>> mlsRevocations(String token) async =>
       const <MlsRevocation>[];
+
+  int pendingChangeReads = 0;
+
+  @override
+  Future<List<MlsPendingChange>> mlsPendingChanges(String token) async {
+    pendingChangeReads++;
+    return const <MlsPendingChange>[];
+  }
 
   @override
   Future<Map<String, Object?>> pushConfig(String token) async =>

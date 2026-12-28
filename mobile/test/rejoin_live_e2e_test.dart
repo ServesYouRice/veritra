@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/app_state.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
@@ -275,6 +276,75 @@ void main() {
       expect(await owner.state.sendMessageTo(conv, 'still fine'), isTrue);
       await again.waitFor(conv, (m) => m.body == 'still fine');
       expect(again.state.conversationPauses, isEmpty);
+    },
+    skip: env.skip,
+    timeout: const Timeout(Duration(minutes: 6)),
+  );
+
+  test(
+    'two came back while the only other member is away',
+    () async {
+      final w = await start('two-back', 55);
+      final (:owner, :bob, :carol, :conv) = w;
+      final accounts = [bob.accountId, carol.accountId];
+      final old = (await owner.epoch(conv))!;
+      final api = owner.state.api!;
+      final token = owner.state.session!.token;
+      owner.dispose();
+      // Carol leaves the change to others for now.
+      carol.state.reconcileFallback = const Duration(minutes: 30);
+      for (final account in accounts) {
+        await api.removeConversationMember(token, conv, account);
+      }
+      for (final client in [bob, carol]) {
+        await client.waitUntil(
+          () async => !client.state.conversations.any((c) => c.id == conv),
+        );
+      }
+      for (final account in accounts) {
+        await api.addConversationMember(token, conv, account);
+      }
+      for (final client in [bob, carol]) {
+        await client.waitUntil(
+          () async => client.state.conversations.any((c) => c.id == conv),
+        );
+      }
+      await carol.waitUntil(() async => carol.state.sendHeldForRemoval(conv));
+      // Written while the old leaves are still there: it waits for Bob's,
+      // and then for her own way back in.
+      final held = carol.state.sendMessageTo(conv, 'held by carol');
+
+      // The coordinator is away, so Bob steps in for Carol's leaf, and she,
+      // with a new one, for his.
+      bob.state
+        ..reconcileFallback = const Duration(seconds: 1)
+        ..reconcileSpread = 0;
+      await bob.waitUntil(() async {
+        bob.state.handleAppLifecycleState(AppLifecycleState.resumed);
+        return (await bob.epoch(conv) ?? 0) > old;
+      });
+      expect(await held.timeout(const Duration(minutes: 2)), isTrue);
+      await bob.waitFor(conv, (m) => m.body == 'held by carol');
+      carol.state
+        ..reconcileFallback = const Duration(seconds: 1)
+        ..reconcileSpread = 0;
+      final at = (await carol.epoch(conv))!;
+      await carol.waitUntil(() async {
+        // The wait was shortened after her app had planned its next look.
+        carol.state.handleAppLifecycleState(AppLifecycleState.resumed);
+        return (await carol.epoch(conv) ?? 0) > at + 1;
+      });
+      await past(at + 1, conv, [bob, carol]);
+      expect(await bob.state.sendMessageTo(conv, 'here again'), isTrue);
+      await carol.waitFor(conv, (m) => m.body == 'here again');
+
+      final back = await owner.restart();
+      addTearDown(back.dispose);
+      await back.waitFor(conv, (m) => m.body == 'here again');
+      await back.waitFor(conv, (m) => m.body == 'held by carol');
+      for (final client in [back, bob, carol]) {
+        expect(client.state.conversationPauses, isEmpty);
+      }
     },
     skip: env.skip,
     timeout: const Timeout(Duration(minutes: 6)),

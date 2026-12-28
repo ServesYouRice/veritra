@@ -27,4 +27,16 @@ Later the same day:
 | A window lost to retention, a release on removal from a community, who may read a bot's list | `mls_rejoin_window_test.go`, `mls_revocation_stale_test.go`, `service_account_retire_test.go` | All failed |
 | A retirement of another list identity, the block list after sign-out | `l1_owner_key_test.dart`, `app_state_session_test.dart` | Both failed |
 
+After the second review:
+
+| Change | Test | Without the change |
+|---|---|---|
+| A message pruned after it was read does not take the retry of a paused chat away | `app_state_catch_up_test.dart` "a message pruned since it was applied...", "a pruned event below the failure..." | both fail |
+| An error of one chat's stream does not stop the others | `app_state_catch_up_test.dart` "a replay the server answers with 500", "with 503" | both fail; with only the counting left out, the first fails |
+| A paused chat shows Retry and Leave also while it waits to be added again | `chat_sync_paused_test.dart` "a pause comes before..." | fails |
+| Two people who came back get in again while everyone else is away | `rejoin_live_e2e_test.dart` "two came back...", `mls_departed_leaf_test.go`, `app_state_removal_hold_test.dart` | all three fail |
+| A message held for a removal goes out after the sender is added again | the same live test, `app_state_removal_hold_test.dart` | the two tests in the second file fail; the live test stops before this step |
+| A device let back in looks for changes that are still open in the chat | `app_state_session_test.dart` "a Welcome has the changes still open...", the same live test | both fail |
+| The revocation fallback stays closed to devices that cannot commit; a list is read after a background pass | `mls_departed_leaf_test.go`, `l1_app_state_lists_test.dart` | both fail |
+
 - Not run: phones, Windows and macOS.

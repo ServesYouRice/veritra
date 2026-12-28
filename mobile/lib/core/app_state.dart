@@ -1131,6 +1131,9 @@ class AppState extends ChangeNotifier
   // for, and those already read since they were last listed.
   final Set<String> _waitingForReadd = <String>{};
   final Set<String> _readdChecked = <String>{};
+
+  /// Conversations with a send held until then ([sendHeldForReadd]).
+  final Set<String> _heldForReadd = <String>{};
   Timer? _recoveryPollTimer;
 
   /// K1 automatic backups (app_state_k1_backup.dart): this device's state,
@@ -5870,7 +5873,15 @@ class AppState extends ChangeNotifier
   /// Whether sends to [conversationId] wait for a member's removal commit
   /// (D68). The composer offers no second send meanwhile.
   bool sendHeldForRemoval(String conversationId) =>
-      _removalHolds.containsKey(conversationId);
+      _removalHolds.containsKey(conversationId) ||
+      sendHeldForReadd(conversationId);
+
+  /// Whether a send that waited for a removal now waits until this device is
+  /// in the group again ([AccountRecoveryActions.waitingToBeAddedAgain]):
+  /// the commit it waited for took this device out as well.
+  bool sendHeldForReadd(String conversationId) =>
+      _heldForReadd.contains(conversationId) &&
+      waitingToBeAddedAgain(conversationId);
 
   /// Marks [conversationId] as a private channel whose key renewal has no
   /// admin to run it (C3, D115), for widget tests.
@@ -5879,6 +5890,12 @@ class AppState extends ChangeNotifier
     _infoRenewalStuck = Set<String>.of(conversationIds);
     notifyListeners();
   }
+
+  /// Looks again whether this device is in the group of [conversationId], as
+  /// after a Welcome, for tests.
+  @visibleForTesting
+  void debugRefreshWaitingForReadd(String conversationId) =>
+      unawaited(_refreshWaitingForReadd(conversationId));
 
   /// Holds sends to [conversationId] as a removal would, for widget tests.
   @visibleForTesting
@@ -5951,6 +5968,7 @@ class AppState extends ChangeNotifier
           draftText: draftText,
           route: route,
           to: shown.person,
+          waited: wait,
         );
         if (sent != null) return sent;
         wait = true;
@@ -5989,7 +6007,7 @@ class AppState extends ChangeNotifier
         // queue, where the failure is reported and nothing is encrypted.
         return !_disposed && _syncOwnerActive(owner, ownerGeneration);
       }
-      if (!held) {
+      if (!held && !waitingToBeAddedAgain(conversationId)) {
         return !_disposed && _syncOwnerActive(owner, ownerGeneration);
       }
       await changed;
@@ -6222,6 +6240,7 @@ class AppState extends ChangeNotifier
     String? draftText,
     ({String channelId, int generation})? route,
     String? to,
+    bool waited = false,
   }) {
     var queued = false;
     var held = false;
@@ -6276,6 +6295,18 @@ class AppState extends ChangeNotifier
           return;
         }
         if (!_syncOwnerActive(owner, ownerGeneration)) return;
+        if (mls != null) {
+          await _refreshWaitingForReadd(conversation.id);
+          if (!_syncOwnerActive(owner, ownerGeneration)) return;
+          if (waitingToBeAddedAgain(conversation.id)) {
+            // One that was promised to go out waits on; a new one is refused
+            // in words, and the composer keeps the draft.
+            if (!waited) throw UserFacingException(l10n.chatWaitingForReadd);
+            held = true;
+            if (_heldForReadd.add(conversation.id)) notifyListeners();
+            return;
+          }
+        }
         // The route and posting rights may have changed while this send
         // waited its turn; the composer keeps the draft on a refusal.
         if (route != null &&
@@ -8492,11 +8523,13 @@ class AppState extends ChangeNotifier
     try {
       // Commits this device was not sent while its account was out of the
       // conversation lie below the cursor; the server serves them once the
-      // account is back. The replay starts where the group stands, so they
-      // are applied first. Each is still checked by the group itself.
+      // account is back. The replay starts after the last event applied
+      // here, so they are applied first. Each is still checked by the group
+      // itself. An event that was applied may be pruned by now, so the start
+      // is never below one.
       final applied = failure.kind == SyncFailureKind.mlsState &&
               served.type == 'mls.message.created'
-          ? await localStore.lastAppliedMlsEvent(conversationId)
+          ? await localStore.lastAppliedCryptoEvent(conversationId)
           : 0;
       pause = await localStore.pauseConversation(
         resumeAfter: applied > 0 ? applied : null,
@@ -8621,13 +8654,84 @@ class AppState extends ChangeNotifier
       final conversationId = _pauseReplayRequests.first;
       _pauseReplayRequests.remove(conversationId);
       if (!_syncOwnerActive(current, ownerGeneration)) return;
-      await _replayPausedConversation(
-        conversationId,
-        current,
-        client,
-        ownerGeneration,
-      );
+      try {
+        await _replayPausedConversation(
+          conversationId,
+          current,
+          client,
+          ownerGeneration,
+        );
+      } catch (err) {
+        if (!_syncOwnerActive(current, ownerGeneration)) return;
+        if (!_replayFailureIsLocal(err)) rethrow;
+        // One conversation's route must not keep the others from syncing.
+        developer.log('sync_conversation_replay_failed', name: 'veritra.sync');
+        if (!_connectionMayReturn(err)) {
+          await _recordReplayAttempt(conversationId);
+        }
+      }
     }
+  }
+
+  /// Whether a failed replay concerns its conversation alone: the server's
+  /// answers about it, or the way to them. A refused token and this device's
+  /// own store or crypto state concern the whole pass.
+  static bool _replayFailureIsLocal(Object err) => switch (err) {
+        ApiException(:final statusCode) => statusCode != 401,
+        SyncEventFailure(:final kind) => kind == SyncFailureKind.transient,
+        _ConversationStreamInvalid() ||
+        ApiResponseException() ||
+        ApiResponseTooLargeException() ||
+        SocketException() ||
+        TimeoutException() ||
+        HttpException() ||
+        HandshakeException() =>
+          true,
+        _ => false,
+      };
+
+  /// Whether [err] says that the server was not reached or not ready. Such
+  /// an attempt is not counted, so the next pass may try again by itself.
+  static bool _connectionMayReturn(Object err) => switch (err) {
+        ApiException(:final statusCode) =>
+          const {408, 429, 502, 503, 504}.contains(statusCode),
+        SyncEventFailure() ||
+        SocketException() ||
+        TimeoutException() ||
+        HttpException() ||
+        HandshakeException() =>
+          true,
+        _ => false,
+      };
+
+  /// Counts a replay that failed before it reached an event: sync no longer
+  /// starts it by itself, and the person may.
+  Future<void> _recordReplayAttempt(String conversationId) async {
+    final pause = await localStore.loadConversationPause(conversationId);
+    if (pause == null || !pause.retryable) return;
+    await _recordPauseAgain(pause);
+  }
+
+  /// Records [pause] once more, with a higher generation.
+  Future<ConversationPause> _recordPauseAgain(
+    ConversationPause pause, {
+    SyncFailureKind? kind,
+    int? resumeAfter,
+  }) async {
+    final next = await localStore.pauseConversation(
+      conversationId: pause.conversationId,
+      failedEventId: max(pause.failedEventId, pause.resumeAfter + 1),
+      kind: kind ?? pause.kind,
+      failedEventType: pause.failedEventType,
+      failedRef: pause.failedRef,
+      resumeAfter: resumeAfter,
+    );
+    conversationPauses = <String, ConversationPause>{
+      ...conversationPauses,
+      pause.conversationId: next,
+    };
+    notifyListeners();
+    return next;
   }
 
   /// Marks a conversation whose stream the server no longer keeps: it stays
@@ -8635,18 +8739,7 @@ class AppState extends ChangeNotifier
   Future<void> _pauseExpired(String conversationId) async {
     final latest = await localStore.loadConversationPause(conversationId);
     if (latest == null) return;
-    final next = await localStore.pauseConversation(
-      conversationId: conversationId,
-      failedEventId: max(latest.failedEventId, latest.resumeAfter + 1),
-      kind: SyncFailureKind.cursorExpired,
-      failedEventType: latest.failedEventType,
-      failedRef: latest.failedRef,
-    );
-    conversationPauses = <String, ConversationPause>{
-      ...conversationPauses,
-      conversationId: next,
-    };
-    notifyListeners();
+    await _recordPauseAgain(latest, kind: SyncFailureKind.cursorExpired);
   }
 
   /// Applies a paused conversation's events in order, from the one above
@@ -8662,9 +8755,8 @@ class AppState extends ChangeNotifier
     ApiClient client,
     int ownerGeneration,
   ) async {
-    final pause = await localStore.loadConversationPause(conversationId);
+    var pause = await localStore.loadConversationPause(conversationId);
     if (pause == null || !pause.retryable) return;
-    final generation = pause.generation;
     final through = await localStore.loadSyncCursor();
     var after = pause.resumeAfter;
     final received = <ReceivedMessageEnvelope>[];
@@ -8688,6 +8780,13 @@ class AppState extends ChangeNotifier
           }
           if (err.statusCode == 409 &&
               err.serverCode == 'conversation_recovery_required') {
+            // Something below the event that failed is no longer kept. The
+            // event itself may be, and it is what the pause is about.
+            if (after < pause!.failedEventId - 1) {
+              after = pause.failedEventId - 1;
+              pause = await _recordPauseAgain(pause, resumeAfter: after);
+              continue;
+            }
             await _pauseExpired(conversationId);
             return;
           }
@@ -8699,7 +8798,7 @@ class AppState extends ChangeNotifier
         var last = after;
         for (final event in events) {
           if (event.id <= last || event.conversationId != conversationId) {
-            throw StateError('conversation sync events are not in order');
+            throw const _ConversationStreamInvalid('not in order');
           }
           last = event.id;
         }
@@ -8712,7 +8811,7 @@ class AppState extends ChangeNotifier
         );
         for (final event in due) {
           if (!_syncOwnerActive(current, ownerGeneration)) return;
-          if (event.id == pause.failedEventId &&
+          if (event.id == pause!.failedEventId &&
               _replayEventChanged(pause, event)) {
             // The server now serves another event under the id that
             // failed. The original failure stays recorded; replacing it
@@ -8785,7 +8884,7 @@ class AppState extends ChangeNotifier
           // be asked for the same page again.
           final scanned = syncPage.scannedThrough;
           if (scanned == null || scanned <= pageStart) {
-            throw StateError('conversation sync scan did not advance');
+            throw const _ConversationStreamInvalid('scan did not advance');
           }
           after = max(after, scanned);
           if (after >= through) break;
@@ -8796,7 +8895,7 @@ class AppState extends ChangeNotifier
       if (!_syncOwnerActive(current, ownerGeneration)) return;
       final cleared = await localStore.clearConversationPause(
         conversationId,
-        generation: generation,
+        generation: pause!.generation,
       );
       if (cleared && _syncOwnerActive(current, ownerGeneration)) {
         conversationPauses = <String, ConversationPause>{
@@ -9942,6 +10041,10 @@ class AppState extends ChangeNotifier
         if (message.kind == 'welcome' &&
             message.recipientDeviceId == current.deviceId) {
           await _refreshWaitingForReadd(message.conversationId);
+          // The server lists changes only to members: one still open (another
+          // departed leaf) was not in the lists read while this device was
+          // out, so nothing else would look for it.
+          _mlsReconcileRequested = true;
           // The leaf key came from a key package published earlier: update
           // it soon. Only noted here; staging waits for a foreground pass.
           await _noteSelfUpdate(
@@ -10456,6 +10559,7 @@ class AppState extends ChangeNotifier
     _lastKnownNoPeer.clear();
     _waitingForReadd.clear();
     _readdChecked.clear();
+    _heldForReadd.clear();
     messagesByConversation = <String, List<ReceivedMessageEnvelope>>{};
     _history.clear();
     _previewMemo.clear();
@@ -11244,6 +11348,29 @@ class AppState extends ChangeNotifier
     }
   }
 
+  /// [changes] without the removal of this device's own leaf: no device can
+  /// commit that, and one in the list would fail the removals next to it.
+  static List<MlsPendingChange> _withoutOwnLeaf(
+    List<MlsPendingChange> changes,
+    String? deviceId,
+  ) {
+    bool own(MlsDeviceRef ref) => ref.deviceId == deviceId;
+    if (!changes.any((change) => change.remove.any(own))) return changes;
+    return MlsPendingChanges(
+      [
+        for (final change in changes)
+          if (!change.remove.any(own))
+            change
+          else if (change.add.isNotEmpty || change.remove.length > 1)
+            change.removing(change.remove.where((ref) => !own(ref)).toList()),
+      ],
+      // As [_updateRemovalHolds] reads a list without the flag.
+      cut: changes is MlsPendingChanges && changes.cut != null
+          ? changes.cut
+          : changes.every((change) => change.truncated),
+    );
+  }
+
   Future<void> _reconcileMlsMembershipOnce(
     Session current,
     ApiClient client,
@@ -11252,7 +11379,10 @@ class AppState extends ChangeNotifier
     final ownerGeneration = _sessionGeneration;
     // Holds set after this point are newer than the list (D68).
     final holdSeq = _removalHoldSeq;
-    final changes = await client.mlsPendingChanges(current.token);
+    final changes = _withoutOwnLeaf(
+      await client.mlsPendingChanges(current.token),
+      current.deviceId,
+    );
     if (!_syncOwnerActive(current, ownerGeneration)) return;
     // Only conversations whose discovery finishes in this pass count as
     // covered (review fix): a change listed at a stale epoch, still backing
@@ -13412,4 +13542,13 @@ class _RemovalHold {
         'listed': listed,
         'accounts': accounts.toList()..sort(),
       };
+}
+
+/// A conversation's own stream that breaks its rules (order, progress).
+class _ConversationStreamInvalid implements Exception {
+  const _ConversationStreamInvalid(this.what);
+  final String what;
+
+  @override
+  String toString() => 'conversation sync stream: $what';
 }

@@ -106,6 +106,21 @@ void main() {
       expect(await db.lastAppliedMlsEvent('conv_a'), 11);
       expect(await db.lastAppliedMlsEvent('conv_b'), 12);
       expect(await db.lastAppliedMlsEvent('conv_c'), 0);
+      expect(await db.lastAppliedCryptoEvent('conv_a'), 11);
+      // A message counts, a projection does not.
+      for (final (id, key) in [
+        (13, 'application:13:x'),
+        (14, 'sync:14'),
+      ]) {
+        await db.commitSyncEvent(
+          eventKey: key,
+          conversationId: 'conv_a',
+          expectedCursor: id - 1,
+          cursor: id,
+        );
+      }
+      expect(await db.lastAppliedMlsEvent('conv_a'), 11);
+      expect(await db.lastAppliedCryptoEvent('conv_a'), 13);
       // Only whole event numbers count.
       expect(await db.hasAppliedSyncEvent(11), isTrue);
       expect(await db.hasAppliedSyncEvent(1), isFalse);
@@ -128,6 +143,16 @@ void main() {
       );
       expect(again.resumeAfter, 11);
       expect(again.catchesUp, isFalse);
+      // It only moves up, never past the event that failed.
+      Future<int> moved(int to) async => (await db.writeConversationPause(
+            conversationId: 'conv_a',
+            failedEventId: 20,
+            kind: SyncFailureKind.mlsState,
+            resumeAfter: to,
+          ))
+              .resumeAfter;
+      expect(await moved(19), 19);
+      expect(await moved(12), 19);
       // A start that is no earlier than the failure means nothing.
       final late = await db.writeConversationPause(
         conversationId: 'conv_b',
@@ -497,6 +522,14 @@ void main() {
       );
       expect(earlier.resumeAfter, 4);
       expect(earlier.catchesUp, isTrue);
+      final moved = await store.pauseConversation(
+        conversationId: 'conv_c',
+        failedEventId: 9,
+        kind: SyncFailureKind.mlsState,
+        resumeAfter: 8,
+      );
+      expect(moved.resumeAfter, 8);
+      expect(await store.lastAppliedCryptoEvent('conv_a'), 4);
     });
 
     test('a replay commit of a sync event leaves the cursor alone', () async {

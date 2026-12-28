@@ -148,6 +148,16 @@ class MlsPendingChange {
   /// be missing from it.
   final bool truncated;
 
+  /// This change with only the removals [remove].
+  MlsPendingChange removing(List<MlsDeviceRef> remove) => MlsPendingChange(
+        conversationId: conversationId,
+        epoch: epoch,
+        add: add,
+        remove: remove,
+        coordinatorDeviceId: coordinatorDeviceId,
+        truncated: truncated,
+      );
+
   factory MlsPendingChange.fromJson(Map<String, Object?> json) {
     List<MlsDeviceRef> refs(Object? value) =>
         (value as List? ?? const <Object?>[]).map((item) {

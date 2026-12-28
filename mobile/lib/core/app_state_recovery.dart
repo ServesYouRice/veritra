@@ -1127,6 +1127,7 @@ extension AccountRecoveryActions on AppState {
       _readdChecked.retainAll(listed);
       final before = _waitingForReadd.length;
       _waitingForReadd.retainAll(listed);
+      _heldForReadd.retainAll(listed);
       redraw = _waitingForReadd.length != before;
     }
     final ids = changed != null
@@ -1145,10 +1146,15 @@ extension AccountRecoveryActions on AppState {
       }
       if (_disposed || !_refreshOwned(owner, generation)) return;
       _readdChecked.add(id);
+      if (!waiting) _heldForReadd.remove(id);
       redraw |=
           waiting ? _waitingForReadd.add(id) : _waitingForReadd.remove(id);
     }
-    if (redraw) notifyListeners();
+    if (redraw) {
+      // A send held for it looks again.
+      _removalHoldsSettled();
+      notifyListeners();
+    }
   }
 
   /// The send guard, read again now and closed when unsure: why nothing

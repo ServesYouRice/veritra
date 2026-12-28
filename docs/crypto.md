@@ -332,23 +332,31 @@ conversation, so the cursor of a connected device passes the removal commit
 before the account is back. The new Welcome then meets the old, active group
 and is refused, as above, and the conversation pauses (C1 P1). The app does
 not drop the group on the Welcome's word. It starts the replay of that pause
-below the last MLS message it applied there, and reads the conversation's own
-stream (`GET /conversations/{id}/sync-events`), which now serves the rest of
-the old window. The old group applies those commits, the removal last, and
+after the last event with ciphertext it applied there, and reads the
+conversation's own stream (`GET /conversations/{id}/sync-events`), which now
+serves the rest of the old window. The old group applies those commits, the removal last, and
 only that ends it; then the Welcome joins and the later events follow. Events
 already applied are skipped by their markers. This happens once by itself; if
-it fails again the pause stays and the user chooses. Neither the server nor a
+it fails again the pause stays and the user chooses. An error the server gives
+for one conversation's stream is counted as that one attempt, one that says
+that the server was not reached or not ready is not, and neither keeps the
+other conversations from syncing. Neither the server nor a
 member gains by it: each replayed commit is authenticated by the group and
 must fit its epoch, so a false, repeated, missing or reordered one leaves the
-group as it was. If retention pruned the removal commit, the pause stays.
+group as it was. If retention pruned something below the event that failed,
+the replay starts at that event instead. If the removal commit was among what
+was pruned, the event cannot apply: the pause stays, with Retry and Leave.
 
 **Added back before the removal was committed.** A leaf whose account left is
 marked departed when the membership ends (migration 0102), and the mark holds
 until the leaf's removal is committed, also when the account is back. The
 pending-change list keeps asking for the removal, and then for the add. A
 departed leaf is never the coordinator of a change, a link notice or a
-revocation, and need not confirm a revocation. A leaf from before the
-migration has no mark; leaving once more sets it.
+revocation, and need not confirm a revocation. A device's own departed leaf is
+not in the list it gets, since no device can remove itself, so two devices
+that came back can each remove the other's. Changes are listed only to
+members, so a device asks for the list again after its Welcome. A leaf from
+before the migration has no mark; leaving once more sets it.
 
 **A revocation nobody commits.** Three minutes after a revocation was asked
 for, every device in the group may commit it, not only its coordinator, and
@@ -358,7 +366,11 @@ of departed leaves alone is not stuck.
 
 **What the person sees.** A device that was in a group, is not in it now and
 whose account is a member says in the chat that it waits for another member's
-device to add it again. A conversation nobody has set up yet does not say so.
+device to add it again. A conversation nobody has set up yet does not say so. A
+pause of the conversation is shown instead, with its buttons. A new message is
+refused with the same words and stays in the text field. One that already
+waited for a removal (D68) waits on, says so, and goes out once the device is
+back.
 
 Tests: `crypto/rust/tests/rejoin_after_removal.rs`,
 `server/internal/storage/mls_rejoin_window_test.go`,

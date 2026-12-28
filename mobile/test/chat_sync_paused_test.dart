@@ -205,6 +205,36 @@ void main() {
     expect(restarted.waitingToBeAddedAgain('conv_1'), isFalse);
   });
 
+  testWidgets('a pause comes before the wait to be added again',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final store = MemoryLocalStore();
+    await store.commitSyncEvent(
+      const SyncEventCommit(
+        eventKey: 'mls:3:mls_a',
+        conversationId: 'conv_1',
+        expectedCursor: 0,
+        cursor: 3,
+      ),
+    );
+    // The Welcome that would end the wait failed: no group, and a pause.
+    final state = _state(
+      <String, ConversationPause>{'conv_1': _pause(SyncFailureKind.mlsState)},
+      crypto: _Groups(),
+      store: store,
+    );
+    await tester.runAsync(state.refreshConversations);
+    expect(state.waitingToBeAddedAgain('conv_1'), isTrue);
+    await _open(tester, state, 'conv_1');
+    expect(find.text(notice), findsOneWidget);
+    expect(find.byKey(retry), findsOneWidget);
+    expect(find.byKey(leave), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey('waiting-to-be-added-again')), findsNothing);
+    await _close(tester);
+  });
+
   testWidgets('another conversation shows no notice', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);

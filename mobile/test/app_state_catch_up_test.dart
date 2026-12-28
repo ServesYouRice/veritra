@@ -489,6 +489,135 @@ void main() {
       );
     }
 
+    test('a message pruned since it was applied does not end the retry',
+        () async {
+      // Between the join and the event that fails lies a message that was
+      // read here and is no longer kept there.
+      final api = _ScriptedApi()
+        ..conversationRoute = true
+        ..prunedLater.add(5)
+        ..withheld.add(6)
+        ..events = <SyncEvent>[
+          _mlsEvent(4, 'mls_join'),
+          _envelopeEvent(5, 'msg_gone'),
+          _mlsEvent(6, 'mls_removal'),
+          _mlsEvent(7, 'mls_again'),
+        ];
+      final store = MemoryLocalStore();
+      final harness = await _Harness.start(
+        api,
+        store: store,
+        configure: (state) => (state.cryptoService as _FakeMlsCrypto)
+            .needs['mls_again'] = 'mls_removal',
+      );
+      await harness.waitFor(
+        () => store.hasProcessedMlsMessage('mls:7:mls_again'),
+      );
+      await harness.waitFor(
+        () => !harness.state.conversationSyncPaused('conv_1'),
+      );
+      expect(harness.crypto.order, [
+        'mls_join',
+        'msg_gone',
+        'mls_removal',
+        'mls_again',
+      ]);
+      harness.dispose();
+    });
+
+    test('a pruned event below the failure leaves the retry on offer',
+        () async {
+      // A withheld event was pruned too: the commit cannot apply, but the
+      // event that failed is still kept, so nothing says "leave only".
+      final api = _ScriptedApi()
+        ..conversationRoute = true
+        ..prunedLater.add(5)
+        ..withheld.add(5)
+        ..events = <SyncEvent>[
+          _mlsEvent(4, 'mls_join'),
+          _mlsEvent(5, 'mls_gone'),
+          _mlsEvent(6, 'mls_bad'),
+        ];
+      final store = MemoryLocalStore();
+      final harness = await _Harness.start(
+        api,
+        store: store,
+        configure: (state) =>
+            (state.cryptoService as _FakeMlsCrypto).rejectedMls.add('mls_bad'),
+      );
+      await harness.waitFor(
+        () async =>
+            ((await store.loadConversationPause('conv_1'))?.generation ?? 0) >
+            1,
+      );
+      await harness.waitFor(() => harness.state.lastSyncedAt != null);
+      final pause = (await store.loadConversationPause('conv_1'))!;
+      expect(pause.kind, SyncFailureKind.mlsState);
+      expect(pause.retryable, isTrue);
+      expect(pause.failedEventId, 6);
+      expect(pause.resumeAfter, 5);
+      harness.crypto.rejectedMls.clear();
+      await harness.state.retryConversationPause('conv_1');
+      expect(await store.loadConversationPause('conv_1'), isNull);
+      harness.dispose();
+    });
+
+    for (final (status, counted) in [(500, true), (503, false)]) {
+      test(
+          'a replay the server answers with $status keeps no other chat '
+          'waiting', () async {
+        final api = _ScriptedApi()
+          ..conversationRoute = true
+          ..withheld.add(5)
+          ..events = <SyncEvent>[
+            _mlsEvent(4, 'mls_join'),
+            _mlsEvent(5, 'mls_removal'),
+            _mlsEvent(6, 'mls_again'),
+          ]
+          // The check before a pause asks for the failed event alone.
+          ..failReplaysWith = status;
+        final store = MemoryLocalStore();
+        final harness = await _Harness.start(
+          api,
+          store: store,
+          configure: (state) => (state.cryptoService as _FakeMlsCrypto)
+              .needs['mls_again'] = 'mls_removal',
+        );
+        await harness.waitFor(
+          () => harness.state.conversationSyncPaused('conv_1'),
+        );
+        await harness.waitFor(() => harness.state.lastSyncedAt != null);
+        api.events = <SyncEvent>[
+          ...api.events,
+          _envelopeEvent(7, 'msg_other', conversationId: 'conv_2'),
+        ];
+        harness.state.handleAppLifecycleState(AppLifecycleState.resumed);
+        await harness.waitFor(
+          () => store.hasProcessedMlsMessage('application:7:msg_other'),
+        );
+        final pause = (await store.loadConversationPause('conv_1'))!;
+        expect(pause.generation, counted ? 2 : 1);
+        expect(pause.retryable, isTrue);
+        final tried = api.replaysFailed;
+        harness.state.handleAppLifecycleState(AppLifecycleState.resumed);
+        await harness.waitFor(() => harness.state.lastSyncedAt != null);
+        await harness.settle();
+        if (counted) expect(api.replaysFailed, tried);
+
+        // Once the server answers again: by itself, or when asked.
+        api.failReplaysWith = null;
+        if (counted) {
+          await harness.state.retryConversationPause('conv_1');
+        } else {
+          harness.state.handleAppLifecycleState(AppLifecycleState.resumed);
+        }
+        await harness.waitFor(
+          () => store.hasProcessedMlsMessage('mls:6:mls_again'),
+        );
+        harness.dispose();
+      });
+    }
+
     test('withheld commits that do not help are tried once', () async {
       final api = _ScriptedApi()
         ..conversationRoute = true
@@ -1243,6 +1372,14 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
   /// the cursor passed, and serves them in the conversation stream now.
   final Set<int> withheld = <int>{};
 
+  /// Event ids retention pruned after the account stream passed them: the
+  /// conversation stream refuses a cursor below one.
+  final Set<int> prunedLater = <int>{};
+
+  /// When set, a replay is answered with this status.
+  int? failReplaysWith;
+  int replaysFailed = 0;
+
   /// Event ids the conversation stream leaves out.
   final Set<int> hideFromConversationStream = <int>{};
 
@@ -1265,6 +1402,14 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
   }) async {
     if (!conversationRoute) {
       throw ApiException(404, '{"error":"not_found"}');
+    }
+    final failure = failReplaysWith;
+    if (failure != null && limit > 1) {
+      replaysFailed++;
+      throw ApiException(failure, '{"error":"internal"}');
+    }
+    if (prunedLater.any((id) => id > after)) {
+      throw ApiException(409, '{"error":"conversation_recovery_required"}');
     }
     final cap = min(limit, conversationPageCap ?? limit);
     final budget = conversationScanBudget;

@@ -697,8 +697,8 @@ func (s *Store) MLSGroupEpoch(ctx context.Context, conversationID string) (int64
 // to, the member devices that are not in the group yet and the group devices
 // whose account left the conversation. One whose account is back is listed
 // for removal first and, once that is committed, as an addition: its app may
-// have dropped the group. Revoked devices are handled by the revocation flow
-// instead.
+// have dropped the group. The requester's own leaf is left out: no device can
+// remove itself. Revoked devices are handled by the revocation flow instead.
 func (s *Store) ListMLSPendingChanges(ctx context.Context, accountID, deviceID string) ([]MLSPendingChange, error) {
 	changes, _, err := s.ListMLSPendingChangesRead(ctx, accountID, deviceID)
 	return changes, err
@@ -736,7 +736,7 @@ func (s *Store) ListMLSPendingChangesRead(ctx context.Context, accountID, device
 			JOIN memberships requester ON requester.conversation_id = g.conversation_id AND requester.account_id = ?2
 			JOIN conversation_mls_devices r ON r.conversation_id = g.conversation_id AND r.removed_after_event_id IS NULL
 			JOIN devices d ON d.id = r.device_id AND d.revoked_at IS NULL
-			WHERE ` + mlsLeafDeparted("r") + `
+			WHERE r.device_id <> ?1 AND ` + mlsLeafDeparted("r") + `
 		) WHERE position <= ?3
 		ORDER BY conversation_id, position
 		LIMIT ?4`

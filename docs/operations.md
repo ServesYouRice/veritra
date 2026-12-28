@@ -546,6 +546,15 @@ next to `docker-compose.yml`, so that the scheduled backup gets them too.
   (its local backup is kept). An rclone mount is no longer supported there:
   see [Scheduled backups](#scheduled-backups).
 
+**Before upgrading to a release with migration 0100: make a backup, and keep
+it.** Starting the new server changes the database for good. The server you
+run today then refuses to start on it, so putting the old version back does
+not work by itself. The only way back is the backup you made before the
+upgrade, together with the old version, and everything sent or changed after
+that backup is lost. If you have no such backup, the only way is forward, to a
+fixed release. Do step 1 below, and check that the backup finished, before you
+start the new version.
+
 Then, as for every upgrade:
 
 1. Run a completed backup and copy its whole directory off-host.

@@ -989,6 +989,11 @@ abstract class LocalStore {
   /// [conversationId], or 0. Any later one it has not seen was withheld.
   Future<int> lastAppliedMlsEvent(String conversationId);
 
+  /// The last sync event with ciphertext (MLS control, message or call) this
+  /// device processed in [conversationId], or 0. Projections do not count: a
+  /// membership notice may lie above commits that were withheld.
+  Future<int> lastAppliedCryptoEvent(String conversationId);
+
   /// Whether sync event [eventId] was processed on this device.
   Future<bool> hasAppliedSyncEvent(int eventId);
 
@@ -1450,7 +1455,10 @@ class MemoryLocalStore implements LocalStore {
       }
       next = ConversationPause(
         conversationId: conversationId,
-        resumeAfter: existing.resumeAfter,
+        resumeAfter: max(
+          existing.resumeAfter,
+          pauseResumeAfter(failedEventId, resumeAfter ?? 0),
+        ),
         failedEventId: failedEventId,
         failedEventType: failedEventType,
         failedRef: failedRef,
@@ -2512,6 +2520,15 @@ class MemoryLocalStore implements LocalStore {
         0,
         for (final entry in _processedMlsMessages.entries)
           if (entry.value == conversationId && entry.key.startsWith('mls:'))
+            int.parse(entry.key.split(':')[1]),
+      ].reduce(max);
+
+  @override
+  Future<int> lastAppliedCryptoEvent(String conversationId) async => [
+        0,
+        for (final entry in _processedMlsMessages.entries)
+          if (entry.value == conversationId &&
+              syncEventMarkerKinds.any((k) => entry.key.startsWith('$k:')))
             int.parse(entry.key.split(':')[1]),
       ].reduce(max);
 
@@ -4673,6 +4690,10 @@ class SecureLocalStore implements LocalStore {
   @override
   Future<int> lastAppliedMlsEvent(String conversationId) async =>
       (await _database()).lastAppliedMlsEvent(conversationId);
+
+  @override
+  Future<int> lastAppliedCryptoEvent(String conversationId) async =>
+      (await _database()).lastAppliedCryptoEvent(conversationId);
 
   @override
   Future<bool> hasAppliedSyncEvent(int eventId) async =>

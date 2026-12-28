@@ -15,6 +15,7 @@ import 'package:private_messenger/core/models.dart';
 import 'package:private_messenger/crypto/app_payload.dart';
 import 'package:private_messenger/crypto/crypto_service.dart';
 import 'package:private_messenger/crypto/mls_commit_bundle.dart';
+import 'package:private_messenger/l10n/l10n.dart' show englishL10n;
 import 'package:private_messenger/storage/local_store.dart';
 import 'package:private_messenger/sync/sync_service.dart';
 
@@ -291,6 +292,79 @@ void main() {
     expect(h.crypto.encrypted, isEmpty);
   });
 
+  test('this device never commits its own removal, nor waits for it', () async {
+    // This account and Bob left and are back: both old leaves are to go.
+    final h = await _Harness.start(
+      pendingRemovals: {'conv_a', 'conv_b'},
+      fakes: (api, crypto) => api
+        ..ownListed.addAll({'conv_a', 'conv_b'})
+        ..onlyOwn.add('conv_b'),
+    );
+    addTearDown(h.state.dispose);
+    await _waitFor(() => h.api.bundles.isNotEmpty);
+    await _waitFor(() => !h.state.sendHeldForRemoval('conv_a'));
+    expect(h.crypto.removes['conv_a'], [_bob]);
+    expect(h.crypto.removes, isNot(contains('conv_b')));
+    expect(h.state.sendHeldForRemoval('conv_b'), isFalse);
+  });
+
+  test('a held message waits on when the commit took this device out too',
+      () async {
+    final h = await _Harness.start(
+      pendingRemovals: {'conv_a'},
+      fakes: (api, crypto) => crypto.stageFailures.add('conv_a'),
+    );
+    addTearDown(h.state.dispose);
+    // This device was in the group before.
+    await h.store.commitSyncEvent(
+      SyncEventCommit(
+        eventKey: 'mls:1:mls_join',
+        conversationId: 'conv_a',
+        expectedCursor: await h.store.loadSyncCursor(),
+        cursor: 1,
+      ),
+    );
+    await _waitFor(() => h.state.sendHeldForRemoval('conv_a'));
+    bool? answer;
+    final held = h.state.sendMessageTo('conv_a', 'held');
+    unawaited(held.then((value) => answer = value));
+    // Another member's commit removes Bob's old leaf and this device's.
+    h.crypto.noGroup.add('conv_a');
+    h.api.pendingRemovals.remove('conv_a');
+    h.sync.frame();
+    await _waitFor(() => h.state.sendHeldForReadd('conv_a'));
+    expect(h.state.sendHeldForRemoval('conv_a'), isTrue);
+    await h.frames(const Duration(milliseconds: 200));
+    expect(answer, isNull);
+    expect(h.crypto.encrypted, isEmpty);
+    expect(h.state.errorFor(Ops.send), isNull);
+
+    // Added again.
+    h.crypto.noGroup.remove('conv_a');
+    h.state.debugRefreshWaitingForReadd('conv_a');
+    expect(await held.timeout(const Duration(seconds: 5)), isTrue);
+    expect(h.crypto.encrypted.single.body['text'], 'held');
+    expect(h.state.sendHeldForReadd('conv_a'), isFalse);
+  });
+
+  test('a new message while out of the group is refused in words', () async {
+    final h = await _Harness.start();
+    addTearDown(h.state.dispose);
+    await h.store.commitSyncEvent(
+      SyncEventCommit(
+        eventKey: 'mls:1:mls_join',
+        conversationId: 'conv_a',
+        expectedCursor: await h.store.loadSyncCursor(),
+        cursor: 1,
+      ),
+    );
+    h.crypto.noGroup.add('conv_a');
+    expect(await h.state.sendMessageTo('conv_a', 'new'), isFalse);
+    expect(h.state.errorFor(Ops.send), englishL10n.chatWaitingForReadd);
+    expect(h.state.sendHeldForReadd('conv_a'), isFalse);
+    expect(h.crypto.encrypted, isEmpty);
+  });
+
   test('a hold whose group is gone locally is dropped', () async {
     final h = await _Harness.start(
       pendingRemovals: {'conv_a'},
@@ -455,6 +529,10 @@ class _Api extends ApiClient with LegacySyncPageFake {
 
   final Map<String, int> serverEpochs = <String, int>{};
   final Set<String> pendingRemovals = <String>{};
+
+  /// Conversations whose list names this device's own leaf too, or alone.
+  final Set<String> ownListed = <String>{};
+  final Set<String> onlyOwn = <String>{};
   final List<String> bundles = <String>[];
   final List<String> envelopes = <String>[];
   int pendingChangeCalls = 0;
@@ -552,7 +630,11 @@ class _Api extends ApiClient with LegacySyncPageFake {
           conversationId: conversationId,
           epoch: epochOf(conversationId),
           add: const <MlsDeviceRef>[],
-          remove: const <MlsDeviceRef>[_bob],
+          remove: <MlsDeviceRef>[
+            if (ownListed.contains(conversationId))
+              (accountId: 'acct_me', deviceId: _session.deviceId!),
+            if (!onlyOwn.contains(conversationId)) _bob,
+          ],
         ),
     ];
     final gate = readGate;
@@ -605,6 +687,8 @@ class _Crypto implements MlsConversationCryptoService {
   final Set<String> stageFailures = <String>{};
   final Set<String> noGroup = <String>{};
   final Set<String> epochFailures = <String>{};
+  final Map<String, List<MlsDeviceRef>> removes =
+      <String, List<MlsDeviceRef>>{};
   int staged = 0;
 
   int epochOf(String conversationId) => epochs[conversationId] ?? 3;
@@ -632,6 +716,7 @@ class _Crypto implements MlsConversationCryptoService {
       throw StateError('cannot stage');
     }
     staged++;
+    this.removes[conversationId] = removes;
     final counter = (await store.loadCryptoState())?.counter ?? 0;
     await store.commitOutgoingMlsTransition(
       OutgoingMlsStateTransition(
