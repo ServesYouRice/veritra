@@ -466,8 +466,8 @@ Started early by the owner (D139). Nothing here is released: the SDK gate
 Open: the independent review of the whole slice (G25 list in
 `docs/security-review.md`); the full `.claude/hooks/check.sh` gate (blocked
 in the cloud session by an `rm` wrapper and today's golden drift, see the
-evidence); an app screen to create and revoke service accounts (the API
-exists; today it is a call with the owner's session); Infra's deployment.
+evidence); Infra's deployment. 2026-12-28: owners and admins create, see and
+revoke bots in the app (Settings › Administration › Bots, password first).
 Since D145 the M6 sign-in is ML-DSA-87 (`veritra-service-auth-v2`), so the
 non-strict-Ed25519 item is gone.
 

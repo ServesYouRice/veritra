@@ -16,6 +16,7 @@ import 'report_models.dart';
 import 'profile_models.dart';
 import 'passkeys.dart';
 import 'server_origin.dart';
+import 'service_account_models.dart';
 import 'transport_policy.dart';
 
 export 'api_errors.dart';
@@ -1175,6 +1176,45 @@ class ApiClient {
     return AdminPage<AdminAuditEvent>(
       _rows(json, 'events', AdminAuditEvent.fromJson),
       json['next_before']?.toString(),
+    );
+  }
+
+  /// Makes the one-use setup code of a new bot named [username]. Needs a
+  /// recent reauthentication. The server returns the code only here.
+  Future<ServiceEnrollmentCode> createServiceAccount(
+    String token,
+    String username,
+  ) async {
+    final json = await _jsonRequest(
+      'POST',
+      '/api/v1/service-accounts',
+      token: token,
+      body: <String, Object?>{'username': username},
+    );
+    return _decode(() => ServiceEnrollmentCode.fromJson(json));
+  }
+
+  /// The bots this account may manage: every one, for an owner or admin.
+  Future<List<ServiceAccount>> listServiceAccounts(String token) async {
+    final json = await _jsonRequest(
+      'GET',
+      '/api/v1/service-accounts',
+      token: token,
+    );
+    return _rows(json, 'service_accounts', ServiceAccount.fromJson);
+  }
+
+  /// Revokes a bot's device for good. Needs a recent reauthentication.
+  Future<void> revokeServiceDevice(
+    String token,
+    String accountId,
+    String deviceId,
+  ) async {
+    await _jsonRequest(
+      'DELETE',
+      '/api/v1/service-accounts/${Uri.encodeComponent(accountId)}'
+          '/devices/${Uri.encodeComponent(deviceId)}',
+      token: token,
     );
   }
 

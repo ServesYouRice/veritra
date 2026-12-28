@@ -40,6 +40,7 @@ import 'passkeys_screen.dart';
 import 'profile_screen.dart';
 import 'recovery_key_screen.dart';
 import 'sealed_key_screen.dart';
+import 'service_accounts_screen.dart';
 
 /// The arrow on a row that opens a page (U18).
 const Widget _chevron = Icon(Icons.chevron_right);
@@ -407,6 +408,24 @@ class SettingsScreen extends StatelessWidget {
                                 reauthenticate: _reauthenticate,
                               ),
                             ),
+                          ),
+                        if (isAdmin)
+                          ListTile(
+                            leading: const Icon(Icons.smart_toy_outlined),
+                            title: Text(l10n.settingsBots),
+                            trailing: _chevron,
+                            onTap: () async {
+                              if (await _reauthenticate(context) &&
+                                  context.mounted) {
+                                _open(
+                                  context,
+                                  (_) => ServiceAccountsScreen(
+                                    state: state,
+                                    reauthenticate: _reauthenticate,
+                                  ),
+                                );
+                              }
+                            },
                           ),
                         if (isAdmin)
                           ListTile(
