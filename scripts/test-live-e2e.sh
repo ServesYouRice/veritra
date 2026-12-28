@@ -7,7 +7,8 @@ set -eu
 # (register, link, message, revoke, recover, and a server that offers a
 # device no signed list names), the repair of a DM nobody set up, and a server
 # restored from a backup that gets the owner's newer device list back.
-# A phone that was offline while it was removed and added again rejoins.
+# A phone that was removed and added again rejoins: offline, online, and before
+# its removal was committed.
 #
 # The L1-5 run needs a server built with the veritra_testhooks tag. That
 # binary is built here only; it refuses to serve, and its hook refuses to

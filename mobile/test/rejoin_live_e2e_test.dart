@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:private_messenger/core/app_state.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 
 import 'live_e2e_harness.dart';
@@ -159,6 +160,121 @@ void main() {
       for (final client in [owner, carol]) {
         await client.waitFor(conv, (m) => m.body == 'here again');
       }
+    },
+    skip: env.skip,
+    timeout: const Timeout(Duration(minutes: 6)),
+  );
+
+  // The members' apps are closed from before he goes until after he is back,
+  // so nobody can commit his removal in between.
+  for (final leaves in [true, false]) {
+    test(
+      leaves
+          ? 'left and added again before the removal was committed'
+          : 'removed and added again before the removal was committed',
+      () async {
+        final w = await start(
+            leaves ? 'early-left' : 'early-removed', leaves ? 52 : 53);
+        final (:owner, :bob, :carol, :conv) = w;
+        final bobAccount = bob.accountId;
+        final old = (await owner.epoch(conv))!;
+        final api = owner.state.api!;
+        final token = owner.state.session!.token;
+        owner.dispose();
+        carol.dispose();
+        if (leaves) {
+          expect(await bob.state.leaveConversation(conv), isTrue);
+        } else {
+          await api.removeConversationMember(token, conv, bobAccount);
+          await bob.waitUntil(
+            () async => !bob.state.conversations.any((c) => c.id == conv),
+          );
+        }
+        await api.addConversationMember(token, conv, bobAccount);
+        await bob.waitUntil(
+          () async => bob.state.conversations.any((c) => c.id == conv),
+        );
+        if (leaves) {
+          // His phone dropped the group, and he is told so.
+          await bob.waitUntil(() async => await bob.epoch(conv) == null);
+          await bob.waitUntil(
+            () async => bob.state.waitingToBeAddedAgain(conv),
+          );
+        }
+
+        final ownerBack = await owner.restart();
+        addTearDown(ownerBack.dispose);
+        final carolBack = await carol.restart();
+        addTearDown(carolBack.dispose);
+        // Out and in again, two commits, without the fallback's 3 minutes.
+        final epoch = await past(old + 1, conv, [ownerBack, carolBack, bob]);
+        expect(
+          await ownerBack.state.sendMessageTo(conv, 'welcome back'),
+          isTrue,
+        );
+        await bob.waitFor(conv, (m) => m.body == 'welcome back');
+        expect(await bob.epoch(conv), greaterThanOrEqualTo(epoch));
+        expect(bob.state.conversationPauses, isEmpty);
+        expect(bob.state.waitingToBeAddedAgain(conv), isFalse);
+        expect(await bob.state.sendMessageTo(conv, 'here again'), isTrue);
+        for (final client in [ownerBack, carolBack]) {
+          await client.waitFor(conv, (m) => m.body == 'here again');
+        }
+      },
+      skip: env.skip,
+      timeout: const Timeout(Duration(minutes: 6)),
+    );
+  }
+
+  test(
+    'removed and added again while online, twice',
+    () async {
+      final w = await start('online', 54);
+      final (:owner, :bob, :carol, :conv) = w;
+      final bobAccount = bob.accountId;
+      var epoch = (await owner.epoch(conv))!;
+      for (var round = 0; round < 2; round++) {
+        expect(
+          await owner.state.removeConversationMember(conv, bobAccount),
+          isTrue,
+        );
+        epoch = await past(epoch, conv, [owner, carol]);
+        // His phone reads on past the commit it is not shown.
+        final other = await owner.state.startConversation(
+          kind: 'group',
+          title: 'Other $round',
+          memberAccountIds: <String>[bobAccount],
+        );
+        await bob.waitUntil(() async => await bob.epoch(other!.id) != null);
+        expect(
+          await owner.state.sendMessageTo(conv, 'without bob $round'),
+          isTrue,
+        );
+        expect(
+          await owner.state.addConversationMember(conv, bobAccount),
+          isTrue,
+        );
+        epoch = await past(epoch, conv, [owner, carol, bob]);
+        expect(
+          await owner.state.sendMessageTo(conv, 'welcome back $round'),
+          isTrue,
+        );
+        await bob.waitFor(conv, (m) => m.body == 'welcome back $round');
+        expect(bob.state.conversationPauses, isEmpty);
+      }
+      expect(
+        (await bob.bodies(conv)).whereType<String>(),
+        isNot(contains(startsWith('without bob'))),
+      );
+      expect(await bob.state.sendMessageTo(conv, 'here again'), isTrue);
+      for (final client in [owner, carol]) {
+        await client.waitFor(conv, (m) => m.body == 'here again');
+      }
+      final again = await bob.restart();
+      addTearDown(again.dispose);
+      expect(await owner.state.sendMessageTo(conv, 'still fine'), isTrue);
+      await again.waitFor(conv, (m) => m.body == 'still fine');
+      expect(again.state.conversationPauses, isEmpty);
     },
     skip: env.skip,
     timeout: const Timeout(Duration(minutes: 6)),

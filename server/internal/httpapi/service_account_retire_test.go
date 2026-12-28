@@ -48,6 +48,9 @@ func TestOwnerKeyRetiresAServiceAccount(t *testing.T) {
 	if len(chain) != 1 {
 		t.Fatalf("%d versions", len(chain))
 	}
+	// Another person who shares no chat with it does not.
+	stranger, _ := registerMemberWithID(t, w.handler, w.ownerToken, "stranger")
+	w.expect(w.do(http.MethodGet, "/api/v1/accounts/"+bot.accountID+"/device-list?after=0", stranger, nil), http.StatusNotFound, "")
 	path := "/api/v1/service-accounts/" + bot.accountID + "/retire"
 	good := w.retirement(bot.accountID, chain[0], w.botOwnerKey)
 	send := func(token string, statement []byte) svcResponse {

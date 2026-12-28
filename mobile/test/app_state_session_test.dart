@@ -257,6 +257,25 @@ void main() {
       },
     );
 
+    test('signing out forgets whom the account blocked', () async {
+      final h = _Harness();
+      await h.store.saveSession(_owner);
+      await h.store.saveSetting(
+        blockedIdsSetting,
+        '{"account":"${_owner.accountId}","blocked":["acct_pal"]}',
+      );
+      await h.state.tryRestoreSession();
+      expect(h.state.isBlocked('acct_pal'), isTrue);
+      expect(h.state.blocksKnown, isTrue);
+      await h.state.logout();
+      expect(h.state.session, isNull);
+      // The next account on this phone has blocked nobody, as far as is
+      // known.
+      expect(h.state.isBlocked('acct_pal'), isFalse);
+      expect(h.state.blocksKnown, isFalse);
+      h.dispose();
+    });
+
     test('resume never starts sync for a session that was replaced', () async {
       final errors = <Object>[];
       await guarded(errors, () async {

@@ -3368,6 +3368,43 @@ void main() {
     return (api: api, state: state, crypto: crypto, carol: carol);
   }
 
+  // Only an account's own devices are told of a new list version. The others
+  // hear of a revoked device, a retired bot's too, through its groups.
+  test('a revoked device of a contact has their list read at once', () async {
+    final store = MemoryLocalStore();
+    final (:api, :state, crypto: _, :fork) = await newChatSetup(store: store);
+    api.others['acct_bob'] = [fork.genesis];
+    final opened = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+      memberNames: {'acct_bob': 'Bob'},
+    );
+    expect(opened, isNotNull);
+    Future<int?> pinned() async =>
+        (await store.loadDeviceListPin('acct_bob'))?.version;
+    expect(await pinned(), 1);
+
+    api.others['acct_bob'] = [fork.genesis, fork.left];
+    await _catchUp(state);
+    expect(await pinned(), 1, reason: 'nothing says that it changed');
+    SyncEvent revoked(int id, Object? account) => SyncEvent(
+          id: id,
+          type: 'mls.revocation.pending',
+          conversationId: opened!.id,
+          payload: {'account_id': account, 'device_id': 'dev_gone'},
+          createdAt: DateTime.utc(2026, 12, 28),
+        );
+    // A name that is none, and a list that cannot be read, stop nothing.
+    api.events
+      ..add(revoked(9001, 7))
+      ..add(revoked(9002, 'acct_unknown'))
+      ..add(revoked(9003, 'acct_bob'))
+      ..add(revoked(9004, 'acct_bob'));
+    await _catchUp(state);
+    expect(await pinned(), 2);
+    expect(await store.loadSyncCursor(), 9004);
+  }, skip: skip);
+
   Future<Conversation?> askForCarol(AppState state) => state.startConversation(
         kind: 'dm',
         memberAccountIds: ['acct_carol'],
@@ -5370,6 +5407,10 @@ class _ListApi extends ApiClient with LegacySyncPageFake {
     if (acceptGenesis) _take(deviceList);
     return _session;
   }
+
+  @override
+  Future<List<BlockedAccount>> listBlocks(String token) async =>
+      const <BlockedAccount>[];
 
   int listFetches = 0;
   String listRead = 'normal';

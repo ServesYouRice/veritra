@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"testing"
+
+	"private-messenger/server/internal/domain"
 )
 
 // seedStaleRevocation writes a pending revocation the way a server queued
@@ -286,6 +288,32 @@ func TestRevokedOrDeletedConfirmingDeviceReleasesTheRevocation(t *testing.T) {
 		{"removed from the conversation", func(t *testing.T, ctx context.Context, f rosteredRevocation) {
 			if _, err := f.store.RemoveConversationMember(ctx, f.conversation.ID, f.owner.Account.ID, f.carol.Account.ID); err != nil {
 				t.Fatal(err)
+			}
+		}},
+		{"removed from the community", func(t *testing.T, ctx context.Context, f rosteredRevocation) {
+			community, err := f.store.CreateCommunity(ctx, f.owner.Account.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.store.ManageCommunityMember(ctx, community.ID, f.owner.Account.ID, f.carol.Account.ID, domain.RoleMember); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.store.db.ExecContext(ctx, `UPDATE conversations SET community_id = ?, kind = 'community_channel' WHERE id = ?`, community.ID, f.conversation.ID); err != nil {
+				t.Fatal(err)
+			}
+			removal, err := f.store.RemoveCommunityMember(ctx, community.ID, f.owner.Account.ID, f.carol.Account.ID)
+			if err != nil || len(removal.Channels) != 1 {
+				t.Fatalf("removal %+v, %v", removal, err)
+			}
+			// Back in the community and its channel, her leaf still goes.
+			if _, err := f.store.ManageCommunityMember(ctx, community.ID, f.owner.Account.ID, f.carol.Account.ID, domain.RoleMember); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.store.AddConversationMember(ctx, f.conversation.ID, f.carol.Account.ID, domain.RoleMember); err != nil {
+				t.Fatal(err)
+			}
+			if got := pendingFor(t, ctx, f.store, f.conversation.ID, f.owner.Account.ID, f.owner.Device.ID); !refsAre(got.Remove, coordCarol) {
+				t.Fatalf("pending %+v, want her leaf removed", got)
 			}
 		}},
 		{"account deleted", func(t *testing.T, ctx context.Context, f rosteredRevocation) {

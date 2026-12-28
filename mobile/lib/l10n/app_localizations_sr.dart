@@ -2640,6 +2640,10 @@ class AppLocalizationsSr extends AppLocalizations {
       'Нико други у овом разговору не може поново да дода овај уређај, па је историја овде само за читање. Започните нови разговор да бисте слали поруке.';
 
   @override
+  String get chatWaitingForReadd =>
+      'Поново сте додати у овај разговор, али овај уређај још није у његовој групи за шифровање. Не може овде да чита ни да шаље нове поруке док га не дода апликација другог члана. То се дешава само од себе чим неко од њих буде на мрежи.';
+
+  @override
   String get chatNoPeerCheckFailed =>
       'Чланови овог разговора тренутно не могу да се провере. Покушајте поново за тренутак.';
 
@@ -8518,6 +8522,10 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   @override
   String get chatNoPeerReadOnly =>
       'Niko drugi u ovom razgovoru ne može ponovo da doda ovaj uređaj, pa je istorija ovde samo za čitanje. Započnite novi razgovor da biste slali poruke.';
+
+  @override
+  String get chatWaitingForReadd =>
+      'Ponovo ste dodati u ovaj razgovor, ali ovaj uređaj još nije u njegovoj grupi za šifrovanje. Ne može ovde da čita ni da šalje nove poruke dok ga ne doda aplikacija drugog člana. To se dešava samo od sebe čim neko od njih bude na mreži.';
 
   @override
   String get chatNoPeerCheckFailed =>

@@ -98,6 +98,47 @@ void main() {
       expect(all.map((pause) => pause.conversationId), ['conv_a']);
     });
 
+    test('a new pause can resume below what was applied since', () async {
+      final db = await _db();
+      await _seed(db);
+      await _apply(db, 'conv_a', 11, counter: 1, cursor: 10);
+      await _apply(db, 'conv_b', 12, counter: 2, cursor: 11);
+      expect(await db.lastAppliedMlsEvent('conv_a'), 11);
+      expect(await db.lastAppliedMlsEvent('conv_b'), 12);
+      expect(await db.lastAppliedMlsEvent('conv_c'), 0);
+      // Only whole event numbers count.
+      expect(await db.hasAppliedSyncEvent(11), isTrue);
+      expect(await db.hasAppliedSyncEvent(1), isFalse);
+      expect(await db.hasAppliedSyncEvent(111), isFalse);
+
+      final pause = await db.writeConversationPause(
+        conversationId: 'conv_a',
+        failedEventId: 20,
+        kind: SyncFailureKind.mlsState,
+        resumeAfter: 11,
+      );
+      expect(pause.resumeAfter, 11);
+      expect(pause.catchesUp, isTrue);
+      // A second failure is the user's to decide, from the same place.
+      final again = await db.writeConversationPause(
+        conversationId: 'conv_a',
+        failedEventId: 20,
+        kind: SyncFailureKind.mlsState,
+        resumeAfter: 5,
+      );
+      expect(again.resumeAfter, 11);
+      expect(again.catchesUp, isFalse);
+      // A start that is no earlier than the failure means nothing.
+      final late = await db.writeConversationPause(
+        conversationId: 'conv_b',
+        failedEventId: 20,
+        kind: SyncFailureKind.mlsState,
+        resumeAfter: 20,
+      );
+      expect(late.resumeAfter, 19);
+      expect(late.catchesUp, isFalse);
+    });
+
     test('skipping needs the pause and moves only the cursor', () async {
       final db = await _db();
       await _seed(db);
@@ -444,6 +485,18 @@ void main() {
       );
       expect(await store.loadSyncCursor(), 11);
       expect(await store.hasProcessedMlsMessage('mls:11:m11'), isFalse);
+      expect(await store.lastAppliedMlsEvent('conv_a'), 4);
+      expect(await store.lastAppliedMlsEvent('conv_b'), 0);
+      expect(await store.hasAppliedSyncEvent(4), isTrue);
+      expect(await store.hasAppliedSyncEvent(11), isFalse);
+      final earlier = await store.pauseConversation(
+        conversationId: 'conv_c',
+        failedEventId: 9,
+        kind: SyncFailureKind.mlsState,
+        resumeAfter: 4,
+      );
+      expect(earlier.resumeAfter, 4);
+      expect(earlier.catchesUp, isTrue);
     });
 
     test('a replay commit of a sync event leaves the cursor alone', () async {

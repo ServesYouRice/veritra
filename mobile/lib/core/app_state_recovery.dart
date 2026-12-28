@@ -1105,6 +1105,52 @@ extension AccountRecoveryActions on AppState {
     });
   }
 
+  /// Whether this device was in the encrypted group of [conversationId], is
+  /// not in it now, and so waits for another member's device to add it:
+  /// the user left on this device or the group removed it, and the account
+  /// was added again. Nothing can be read or sent here until then. A
+  /// conversation nobody has set up yet does not count.
+  bool waitingToBeAddedAgain(String conversationId) =>
+      _waitingForReadd.contains(conversationId);
+
+  /// Reads [waitingToBeAddedAgain] for [changed], or for every conversation
+  /// newly in the list. Kept in memory: it follows from the group and the
+  /// processed markers, so a restart finds it again.
+  Future<void> _refreshWaitingForReadd([String? changed]) async {
+    final mls = _mlsCrypto;
+    final owner = session;
+    final generation = _sessionGeneration;
+    if (mls == null || owner == null) return;
+    var redraw = false;
+    if (changed == null) {
+      final listed = {for (final item in conversations) item.id};
+      _readdChecked.retainAll(listed);
+      final before = _waitingForReadd.length;
+      _waitingForReadd.retainAll(listed);
+      redraw = _waitingForReadd.length != before;
+    }
+    final ids = changed != null
+        ? <String>[changed]
+        : [
+            for (final item in conversations)
+              if (!_readdChecked.contains(item.id)) item.id,
+          ];
+    for (final id in ids) {
+      final bool waiting;
+      try {
+        waiting = await mls.groupEpoch(id) == null &&
+            await localStore.lastAppliedMlsEvent(id) > 0;
+      } catch (_) {
+        continue; // Read again with the next list.
+      }
+      if (_disposed || !_refreshOwned(owner, generation)) return;
+      _readdChecked.add(id);
+      redraw |=
+          waiting ? _waitingForReadd.add(id) : _waitingForReadd.remove(id);
+    }
+    if (redraw) notifyListeners();
+  }
+
   /// The send guard, read again now and closed when unsure: why nothing
   /// may be sent to [conversationId], or null. Until the recovered-device
   /// mark is read, sends wait for it; a member list not loaded refuses

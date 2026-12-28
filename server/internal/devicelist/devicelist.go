@@ -222,13 +222,14 @@ func (r *reader) id() string {
 
 // Parse reads exactly one statement. It refuses a statement over
 // MaxStatementBytes, a wrong magic or format, a trailing byte, a count of 0
-// (except in change 8, which must have it) or above MaxEntries, entries that are not strictly ascending by device id bytes,
-// a repeated signing key, a recovery or owner key that is not a canonical, valid,
-// non-small-order Ed25519 point (a key the clients' strict verifier would
-// refuse), a key kind other than 0, 1 or 2, a version 0, a genesis
-// (change 1 or 6) that is not version 1 or a version 1 that is not a genesis,
-// a prev_hash that is not all zero on version 1, and a signer that does not fit
-// its kind. Whether the chain rules hold is CheckStep's business.
+// (except in change 8, which must have it) or above MaxEntries, entries that
+// are not strictly ascending by device id bytes, a repeated signing key, a
+// recovery or owner key that is not a canonical, valid, non-small-order
+// Ed25519 point (a key the clients' strict verifier would refuse), a list key
+// kind other than 0 (none), 1 (recovery key) or 3 (owner key), a version 0, a
+// genesis (change 1 or 6) that is not version 1 or a version 1 that is not a
+// genesis, a prev_hash that is not all zero on version 1, and a signer that
+// does not fit its kind. Whether the chain rules hold is CheckStep's business.
 func Parse(statement []byte) (Statement, error) {
 	if len(statement) == 0 || len(statement) > MaxStatementBytes {
 		return Statement{}, ErrMalformed

@@ -1126,6 +1126,11 @@ class AppState extends ChangeNotifier
   // The last loaded member list said no other account: kept while a
   // membership event drops the list until it is read again.
   final Set<String> _lastKnownNoPeer = <String>{};
+
+  // See [AccountRecoveryActions.waitingToBeAddedAgain]: the conversations it holds
+  // for, and those already read since they were last listed.
+  final Set<String> _waitingForReadd = <String>{};
+  final Set<String> _readdChecked = <String>{};
   Timer? _recoveryPollTimer;
 
   /// K1 automatic backups (app_state_k1_backup.dart): this device's state,
@@ -1403,6 +1408,15 @@ class AppState extends ChangeNotifier
   final Map<String, PausedMlsUpdate> _failedMlsConversations =
       <String, PausedMlsUpdate>{};
   final Map<String, DateTime> _mlsPendingSeen = <String, DateTime>{};
+
+  /// When this device first saw each pending revocation it left to its
+  /// coordinator. The server opens one to every group device after a while,
+  /// so a pass has to run then.
+  final Map<String, DateTime> _revocationSeen = <String, DateTime>{};
+
+  /// Accounts whose device a background pass saw revoked; the foreground
+  /// reads their device lists ([_refreshRevokedLists]).
+  final Set<String> _revokedListsDue = <String>{};
 
   /// Additions this device left waiting when it committed the removals of
   /// the same change, by conversation: they keep the time they were seen.
@@ -2973,6 +2987,8 @@ class AppState extends ChangeNotifier
       await _refreshGroupless(conversations.map((item) => item.id));
       if (!_refreshOwned(current, generation)) return;
     }
+    await _refreshWaitingForReadd();
+    if (!_refreshOwned(current, generation)) return;
     if (persist) await _persistSnapshot();
     if (!_refreshOwned(current, generation)) return;
     if (notify) {
@@ -4132,6 +4148,10 @@ class AppState extends ChangeNotifier
           current,
           (ids) => ids.difference(<String>{conversationId}),
         );
+        // Listed again already: the account was added back meanwhile.
+        if (conversations.any((item) => item.id == conversationId)) {
+          await _refreshWaitingForReadd(conversationId);
+        }
         // The group is gone, and the server sends nothing more for it: a
         // pause of the conversation (C1 P1) has nothing left to hold.
         await _dropConversationPause(conversationId);
@@ -4223,6 +4243,24 @@ class AppState extends ChangeNotifier
       // Only a list that was read counts as loaded.
       blocksLoaded = true;
     });
+  }
+
+  /// How long a failed read of the block list waits before a catch-up reads
+  /// it again.
+  static const _blocksRetryInterval = Duration(seconds: 30);
+  DateTime? _blocksRetryAt;
+
+  /// Reads the block list again while this session has not read it yet: the
+  /// read at the start may have failed. While it fails, the retry wake
+  /// ([_mlsRetryDeadlines]) makes a pass try again.
+  Future<void> _retryBlocks() async {
+    if (blocksLoaded) return;
+    final now = DateTime.now().toUtc();
+    final due = _blocksRetryAt;
+    if (due != null && now.isBefore(due)) return;
+    _blocksRetryAt = now.add(_blocksRetryInterval);
+    if (!isBusy(Ops.blocks)) await refreshBlocks();
+    if (!blocksLoaded) _armMlsRetryWake();
   }
 
   Future<bool> blockAccount(String accountId) {
@@ -7596,6 +7634,12 @@ class AppState extends ChangeNotifier
       }
     }
     if (!_refreshOwned(current, generation)) return;
+    if (_revokedListsDue.isNotEmpty) {
+      final due = _revokedListsDue.toSet();
+      _revokedListsDue.clear();
+      await _refreshRevokedLists(due);
+      if (!_refreshOwned(current, generation)) return;
+    }
     if (_replenishAfterWake) {
       _replenishAfterWake = false;
       await _replenishKeyPackage();
@@ -7615,6 +7659,14 @@ class AppState extends ChangeNotifier
     }
     if (type == 'device_list.updated') {
       _noteDeviceListUpdated();
+      return;
+    }
+    if (type == 'mls.revocation.pending') {
+      if (_revokedAccountOf(event) case final account?) {
+        // Read by the foreground; the next decision reads it in any case.
+        _deviceListPins?.invalidate(account);
+        _revokedListsDue.add(account);
+      }
       return;
     }
     if (type.startsWith('device.') ||
@@ -7882,7 +7934,7 @@ class AppState extends ChangeNotifier
       if (wake == null) {
         await _dropLeftConversations(current, ownerGeneration);
         if (!mayRun() || !_syncOwnerActive(current, ownerGeneration)) return;
-        _queueDueHeldPauses();
+        _queueDuePauses();
         await _replayRequestedPauses(current, client, ownerGeneration);
         if (!mayRun() || !_syncOwnerActive(current, ownerGeneration)) return;
       }
@@ -8108,6 +8160,11 @@ class AppState extends ChangeNotifier
         }
         if (events.length < pageSize) break;
       }
+      if (wake == null) {
+        _queueDuePauses();
+        await _replayRequestedPauses(current, client, ownerGeneration);
+        if (!mayRun() || !_syncOwnerActive(current, ownerGeneration)) return;
+      }
       // Every event up to the end of the stream is applied.
       if (fetchAfterRead > _removalFetchedAfterRead) {
         _removalFetchedAfterRead = fetchAfterRead;
@@ -8144,6 +8201,8 @@ class AppState extends ChangeNotifier
           }
           if (!_syncOwnerActive(current, ownerGeneration)) return;
         }
+        await _retryBlocks();
+        if (!_syncOwnerActive(current, ownerGeneration)) return;
         // L1: a restored server may hold an older list of this account.
         await _tendOwnDeviceList();
         if (!_syncOwnerActive(current, ownerGeneration)) return;
@@ -8431,7 +8490,16 @@ class AppState extends ChangeNotifier
     }
     final ConversationPause pause;
     try {
+      // Commits this device was not sent while its account was out of the
+      // conversation lie below the cursor; the server serves them once the
+      // account is back. The replay starts where the group stands, so they
+      // are applied first. Each is still checked by the group itself.
+      final applied = failure.kind == SyncFailureKind.mlsState &&
+              served.type == 'mls.message.created'
+          ? await localStore.lastAppliedMlsEvent(conversationId)
+          : 0;
       pause = await localStore.pauseConversation(
+        resumeAfter: applied > 0 ? applied : null,
         conversationId: conversationId,
         failedEventId: eventId,
         kind: failure.kind,
@@ -8529,13 +8597,16 @@ class AppState extends ChangeNotifier
     await _catchUpSyncEvents();
   }
 
-  /// Queues every held C4 commit whose backoff has run out for replay in
-  /// this pass ([ConversationPause.heldRetryDue]). Other pauses replay only
-  /// on an explicit retry.
-  void _queueDueHeldPauses() {
+  /// Queues for replay in this pass every held C4 commit whose backoff has
+  /// run out ([ConversationPause.heldRetryDue]) and every new pause that may
+  /// only lack withheld commits ([ConversationPause.catchesUp]). Other pauses
+  /// replay only on an explicit retry.
+  void _queueDuePauses() {
     final now = DateTime.now().toUtc();
     for (final pause in conversationPauses.values) {
-      if (pause.heldRetryDue(now)) {
+      if (pause.heldRetryDue(now) ||
+          (pause.catchesUp &&
+              conversations.any((c) => c.id == pause.conversationId))) {
         _pauseReplayRequests.add(pause.conversationId);
       }
     }
@@ -8656,8 +8727,10 @@ class AppState extends ChangeNotifier
           final unknownCrypto = !isCrypto &&
               !_knownProjectionEvent(event.type) &&
               _failsClosedEvent(event.type);
-          if (!isCrypto && !unknownCrypto) {
-            // A projection event: the global stream already handled it.
+          if ((!isCrypto && !unknownCrypto) ||
+              await localStore.hasAppliedSyncEvent(event.id)) {
+            // A projection event, or one from before the failure that this
+            // device processed: the global stream already handled it.
             after = event.id;
             continue;
           }
@@ -9026,6 +9099,7 @@ class AppState extends ChangeNotifier
     var devices = false;
     var recoveryStatus = false;
     var conversationList = false;
+    final revokedAccounts = <String>{};
     var selectedMessages = false;
     final receipts = <String>{};
     final moves = <_ChannelMove>[];
@@ -9094,8 +9168,11 @@ class AppState extends ChangeNotifier
         _noteDeviceListUpdated();
       } else if (type.startsWith('account.')) {
         if (_noteAccountSyncEvent(event)) recoveryStatus = true;
-      } else if (type != 'mls.revocation.pending' &&
-          type != 'mls.revocation.completed' &&
+      } else if (type == 'mls.revocation.pending') {
+        if (_revokedAccountOf(event) case final account?) {
+          revokedAccounts.add(account);
+        }
+      } else if (type != 'mls.revocation.completed' &&
           _failsClosedEvent(type)) {
         throw SyncEventFailure(
           SyncFailureKind.unsupportedEvent,
@@ -9105,6 +9182,7 @@ class AppState extends ChangeNotifier
       }
     }
     if (devices) await _refreshDevices();
+    await _refreshRevokedLists(revokedAccounts);
     if (recoveryStatus) await refreshRecoveryKeyStatus();
     if (conversationList) {
       await _refreshConversations(notify: false, persist: false);
@@ -9858,8 +9936,12 @@ class AppState extends ChangeNotifier
             ),
           );
         }
+        if (message.kind == 'commit') {
+          await _refreshWaitingForReadd(message.conversationId);
+        }
         if (message.kind == 'welcome' &&
             message.recipientDeviceId == current.deviceId) {
+          await _refreshWaitingForReadd(message.conversationId);
           // The leaf key came from a key package published earlier: update
           // it soon. Only noted here; staging waits for a foreground pass.
           await _noteSelfUpdate(
@@ -10372,6 +10454,8 @@ class AppState extends ChangeNotifier
     _grouplessConversations.clear();
     _grouplessChecked.clear();
     _lastKnownNoPeer.clear();
+    _waitingForReadd.clear();
+    _readdChecked.clear();
     messagesByConversation = <String, List<ReceivedMessageEnvelope>>{};
     _history.clear();
     _previewMemo.clear();
@@ -10399,6 +10483,8 @@ class AppState extends ChangeNotifier
     _c7ImportBackoff.clear();
     _failedMlsConversations.clear();
     _mlsPendingSeen.clear();
+    _revocationSeen.clear();
+    _revokedListsDue.clear();
     _mlsAddsLeft.clear();
     _l1Joins.clear();
     _l1Holds.clear();
@@ -10426,6 +10512,7 @@ class AppState extends ChangeNotifier
     blockedAccounts = <BlockedAccount>[];
     blocksLoaded = false;
     _blockedIds = null;
+    _blocksRetryAt = null;
     _mutes.clear();
     _muteTimer?.cancel();
     _muteTimer = null;
@@ -11629,6 +11716,13 @@ class AppState extends ChangeNotifier
         if (due.isAfter(now)) yield due;
       }
     }
+    if (_blocksRetryAt case final due? when !blocksLoaded && due.isAfter(now)) {
+      yield due;
+    }
+    for (final firstSeen in _revocationSeen.values) {
+      final due = firstSeen.add(_reconcileWait + _reconcileFallbackMargin);
+      if (due.isAfter(now)) yield due;
+    }
   }
 
   void _consumeMlsRetryDeadlines(DateTime now) {
@@ -12426,6 +12520,18 @@ class AppState extends ChangeNotifier
             .where((revocation) => revocation.state == 'pending')
             .map((revocation) => revocation.conversationId),
       );
+    final now = DateTime.now().toUtc();
+    final waiting = <String>{
+      for (final item in revocations)
+        if (item.state == 'pending' &&
+            item.coordinatorDeviceId != current.deviceId)
+          '${item.conversationId}\u0000${item.revokedDeviceId}',
+    };
+    _revocationSeen.removeWhere((key, _) => !waiting.contains(key));
+    for (final key in waiting) {
+      _revocationSeen.putIfAbsent(key, () => now);
+    }
+    _armMlsRetryWake();
     for (final revocation in revocations) {
       if (!_syncOwnerActive(current, ownerGeneration)) return;
       // Each revocation is handled on its own: one that cannot be committed
@@ -12733,7 +12839,7 @@ class AppState extends ChangeNotifier
         conversations.where((c) => c.id == conversationId).firstOrNull;
     if (conversation == null || !conversation.isDm) return conversation != null;
     final peer = conversation.peerAccountId;
-    return blocksLoaded && peer != null && !isBlocked(peer);
+    return blocksKnown && peer != null && !isBlocked(peer);
   }
 
   /// Sends what the MLS outbox holds and waits for it, including a pass

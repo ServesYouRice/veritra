@@ -115,6 +115,22 @@ class _DbStore extends MemoryLocalStore {
       db.replaceConflictedDeviceListPin(pin, conflictedHead);
 }
 
+/// Notes every retirement the pins ask the store to write.
+class _RetireWatch extends MemoryLocalStore {
+  _RetireWatch(this.asked, this._inner);
+  final List<DeviceListPin> asked;
+  final LocalStore _inner;
+
+  @override
+  Future<DeviceListPin?> loadDeviceListPin(String accountId) =>
+      _inner.loadDeviceListPin(accountId);
+  @override
+  Future<bool> retireDeviceListPin(DeviceListPin pin) async {
+    asked.add(pin);
+    return true;
+  }
+}
+
 void main() {
   final skip = nativeCryptoSkip();
   final vector = jsonDecode(
@@ -360,6 +376,49 @@ void main() {
         expect(plan.newDevices, 0);
         await pins.commitServedBranch(plan);
         await expectFinal();
+      });
+
+      test('a pin of another list identity never adopts a retirement',
+          () async {
+        // The same account, pinned under another genesis: the server's
+        // retired list is not that list, and the store is not even asked.
+        final asked = <DeviceListPin>[];
+        final first = MemoryLocalStore();
+        DeviceListPins over(LocalStore on) => DeviceListPins(
+              store: on,
+              source: server,
+              verifier: _Verifier(bindings),
+              clock: () => now,
+            );
+        server.chain = [genesis, add];
+        await over(first).refresh(account);
+        final live = (await first.loadDeviceListPin(account))!;
+        server.chain = [genesis, retireEarly];
+        // Above what the server serves, and beside it.
+        for (final version in [3, 2]) {
+          final own = MemoryLocalStore();
+          final strange = DeviceListPin(
+            accountId: account,
+            version: version,
+            listHash: live.listHash,
+            listId: Uint8List(32),
+            headStatement: add,
+            conflict: false,
+            checkedAt: 1,
+            keys: live.keys,
+          );
+          expect(
+            await own.saveDeviceListPin(strange, expectedVersion: null),
+            isTrue,
+          );
+          later();
+          final status = await over(_RetireWatch(asked, own)).refresh(account);
+          expect(status.fresh, isFalse);
+          expect(asked, isEmpty);
+          final kept = (await own.loadDeviceListPin(account))!;
+          expect(kept.retired, isFalse);
+          expect(kept.headStatement, add);
+        }
       });
 
       test('a retirement of another list identity changes nothing', () async {

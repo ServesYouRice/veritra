@@ -2623,6 +2623,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'No one else in this conversation can add this device back, so its history is read-only here. Start a new conversation to send messages.';
 
   @override
+  String get chatWaitingForReadd =>
+      'You were added to this conversation again, but this device is not in its encryption group yet. It cannot read or send new messages here until another member\'s app adds it. That happens by itself once one of them is online.';
+
+  @override
   String get chatNoPeerCheckFailed =>
       'Can\'t check this conversation\'s members right now. Try again in a moment.';
 

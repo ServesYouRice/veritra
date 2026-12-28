@@ -68,6 +68,11 @@ to sign. Migration 0100 widens the stored `change` value and is a contract step.
 - A client that was never shown the retirement does not know of it. As with
   every device-list change, a dishonest server can hold it back. It cannot
   take it back once a client has seen it.
+- Only the bot's own account is told of a new list version. The apps of the
+  other members read the bot's list when the revocation of its device
+  arrives, before they apply the commit that removes it. An app that shares
+  no chat with the bot reads it the next time it needs the list. A read that
+  fails is repeated before the next decision that needs the list.
 - A bot enrolled without an owner key (before this change, or by another
   tool) cannot be retired. Enrol a new one.
 - Whoever holds the owner secret can end the bot, and nothing else: the key

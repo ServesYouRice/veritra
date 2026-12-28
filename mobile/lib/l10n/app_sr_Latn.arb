@@ -699,6 +699,7 @@
   "chatSyncHeldNotice": "Poruke u ovom razgovoru čekaju: promena članstva ili uloge traži potvrdu koju ovaj uređaj još nema. Ponovo se proverava automatski. Nijedna poruka nije preskočena, a ostali razgovori i dalje rade.",
   "chatRemovalHoldNotice": "Vaša poruka čeka da se završi ažuriranje šifrovanja posle uklanjanja člana, a zatim se šalje.",
   "chatNoPeerReadOnly": "Niko drugi u ovom razgovoru ne može ponovo da doda ovaj uređaj, pa je istorija ovde samo za čitanje. Započnite novi razgovor da biste slali poruke.",
+  "chatWaitingForReadd": "Ponovo ste dodati u ovaj razgovor, ali ovaj uređaj još nije u njegovoj grupi za šifrovanje. Ne može ovde da čita ni da šalje nove poruke dok ga ne doda aplikacija drugog člana. To se dešava samo od sebe čim neko od njih bude na mreži.",
   "chatNoPeerCheckFailed": "Članovi ovog razgovora trenutno ne mogu da se provere. Pokušajte ponovo za trenutak.",
   "chatAttachment": "Prilog",
   "chatAttachmentOne": "Prilog: {name}",

@@ -75,6 +75,7 @@ extension ConversationPauseSql on EncryptedLocalDatabase {
     required SyncFailureKind kind,
     String? failedEventType,
     String? failedRef,
+    int? resumeAfter,
     String? leaseKey,
     void Function()? checkCanCommit,
   }) =>
@@ -102,7 +103,7 @@ extension ConversationPauseSql on EncryptedLocalDatabase {
             'kind, recorded_at, generation) VALUES (?, ?, ?, ?, ?, ?, ?, 1)',
             [
               conversationId,
-              failedEventId - 1,
+              pauseResumeAfter(failedEventId, resumeAfter),
               failedEventId,
               failedEventType,
               failedRef,
@@ -132,6 +133,31 @@ extension ConversationPauseSql on EncryptedLocalDatabase {
         checkCanCommit?.call();
         return (await _pauseRow(conversationId))!;
       });
+
+  /// See [LocalStore.lastAppliedMlsEvent]. Markers are
+  /// `<kind>:<sync event id>:<id>`, so both reads are ranges of the key.
+  Future<int> lastAppliedMlsEvent(String conversationId) async {
+    final row = await customSelect(
+      'SELECT COALESCE(MAX(cursor), 0) AS last FROM local_mls_transitions '
+      "WHERE message_id >= 'mls:' AND message_id < 'mls;' "
+      'AND conversation_id = ?',
+      variables: <Variable<Object>>[Variable<String>(conversationId)],
+    ).getSingle();
+    return row.read<int>('last');
+  }
+
+  /// See [LocalStore.hasAppliedSyncEvent].
+  Future<bool> hasAppliedSyncEvent(int eventId) async {
+    final ranges = [
+      for (final kind in syncEventMarkerKinds)
+        "(message_id >= '$kind:$eventId:' AND message_id < '$kind:$eventId;')",
+    ].join(' OR ');
+    final row = await customSelect(
+      'SELECT 1 FROM local_mls_transitions '
+      "WHERE message_id = 'sync:$eventId' OR $ranges LIMIT 1",
+    ).getSingleOrNull();
+    return row != null;
+  }
 
   /// Moves the global cursor past [eventId], an event of a paused
   /// conversation, without applying it: no processed marker, no state, no

@@ -31,6 +31,10 @@ class _AppDeviceListSource implements DeviceListSource {
 /// (409 `device_list_conflict`) before the action is reported as failed.
 const int _deviceListSignAttempts = 3;
 
+/// The most device lists read at once after revocations; the rest are read
+/// before the next decision that needs them.
+const int _maxRevokedListReads = 20;
+
 /// The change-4 statement a K0-R completion signed and has not yet seen the
 /// server take (JSON: account, device, base64 statement). Public bytes.
 const String _recoveryStatementSetting = 'l1.recovery_list_statement';
@@ -1151,6 +1155,36 @@ extension AppStateDeviceList on AppState {
 
   /// Handles `device_list.updated` (own devices only): the own pin is
   /// refreshed and groups are judged again at their next use.
+  /// The other account whose device [event] (`mls.revocation.pending`) says
+  /// was revoked, or null.
+  String? _revokedAccountOf(SyncEvent event) {
+    final payload = event.payload;
+    final account = payload is Map ? payload['account_id'] : null;
+    return account is String &&
+            account.isNotEmpty &&
+            account != session?.accountId
+        ? account
+        : null;
+  }
+
+  /// Reads the device lists of [accounts], each of which just had a device
+  /// revoked. Only an account's own devices are told of a new list version,
+  /// so this is how the others learn it, a bot's retirement included, and
+  /// before the commit that removes the leaf is applied. Best effort: a list
+  /// that is not read now is read before the next decision that needs it.
+  Future<void> _refreshRevokedLists(Set<String> accounts) async {
+    final pins = _deviceListPins;
+    if (pins == null || accounts.isEmpty) return;
+    accounts.forEach(pins.invalidate);
+    for (final account in accounts.take(_maxRevokedListReads)) {
+      try {
+        await pins.refresh(account, force: true).timeout(_l1RecheckTimeout);
+      } on Object {
+        // Read again before the next decision.
+      }
+    }
+  }
+
   void _noteDeviceListUpdated() {
     final current = session;
     if (current == null) return;

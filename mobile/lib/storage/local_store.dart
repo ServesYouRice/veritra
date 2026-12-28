@@ -909,7 +909,8 @@ abstract class LocalStore {
   Future<ConversationPause?> loadConversationPause(String conversationId);
 
   /// Records the failure of [conversationId] at [failedEventId]. A new pause
-  /// resumes after the event just below it. Throws
+  /// resumes after the event just below it, or after [resumeAfter] when that
+  /// is lower. Throws
   /// [ConversationPauseLimitReached] when [maxConversationPauses] are held.
   Future<ConversationPause> pauseConversation({
     required String conversationId,
@@ -917,6 +918,7 @@ abstract class LocalStore {
     required SyncFailureKind kind,
     String? failedEventType,
     String? failedRef,
+    int? resumeAfter,
     void Function()? checkCanCommit,
   });
 
@@ -982,6 +984,13 @@ abstract class LocalStore {
   Future<void> acquireSyncLease(LocalSyncLease lease);
   Future<void> releaseSyncLease(LocalSyncLease lease);
   Future<bool> hasProcessedMlsMessage(String messageId);
+
+  /// The sync event of the last MLS control message this device processed in
+  /// [conversationId], or 0. Any later one it has not seen was withheld.
+  Future<int> lastAppliedMlsEvent(String conversationId);
+
+  /// Whether sync event [eventId] was processed on this device.
+  Future<bool> hasAppliedSyncEvent(int eventId);
 
   /// Whether the MLS control message with server ID [mlsMessageId] has been
   /// applied, whatever sync event carried it.
@@ -1279,7 +1288,9 @@ class MemoryLocalStore implements LocalStore {
   /// [_cryptoState] is.
   final Map<String, StoredCryptoRecord> _cryptoRecords =
       <String, StoredCryptoRecord>{};
-  final Set<String> _processedMlsMessages = <String>{};
+
+  /// Processed markers and the conversation of each.
+  final Map<String, String> _processedMlsMessages = <String, String>{};
   final Map<String, PendingMlsMessage> _mlsOutbox =
       <String, PendingMlsMessage>{};
   final Map<String, List<int>> _peerVerifications = <String, List<int>>{};
@@ -1407,6 +1418,7 @@ class MemoryLocalStore implements LocalStore {
     required SyncFailureKind kind,
     String? failedEventType,
     String? failedRef,
+    int? resumeAfter,
     void Function()? checkCanCommit,
   }) async {
     checkCanCommit?.call();
@@ -1425,7 +1437,7 @@ class MemoryLocalStore implements LocalStore {
       }
       next = ConversationPause(
         conversationId: conversationId,
-        resumeAfter: failedEventId - 1,
+        resumeAfter: pauseResumeAfter(failedEventId, resumeAfter),
         failedEventId: failedEventId,
         failedEventType: failedEventType,
         failedRef: failedRef,
@@ -1724,7 +1736,7 @@ class MemoryLocalStore implements LocalStore {
   @override
   Future<void> commitMlsTransition(MlsStateTransition transition) async {
     transition.checkCanCommit?.call();
-    if (_processedMlsMessages.contains(transition.messageId)) {
+    if (_processedMlsMessages.containsKey(transition.messageId)) {
       throw StateError('MLS message was already processed');
     }
     // An event behind the global cursor is a replay of a paused
@@ -1818,7 +1830,7 @@ class MemoryLocalStore implements LocalStore {
     _applyApprovalLeaves(transition.approvalLeaves);
     _applyGovernanceObservation(transition.governanceObservation);
     _setCryptoState(transition.state);
-    _processedMlsMessages.add(transition.messageId);
+    _processedMlsMessages[transition.messageId] = transition.conversationId;
     final resolved = transition.resolvedMlsOutboxKey;
     if (resolved != null) _mlsOutbox.remove(resolved);
     if (replay) {
@@ -2402,7 +2414,7 @@ class MemoryLocalStore implements LocalStore {
   @override
   Future<void> commitSyncEvent(SyncEventCommit commit) async {
     commit.checkCanCommit?.call();
-    if (_processedMlsMessages.contains(commit.eventKey)) return;
+    if (_processedMlsMessages.containsKey(commit.eventKey)) return;
     if (commit.expectedCursor != _syncCursor) {
       throw StateError('stale sync event commit');
     }
@@ -2476,7 +2488,7 @@ class MemoryLocalStore implements LocalStore {
     _historyNamespace = nextNamespace;
     _applyC7Settings(commit.c7Settings);
     if (settledOwnPost != null) _sealedOwnPosts.remove(settledOwnPost);
-    _processedMlsMessages.add(commit.eventKey);
+    _processedMlsMessages[commit.eventKey] = commit.conversationId;
     if (replay) {
       _pauses[commit.conversationId] = replayed!.copyWith(
         resumeAfter: commit.cursor,
@@ -2493,11 +2505,27 @@ class MemoryLocalStore implements LocalStore {
 
   @override
   Future<bool> hasProcessedMlsMessage(String messageId) async =>
-      _processedMlsMessages.contains(messageId);
+      _processedMlsMessages.containsKey(messageId);
+
+  @override
+  Future<int> lastAppliedMlsEvent(String conversationId) async => [
+        0,
+        for (final entry in _processedMlsMessages.entries)
+          if (entry.value == conversationId && entry.key.startsWith('mls:'))
+            int.parse(entry.key.split(':')[1]),
+      ].reduce(max);
+
+  @override
+  Future<bool> hasAppliedSyncEvent(int eventId) async =>
+      _processedMlsMessages.keys.any(
+        (key) =>
+            key == 'sync:$eventId' ||
+            syncEventMarkerKinds.any((k) => key.startsWith('$k:$eventId:')),
+      );
 
   @override
   Future<bool> hasAppliedMlsControlMessage(String mlsMessageId) async =>
-      _processedMlsMessages.any(
+      _processedMlsMessages.keys.any(
         (marker) =>
             marker.startsWith('mls:') && marker.endsWith(':$mlsMessageId'),
       );
@@ -4041,6 +4069,7 @@ class SecureLocalStore implements LocalStore {
     required SyncFailureKind kind,
     String? failedEventType,
     String? failedRef,
+    int? resumeAfter,
     void Function()? checkCanCommit,
   }) async =>
       (await _database()).writeConversationPause(
@@ -4049,6 +4078,7 @@ class SecureLocalStore implements LocalStore {
         kind: kind,
         failedEventType: failedEventType,
         failedRef: failedRef,
+        resumeAfter: resumeAfter,
         leaseKey: _syncLeaseKey,
         checkCanCommit: checkCanCommit,
       );
@@ -4639,6 +4669,14 @@ class SecureLocalStore implements LocalStore {
       c7Settings: commit.c7Settings,
     );
   }
+
+  @override
+  Future<int> lastAppliedMlsEvent(String conversationId) async =>
+      (await _database()).lastAppliedMlsEvent(conversationId);
+
+  @override
+  Future<bool> hasAppliedSyncEvent(int eventId) async =>
+      (await _database()).hasAppliedSyncEvent(eventId);
 
   @override
   Future<bool> hasProcessedMlsMessage(String messageId) async =>

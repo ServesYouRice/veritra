@@ -407,6 +407,120 @@ void main() {
       },
     );
 
+    // docs/crypto.md, "Rejoining a conversation": the commits made while
+    // this account was out of the chat are behind the cursor, and only the
+    // conversation's own stream has them.
+    for (final restarted in [false, true]) {
+      test(
+        'withheld commits are applied before the event that needs them'
+        '${restarted ? ', after a restart too' : ''}',
+        () async {
+          final api = _ScriptedApi()
+            ..conversationRoute = !restarted
+            ..withheld.addAll(<int>[6, 7])
+            ..events = <SyncEvent>[
+              _mlsEvent(4, 'mls_join'),
+              _envelopeEvent(5, 'msg_before'),
+              _mlsEvent(6, 'mls_update'),
+              _mlsEvent(7, 'mls_removal'),
+              _envelopeEvent(8, 'msg_other', conversationId: 'conv_2'),
+              _mlsEvent(9, 'mls_again'),
+              _envelopeEvent(10, 'msg_after'),
+            ];
+          final store = MemoryLocalStore();
+          if (restarted) {
+            // Stopped between the pause and its replay.
+            await _keepIdentity(store);
+            for (final (id, key) in [
+              (4, 'mls:4:mls_join'),
+              (5, 'application:5:msg_before'),
+              (8, 'application:8:msg_other'),
+            ]) {
+              await store.commitSyncEvent(
+                SyncEventCommit(
+                  eventKey: key,
+                  conversationId: id == 8 ? 'conv_2' : 'conv_1',
+                  expectedCursor: await store.loadSyncCursor(),
+                  cursor: id,
+                ),
+              );
+            }
+            await store.pauseConversation(
+              conversationId: 'conv_1',
+              failedEventId: 9,
+              kind: SyncFailureKind.mlsState,
+              resumeAfter: await store.lastAppliedMlsEvent('conv_1'),
+            );
+            for (final id in [9, 10]) {
+              await store.skipPausedConversationEvent(
+                conversationId: 'conv_1',
+                eventId: id,
+                expectedCursor: await store.loadSyncCursor(),
+              );
+            }
+            api.conversationRoute = true;
+          }
+          final harness = await _Harness.start(
+            api,
+            store: store,
+            configure: (state) => (state.cryptoService as _FakeMlsCrypto)
+              ..needs['mls_again'] = 'mls_removal'
+              ..needs['mls_removal'] = 'mls_update',
+          );
+          await harness.waitFor(
+            () async =>
+                await store.hasProcessedMlsMessage('application:10:msg_after'),
+          );
+          await harness.waitFor(
+            () => !harness.state.conversationSyncPaused('conv_1'),
+          );
+          // Nobody asked for the retry, and nothing is applied twice.
+          expect(harness.crypto.order, <String>[
+            if (!restarted) ...['mls_join', 'msg_before', 'msg_other'],
+            'mls_update',
+            'mls_removal',
+            'mls_again',
+            'msg_after',
+          ]);
+          expect(await store.loadConversationPause('conv_1'), isNull);
+          expect(await store.loadSyncCursor(), 10);
+          harness.dispose();
+        },
+      );
+    }
+
+    test('withheld commits that do not help are tried once', () async {
+      final api = _ScriptedApi()
+        ..conversationRoute = true
+        ..withheld.add(5)
+        ..events = <SyncEvent>[
+          _mlsEvent(4, 'mls_join'),
+          _mlsEvent(5, 'mls_removal'),
+          _mlsEvent(6, 'mls_bad'),
+        ];
+      final store = MemoryLocalStore();
+      final harness = await _Harness.start(
+        api,
+        store: store,
+        configure: (state) =>
+            (state.cryptoService as _FakeMlsCrypto).rejectedMls.add('mls_bad'),
+      );
+      await harness.waitFor(
+        () async =>
+            (await store.loadConversationPause('conv_1'))?.generation == 2,
+      );
+      for (var i = 0; i < 3; i++) {
+        harness.state.handleAppLifecycleState(AppLifecycleState.resumed);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      final pause = (await store.loadConversationPause('conv_1'))!;
+      expect(pause.generation, 2, reason: 'the rest is the user\'s choice');
+      expect(pause.failedEventId, 6);
+      expect(pause.resumeAfter, 5);
+      expect(harness.state.conversationSyncPaused('conv_1'), isTrue);
+      harness.dispose();
+    });
+
     test(
       'a retry that fails again keeps the pause and skips nothing',
       () async {
@@ -1125,6 +1239,10 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
   /// at one conversation's event still stops the device (I33).
   bool conversationRoute = false;
 
+  /// Event ids the account stream leaves out: the server withheld them when
+  /// the cursor passed, and serves them in the conversation stream now.
+  final Set<int> withheld = <int>{};
+
   /// Event ids the conversation stream leaves out.
   final Set<int> hideFromConversationStream = <int>{};
 
@@ -1273,7 +1391,7 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
       throw ApiException(401, '{"error":"unauthorized"}');
     }
     return events
-        .where((event) => event.id > after)
+        .where((event) => event.id > after && !withheld.contains(event.id))
         .take(limit)
         .toList(growable: false);
   }
@@ -1352,6 +1470,9 @@ class _FakeMlsCrypto implements MlsConversationCryptoService {
   final List<int> cursorAtApply = <int>[];
   final Set<String> rejectedMls = <String>{};
 
+  /// MLS messages refused until another one was applied.
+  final Map<String, String> needs = <String, String>{};
+
   /// C4 commits that wait for evidence (held, never refused).
   final Set<String> heldMls = <String>{};
 
@@ -1361,6 +1482,9 @@ class _FakeMlsCrypto implements MlsConversationCryptoService {
   @override
   Future<void> processMlsMessage(MlsMessage message) async {
     if (rejectedMls.contains(message.id)) throw StateError('commit rejected');
+    if (needs[message.id] case final needed? when !order.contains(needed)) {
+      throw StateError('$needed is missing');
+    }
     if (heldMls.contains(message.id)) {
       throw const GovernanceHeldException('removal_unproven');
     }

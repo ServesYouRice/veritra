@@ -320,15 +320,16 @@ func (s *Store) CreateMLSCommitBundle(ctx context.Context, input MLSCommitBundle
 		}
 		// The server cannot read the commit, so a Removed entry is taken only
 		// when the server itself wants the device gone: its account left the
-		// conversation (the pending-change remove set, ListMLSPendingChanges)
-		// or the device was revoked or deleted. Otherwise any group device
+		// conversation, even if it is back (the pending-change remove set,
+		// ListMLSPendingChanges), or the device was revoked or deleted. Otherwise any group device
 		// could evict any other from the roster, which then also locks the
 		// evicted device out of committing and claiming.
 		var removable bool
 		if err := tx.QueryRowContext(ctx, `SELECT
-			NOT EXISTS(SELECT 1 FROM memberships WHERE conversation_id = ? AND account_id = ?)
-			OR NOT EXISTS(SELECT 1 FROM devices WHERE id = ? AND revoked_at IS NULL)`,
-			input.ConversationID, accountID, removed.DeviceID).Scan(&removable); err != nil {
+			EXISTS(SELECT 1 FROM conversation_mls_devices r WHERE r.conversation_id = ?1 AND r.device_id = ?2
+				AND `+mlsLeafDeparted("r")+`)
+			OR NOT EXISTS(SELECT 1 FROM devices WHERE id = ?2 AND revoked_at IS NULL)`,
+			input.ConversationID, removed.DeviceID).Scan(&removable); err != nil {
 			return MLSCommitBundleResult{}, err
 		}
 		if !removable {
@@ -503,7 +504,7 @@ func (s *Store) checkMLSSelfUpdate(ctx context.Context, tx *sql.Tx, conversation
 		OR EXISTS(SELECT 1 FROM conversation_mls_devices r
 			JOIN devices d ON d.id = r.device_id AND d.revoked_at IS NULL
 			WHERE r.conversation_id = ?1 AND r.removed_after_event_id IS NULL
-			AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.conversation_id = r.conversation_id AND m.account_id = r.account_id))`,
+			AND `+mlsLeafDeparted("r")+`)`,
 		conversationID).Scan(&pending); err != nil {
 		return err
 	}
@@ -694,8 +695,10 @@ func (s *Store) MLSGroupEpoch(ctx context.Context, conversationID string) (int64
 
 // ListMLSPendingChanges returns, for groups the requester device belongs
 // to, the member devices that are not in the group yet and the group devices
-// whose account left the conversation. Revoked devices are handled by the
-// revocation flow instead.
+// whose account left the conversation. One whose account is back is listed
+// for removal first and, once that is committed, as an addition: its app may
+// have dropped the group. Revoked devices are handled by the revocation flow
+// instead.
 func (s *Store) ListMLSPendingChanges(ctx context.Context, accountID, deviceID string) ([]MLSPendingChange, error) {
 	changes, _, err := s.ListMLSPendingChangesRead(ctx, accountID, deviceID)
 	return changes, err
@@ -733,7 +736,7 @@ func (s *Store) ListMLSPendingChangesRead(ctx context.Context, accountID, device
 			JOIN memberships requester ON requester.conversation_id = g.conversation_id AND requester.account_id = ?2
 			JOIN conversation_mls_devices r ON r.conversation_id = g.conversation_id AND r.removed_after_event_id IS NULL
 			JOIN devices d ON d.id = r.device_id AND d.revoked_at IS NULL
-			WHERE NOT EXISTS (SELECT 1 FROM memberships m WHERE m.conversation_id = g.conversation_id AND m.account_id = r.account_id)
+			WHERE ` + mlsLeafDeparted("r") + `
 		) WHERE position <= ?3
 		ORDER BY conversation_id, position
 		LIMIT ?4`
@@ -797,14 +800,9 @@ func (s *Store) ListMLSPendingChangesRead(ctx context.Context, accountID, device
 			// tell which, so every list says it may be incomplete.
 			item.Truncated = true
 		}
-		// The coordinator is the lowest live group device of a person: a
-		// service account's device never stages commits (M6), and a group
-		// with no person device left has none (empty).
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(r.device_id), '') FROM conversation_mls_devices r
-			JOIN devices d ON d.id = r.device_id AND d.revoked_at IS NULL
-			JOIN accounts ca ON ca.id = d.account_id AND ca.kind = 'person'
-			JOIN memberships m ON m.conversation_id = r.conversation_id AND m.account_id = r.account_id
-			WHERE r.conversation_id = ? AND r.removed_after_event_id IS NULL`,
+		// The coordinator is the lowest live group device of a person
+		// (mlsGroupCoordinator); a group with none left has none (empty).
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(`+mlsGroupCoordinator("?1")+`, '')`,
 			item.ConversationID).Scan(&item.CoordinatorDeviceID); err != nil {
 			return nil, false, err
 		}
@@ -812,6 +810,27 @@ func (s *Store) ListMLSPendingChangesRead(ctx context.Context, accountID, device
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ConversationID < result[j].ConversationID })
 	return result, overall, nil
+}
+
+// mlsLeafDeparted is true when roster row r (SQL text: a table alias) is a
+// leaf whose account left the conversation since the leaf joined, whether or
+// not it is a member again (migration 0102): the leaf is to be removed, and
+// its app may hold no group any more.
+func mlsLeafDeparted(r string) string {
+	return `(` + r + `.departed_join_event_id IS ` + r + `.joined_after_event_id
+		OR NOT EXISTS (SELECT 1 FROM memberships lm WHERE lm.conversation_id = ` + r + `.conversation_id AND lm.account_id = ` + r + `.account_id))`
+}
+
+// mlsGroupCoordinator is the device expected to commit the pending changes of
+// conversation (SQL text, never a value): the lowest live group device of a
+// person. A service account's device never stages commits (M6), and a
+// departed leaf (mlsLeafDeparted) is leaving itself. NULL without one.
+func mlsGroupCoordinator(conversation string) string {
+	return `(SELECT MIN(gr.device_id) FROM conversation_mls_devices gr
+		JOIN devices gd ON gd.id = gr.device_id AND gd.revoked_at IS NULL
+		JOIN accounts ga ON ga.id = gd.account_id AND ga.kind = 'person'
+		WHERE gr.conversation_id = ` + conversation + ` AND gr.removed_after_event_id IS NULL
+		  AND NOT ` + mlsLeafDeparted("gr") + `)`
 }
 
 // mlsPendingChangeLimit caps the rows read for each kind of change, across

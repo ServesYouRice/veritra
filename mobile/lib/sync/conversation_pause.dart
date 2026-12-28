@@ -75,6 +75,16 @@ class ConversationPause {
   bool heldRetryDue(DateTime now) =>
       held && !now.isBefore(recordedAt.add(heldRetryDelay(generation)));
 
+  /// Whether the replay goes back further than the event that failed, to
+  /// commits the server withheld while this account was out of the
+  /// conversation and serves now (docs/crypto.md, "Rejoining a
+  /// conversation"). Sync then replays it by itself, once: a second failure
+  /// raises [generation] and waits for the user.
+  bool get catchesUp =>
+      kind == SyncFailureKind.mlsState &&
+      generation == 1 &&
+      resumeAfter < failedEventId - 1;
+
   ConversationPause copyWith({
     int? resumeAfter,
     int? failedEventId,
@@ -106,6 +116,22 @@ class ConversationPause {
 /// invented ids: past it, a further failure stops the device as before. The
 /// same holds for a failed event type longer than [maxPausedEventTypeLength].
 const int maxConversationPauses = 1000;
+
+/// Where the replay of a new pause starts: just before the failed event, or
+/// earlier when the caller says that nothing after [resumeAfter] was applied.
+int pauseResumeAfter(int failedEventId, int? resumeAfter) =>
+    resumeAfter != null && resumeAfter >= 0 && resumeAfter < failedEventId
+        ? resumeAfter
+        : failedEventId - 1;
+
+/// The kinds of processed marker that name a sync event as
+/// `<kind>:<sync event id>:<id>`; a projection's is `sync:<sync event id>`.
+const List<String> syncEventMarkerKinds = <String>[
+  'mls',
+  'application',
+  'call',
+  'expired',
+];
 
 /// Thrown when pausing one more conversation would pass
 /// [maxConversationPauses]. The caller stops the whole device instead.

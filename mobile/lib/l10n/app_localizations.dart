@@ -4287,6 +4287,12 @@ abstract class AppLocalizations {
   /// **'No one else in this conversation can add this device back, so its history is read-only here. Start a new conversation to send messages.'**
   String get chatNoPeerReadOnly;
 
+  /// No description provided for @chatWaitingForReadd.
+  ///
+  /// In en, this message translates to:
+  /// **'You were added to this conversation again, but this device is not in its encryption group yet. It cannot read or send new messages here until another member\'s app adds it. That happens by itself once one of them is online.'**
+  String get chatWaitingForReadd;
+
   /// No description provided for @chatNoPeerCheckFailed.
   ///
   /// In en, this message translates to:

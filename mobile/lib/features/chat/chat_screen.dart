@@ -646,6 +646,9 @@ class _ChatScreenState extends State<ChatScreen> {
                     if (readOnly)
                       const _NoPeerReadOnlyNotice()
                     else if (conversation != null &&
+                        widget.state.waitingToBeAddedAgain(conversation.id))
+                      const _WaitingForReaddNotice()
+                    else if (conversation != null &&
                         widget.state.conversationSyncPaused(conversation.id))
                       _SyncPausedNotice(
                         state: widget.state,
@@ -4417,6 +4420,43 @@ class _NoPeerReadOnlyNotice extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// This device is out of the conversation's encrypted group until another
+/// member's device adds it again ([AppState.waitingToBeAddedAgain]).
+class _WaitingForReaddNotice extends StatelessWidget {
+  const _WaitingForReaddNotice();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        key: const ValueKey('waiting-to-be-added-again'),
+        width: double.infinity,
+        color: scheme.surfaceContainerHigh,
+        padding: const EdgeInsets.symmetric(
+          horizontal: BoneSpacing.gutter,
+          vertical: BoneSpacing.sm,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Icon(Icons.schedule,
+                size: 18, color: VeritraStateColors.of(context).warning),
+            const SizedBox(width: BoneSpacing.md),
+            Expanded(
+              child: Text(
+                context.l10n.chatWaitingForReadd,
+                style: TextStyle(color: scheme.onSurface),
+              ),
+            ),
+          ],
         ),
       ),
     );

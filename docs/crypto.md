@@ -327,8 +327,43 @@ device for a conversation whose group it does not hold. It gives up nothing:
 its next state comes from a Welcome, and if a commit after that Welcome were
 withheld, the next one would not apply and the conversation would pause (I33).
 
+**Removed while online.** While the account is out, sync withholds the
+conversation, so the cursor of a connected device passes the removal commit
+before the account is back. The new Welcome then meets the old, active group
+and is refused, as above, and the conversation pauses (C1 P1). The app does
+not drop the group on the Welcome's word. It starts the replay of that pause
+below the last MLS message it applied there, and reads the conversation's own
+stream (`GET /conversations/{id}/sync-events`), which now serves the rest of
+the old window. The old group applies those commits, the removal last, and
+only that ends it; then the Welcome joins and the later events follow. Events
+already applied are skipped by their markers. This happens once by itself; if
+it fails again the pause stays and the user chooses. Neither the server nor a
+member gains by it: each replayed commit is authenticated by the group and
+must fit its epoch, so a false, repeated, missing or reordered one leaves the
+group as it was. If retention pruned the removal commit, the pause stays.
+
+**Added back before the removal was committed.** A leaf whose account left is
+marked departed when the membership ends (migration 0102), and the mark holds
+until the leaf's removal is committed, also when the account is back. The
+pending-change list keeps asking for the removal, and then for the add. A
+departed leaf is never the coordinator of a change, a link notice or a
+revocation, and need not confirm a revocation. A leaf from before the
+migration has no mark; leaving once more sets it.
+
+**A revocation nobody commits.** Three minutes after a revocation was asked
+for, every device in the group may commit it, not only its coordinator, and
+`GET /api/v1/mls/revocations` names the asking device as coordinator. The
+group's epoch check lets one commit land. A departed leaf may too, so a group
+of departed leaves alone is not stuck.
+
+**What the person sees.** A device that was in a group, is not in it now and
+whose account is a member says in the chat that it waits for another member's
+device to add it again. A conversation nobody has set up yet does not say so.
+
 Tests: `crypto/rust/tests/rejoin_after_removal.rs`,
 `server/internal/storage/mls_rejoin_window_test.go`,
+`server/internal/storage/mls_departed_leaf_test.go`,
+`mobile/test/app_state_catch_up_test.dart`,
 `mobile/test/rejoin_live_e2e_test.dart`.
 
 ## Member removal send hold (D68)
@@ -3814,8 +3849,9 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     revocation pending for good. `GET /api/v1/mls/revocations` reports that
     device in `coordinator_device_id` and lists a pending revocation for it
     even when it joined the group later and has nothing to confirm. Only it
-    may submit the revocation commit; the group's epoch check, not the
-    coordinator rule, is what stops two commits from both landing.
+    may submit the revocation commit (since 2026-12-28 for the first three
+    minutes, see "Rejoining a conversation"); the group's epoch check, not
+    the coordinator rule, is what stops two commits from both landing.
   - Deleting an account queues the same per-group revocations as revoking
     each of its devices, so the remaining members commit the removal of its
     leaves. They are still not on the reconcile remove list, because a plain

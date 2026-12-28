@@ -223,3 +223,42 @@ func TestAPrunedPastWindowExpiresTheCursor(t *testing.T) {
 		t.Fatal("a device that read its removal lost nothing")
 	}
 }
+
+// The same for a phone that was online: it read on to the notice that its
+// account is out, which nothing else of the pruned range follows. Both the
+// account's stream and the conversation's say so.
+func TestAPrunedRemovalExpiresACursorAtTheRemovalNotice(t *testing.T) {
+	w := newRejoinWorld(t)
+	out, err := w.store.RemoveConversationMember(w.ctx, w.conversation, w.owner.Account.ID, w.bob.Account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cursor := out.RemovedMemberEventID
+	removal := w.commit("remove", false, true)
+	w.rejoin()
+	added := w.commit("add", true, false)
+	scoped := func(after int64) error {
+		_, err := w.store.ListConversationSyncEvents(w.ctx, w.bob.Account.ID, w.bob.Device.ID, w.conversation, after, 50)
+		return err
+	}
+	// Before pruning the conversation's stream gives an earlier commit back
+	// whatever the account's cursor is.
+	if err := scoped(cursor); err != nil {
+		t.Fatal(err)
+	}
+	pruneSyncEventsThrough(t, w.ctx, w.store, removal.Commit.SyncEventID)
+	if !syncCursorExpiredFor(t, w.ctx, w.store, w.bob, cursor) {
+		t.Fatal("the removal is gone and the account's cursor before it still stands")
+	}
+	if err := scoped(cursor); !errors.Is(err, ErrSyncCursorExpired) {
+		t.Fatalf("the conversation's cursor before the removal: err = %v, want %v", err, ErrSyncCursorExpired)
+	}
+	for _, read := range []int64{removal.Commit.SyncEventID, added.Welcomes[0].SyncEventID} {
+		if syncCursorExpiredFor(t, w.ctx, w.store, w.bob, read) {
+			t.Fatalf("a device that read up to %d lost nothing", read)
+		}
+		if err := scoped(read); err != nil {
+			t.Fatalf("the conversation's cursor at %d: %v", read, err)
+		}
+	}
+}
