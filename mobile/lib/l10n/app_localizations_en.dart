@@ -3259,6 +3259,96 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsAdminDetail => 'Accounts and audit log';
 
   @override
+  String get settingsBots => 'Bots';
+
+  @override
+  String get botsIntro =>
+      'A bot posts automatic messages, such as server alerts, in the groups it is added to.';
+
+  @override
+  String get botsNew => 'New bot';
+
+  @override
+  String get botsName => 'Bot name';
+
+  @override
+  String get botsCreate => 'Create bot';
+
+  @override
+  String get botsNameTaken =>
+      'This name is taken, or an unused setup code is holding it. Choose another name.';
+
+  @override
+  String botsCodeTitle(String name) {
+    return 'Setup code for @$name';
+  }
+
+  @override
+  String get botsCodeMessage =>
+      'Give this code to the bot\'s program. It is shown only once, now. The bot appears in the list after its program has used the code.';
+
+  @override
+  String botsCodeExpires(String time) {
+    return 'Works once, until $time';
+  }
+
+  @override
+  String botsCreateUnsure(String name) {
+    return 'No usable answer came from the server. If a setup code was made, it is lost, and it holds the name @$name for 24 hours. It is safe to try the same name again: if it is taken, choose another.';
+  }
+
+  @override
+  String get botsCodeKeepOpen =>
+      'After copying, keep this app open so it can clear the code from the clipboard.';
+
+  @override
+  String get botsCodeCopiedShort => 'Copied';
+
+  @override
+  String get botsCodeCopied => 'Setup code copied.';
+
+  @override
+  String get botsCodeDone => 'I saved the code';
+
+  @override
+  String get botsList => 'Bots on this server';
+
+  @override
+  String get botsEmptyTitle => 'No bots yet';
+
+  @override
+  String get botsEmptyMessage =>
+      'A bot appears here after its program has used the setup code.';
+
+  @override
+  String get botsAddedByYou => 'Added by you';
+
+  @override
+  String get botsAddedByOther => 'Added by someone else';
+
+  @override
+  String get botsRevoke => 'Revoke';
+
+  @override
+  String botsRevokeNamed(String name) {
+    return 'Revoke @$name';
+  }
+
+  @override
+  String get botsRevokeTitle => 'Revoke this bot?';
+
+  @override
+  String botsRevokeMessage(String name) {
+    return '@$name will stop at once and can no longer send or receive messages. This cannot be undone. To replace it, create a new bot with another name.';
+  }
+
+  @override
+  String get botsRevokedPill => 'Revoked';
+
+  @override
+  String get botsStoppedPill => 'Suspended';
+
+  @override
   String get adminAccountsTab => 'Accounts';
 
   @override

@@ -16,6 +16,7 @@ import 'report_models.dart';
 import 'profile_models.dart';
 import 'passkeys.dart';
 import 'server_origin.dart';
+import 'service_account_models.dart';
 import 'transport_policy.dart';
 
 export 'api_errors.dart';
@@ -1175,6 +1176,62 @@ class ApiClient {
     return AdminPage<AdminAuditEvent>(
       _rows(json, 'events', AdminAuditEvent.fromJson),
       json['next_before']?.toString(),
+    );
+  }
+
+  /// Makes the one-use setup code of a new bot named [username]. Needs a
+  /// recent reauthentication. The server returns the code only here, so a
+  /// request that may have been carried out without its answer arriving is a
+  /// [ServiceCodeLostException]. A refusal, or a server never reached, keeps
+  /// its own error: nothing was made.
+  Future<ServiceEnrollmentCode> createServiceAccount(
+    String token,
+    String username,
+  ) async {
+    var connected = false;
+    try {
+      final json = await _jsonRequest(
+        'POST',
+        '/api/v1/service-accounts',
+        token: token,
+        body: <String, Object?>{'username': username},
+        onConnected: () => connected = true,
+      );
+      return _decode(() => ServiceEnrollmentCode.fromJson(json));
+    } on ApiException catch (err) {
+      // This server names every failure of its own; a bare 5xx comes from
+      // something in front of it, which cannot say what the server did.
+      if (err.statusCode < 500 || apiErrorKinds.containsKey(err.serverCode)) {
+        rethrow;
+      }
+      throw const ServiceCodeLostException();
+    } on Exception {
+      if (!connected) rethrow;
+      throw const ServiceCodeLostException();
+    }
+  }
+
+  /// The bots this account may manage: every one, for an owner or admin.
+  Future<List<ServiceAccount>> listServiceAccounts(String token) async {
+    final json = await _jsonRequest(
+      'GET',
+      '/api/v1/service-accounts',
+      token: token,
+    );
+    return _rows(json, 'service_accounts', ServiceAccount.fromJson);
+  }
+
+  /// Revokes a bot's device for good. Needs a recent reauthentication.
+  Future<void> revokeServiceDevice(
+    String token,
+    String accountId,
+    String deviceId,
+  ) async {
+    await _jsonRequest(
+      'DELETE',
+      '/api/v1/service-accounts/${Uri.encodeComponent(accountId)}'
+          '/devices/${Uri.encodeComponent(deviceId)}',
+      token: token,
     );
   }
 
@@ -3689,6 +3746,7 @@ class ApiClient {
     Map<String, Object?>? body,
     Map<String, String> extraHeaders = const <String, String>{},
     int maxResponseBytes = _maxJsonResponseBytes,
+    void Function()? onConnected,
   }) async {
     final (_, json) = await _jsonRequestWithStatus(
       method,
@@ -3697,11 +3755,13 @@ class ApiClient {
       body: body,
       extraHeaders: extraHeaders,
       maxResponseBytes: maxResponseBytes,
+      onConnected: onConnected,
     );
     return json;
   }
 
-  /// [_jsonRequest] that also returns the 2xx status.
+  /// [_jsonRequest] that also returns the 2xx status. [onConnected] runs once
+  /// the server is reached, just before the request is sent.
   Future<(int, Map<String, Object?>)> _jsonRequestWithStatus(
     String method,
     String path, {
@@ -3709,9 +3769,11 @@ class ApiClient {
     Map<String, Object?>? body,
     Map<String, String> extraHeaders = const <String, String>{},
     int maxResponseBytes = _maxJsonResponseBytes,
+    void Function()? onConnected,
   }) async {
     final uri = Uri.parse(baseUrl).resolve(path);
     final request = await _openRequest(method, uri);
+    onConnected?.call();
     request.headers.contentType = ContentType.json;
     if (token != null) {
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');

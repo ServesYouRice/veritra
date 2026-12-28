@@ -128,8 +128,13 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
 
 ## Enrol (once)
 
-1. The owner creates the service account on the server and gets a one-time
-   enrolment code:
+1. An owner or admin creates the service account and gets a one-time
+   enrolment code. In the app: Settings › Administration › Bots, confirm the
+   password, enter a name such as `alerts`, Create bot. The app calls it the
+   setup code. It shows the code once and does not store it, and lists the
+   bot only after step 2. The app clears a code copied with Copy from the
+   clipboard about 90 seconds later if it is in front then, otherwise when it
+   is next in front, and not at all if it is closed before that. The same by hand:
    - `POST /api/v1/service-accounts` with `{"username": "alerts"}`;
    - the owner signs in within the last 5 minutes first;
    - the code is returned once, lasts 24 hours by default (`expires_in_seconds`
@@ -157,7 +162,8 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
 
 ## Revoke and re-enrol
 
-- **Revoke:** the owner calls
+- **Revoke:** in the app, Settings › Administration › Bots, confirm the
+  password, then Revoke next to the bot. By hand, the owner calls
   `DELETE /api/v1/service-accounts/{account}/devices/{device}`. A recent
   sign-in is required, and the call answers 204. `GET /api/v1/service-accounts`
   lists the owner's bots and their devices.

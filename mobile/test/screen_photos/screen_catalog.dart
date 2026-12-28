@@ -21,6 +21,7 @@ import 'package:private_messenger/calls/call_service.dart';
 import 'package:private_messenger/calls/room/room_ports.dart';
 import 'package:private_messenger/core/account_host.dart';
 import 'package:private_messenger/core/admin_models.dart';
+import 'package:private_messenger/core/service_account_models.dart';
 import 'package:private_messenger/core/api_client.dart';
 import 'package:private_messenger/core/app_state.dart';
 import 'package:private_messenger/core/attachments.dart';
@@ -62,6 +63,7 @@ import 'package:private_messenger/features/reports/report_message_screen.dart';
 import 'package:private_messenger/features/search/search_screen.dart';
 import 'package:private_messenger/features/settings/accounts_screen.dart';
 import 'package:private_messenger/features/settings/admin_screen.dart';
+import 'package:private_messenger/features/settings/service_accounts_screen.dart';
 import 'package:private_messenger/features/settings/auto_backup_screen.dart';
 import 'package:private_messenger/features/settings/blocked_accounts_screen.dart';
 import 'package:private_messenger/features/settings/device_link_screen.dart';
@@ -801,6 +803,43 @@ class _AdminApi extends PhotoApi {
       ], null);
 }
 
+class _BotsApi extends PhotoApi {
+  @override
+  Future<List<ServiceAccount>> listServiceAccounts(String token) async =>
+      <ServiceAccount>[
+        ServiceAccount(
+          id: 'acct_bot1',
+          username: 'alerts',
+          ownerAccountId: 'acct_owner',
+          status: 'active',
+          createdAt: DateTime.utc(2026, 12, 1),
+          devices: const <ServiceAccountDevice>[
+            ServiceAccountDevice(id: 'dev_bot1'),
+          ],
+        ),
+        ServiceAccount(
+          id: 'acct_bot3',
+          username: 'paused-alerts',
+          ownerAccountId: 'acct_owner',
+          status: 'suspended',
+          createdAt: DateTime.utc(2026, 11, 15),
+          devices: const <ServiceAccountDevice>[
+            ServiceAccountDevice(id: 'dev_bot3'),
+          ],
+        ),
+        ServiceAccount(
+          id: 'acct_bot2',
+          username: 'old-alerts',
+          ownerAccountId: 'acct_bob',
+          status: 'active',
+          createdAt: DateTime.utc(2026, 11, 1),
+          devices: const <ServiceAccountDevice>[
+            ServiceAccountDevice(id: 'dev_bot2', revoked: true),
+          ],
+        ),
+      ];
+}
+
 Future<AppState> _adminState(PhotoEnv env) async {
   final state = env.own(plainState(role: 'owner', api: _AdminApi()));
   env.listenables.add(state);
@@ -1013,6 +1052,14 @@ final List<PhotoScreen> _settingsScreens = <PhotoScreen>[
     );
   }, open: (tester, _) async {
     await _tap(tester, find.text('@bob'));
+  }),
+  PhotoScreen.direct('bots', 'ServiceAccountsScreen', (env) async {
+    final state = env.own(plainState(role: 'owner', api: _BotsApi()));
+    env.listenables.add(state);
+    return ServiceAccountsScreen(
+      state: state,
+      reauthenticate: (_) async => true,
+    );
   }),
   PhotoScreen.direct('reauth_dialog', '_PasswordDialog', (env) async {
     await _rich(env);
