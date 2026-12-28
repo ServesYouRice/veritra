@@ -328,13 +328,15 @@ void main() {
       carol.state
         ..reconcileFallback = const Duration(seconds: 1)
         ..reconcileSpread = 0;
-      final at = (await carol.epoch(conv))!;
+      // Two commits for each of them: the old leaf out, the new one in.
+      // Counted from the start, as Carol's device may be the coordinator
+      // by now (ids are random) and have made hers already.
       await carol.waitUntil(() async {
         // The wait was shortened after her app had planned its next look.
         carol.state.handleAppLifecycleState(AppLifecycleState.resumed);
-        return (await carol.epoch(conv) ?? 0) > at + 1;
+        return (await carol.epoch(conv) ?? 0) >= old + 4;
       });
-      await past(at + 1, conv, [bob, carol]);
+      await past(old + 3, conv, [bob, carol]);
       expect(await bob.state.sendMessageTo(conv, 'here again'), isTrue);
       await carol.waitFor(conv, (m) => m.body == 'here again');
 
