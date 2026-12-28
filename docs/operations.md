@@ -407,6 +407,9 @@ dropped, and audit rows `device.revoked`, `service_account.revoked` (ids
 only) are written under the deleted owner. Its revoked devices never sign
 in again, even if an admin reactivates the account.
 
+Owners and admins create, see and revoke bots in the app under Settings ›
+Administration › Bots, after confirming their password.
+
 Requests are JSON with unknown fields refused; errors are `{"error":"code"}`;
 byte fields are standard base64; times are RFC 3339.
 

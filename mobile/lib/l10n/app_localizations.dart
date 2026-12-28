@@ -5283,6 +5283,162 @@ abstract class AppLocalizations {
   /// **'Accounts and audit log'**
   String get settingsAdminDetail;
 
+  /// No description provided for @settingsBots.
+  ///
+  /// In en, this message translates to:
+  /// **'Bots'**
+  String get settingsBots;
+
+  /// No description provided for @botsIntro.
+  ///
+  /// In en, this message translates to:
+  /// **'A bot posts automatic messages, such as server alerts, in the groups it is added to.'**
+  String get botsIntro;
+
+  /// No description provided for @botsOwnerKeyFirst.
+  ///
+  /// In en, this message translates to:
+  /// **'First make the bot\'s owner key (veritra-notify owner-key). Revoke only stops the bot on this server; retiring it for good takes that key.'**
+  String get botsOwnerKeyFirst;
+
+  /// No description provided for @botsNew.
+  ///
+  /// In en, this message translates to:
+  /// **'New bot'**
+  String get botsNew;
+
+  /// No description provided for @botsName.
+  ///
+  /// In en, this message translates to:
+  /// **'Bot name'**
+  String get botsName;
+
+  /// No description provided for @botsCreate.
+  ///
+  /// In en, this message translates to:
+  /// **'Create bot'**
+  String get botsCreate;
+
+  /// No description provided for @botsNameTaken.
+  ///
+  /// In en, this message translates to:
+  /// **'This name is taken, or an unused setup code is holding it. Choose another name.'**
+  String get botsNameTaken;
+
+  /// No description provided for @botsCodeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Setup code for @{name}'**
+  String botsCodeTitle(String name);
+
+  /// No description provided for @botsCodeMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'Give this code to the bot\'s program. It is shown only once, now. The bot appears in the list after its program has used the code.'**
+  String get botsCodeMessage;
+
+  /// No description provided for @botsCodeExpires.
+  ///
+  /// In en, this message translates to:
+  /// **'Works once, until {time}'**
+  String botsCodeExpires(String time);
+
+  /// No description provided for @botsCreateUnsure.
+  ///
+  /// In en, this message translates to:
+  /// **'No usable answer came from the server. If a setup code was made, it is lost, and it holds the name @{name} for 24 hours. It is safe to try the same name again: if it is taken, choose another.'**
+  String botsCreateUnsure(String name);
+
+  /// No description provided for @botsCodeKeepOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'After copying, keep this app open so it can clear the code from the clipboard.'**
+  String get botsCodeKeepOpen;
+
+  /// No description provided for @botsCodeCopiedShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied'**
+  String get botsCodeCopiedShort;
+
+  /// No description provided for @botsCodeCopied.
+  ///
+  /// In en, this message translates to:
+  /// **'Setup code copied.'**
+  String get botsCodeCopied;
+
+  /// No description provided for @botsCodeDone.
+  ///
+  /// In en, this message translates to:
+  /// **'I saved the code'**
+  String get botsCodeDone;
+
+  /// No description provided for @botsList.
+  ///
+  /// In en, this message translates to:
+  /// **'Bots on this server'**
+  String get botsList;
+
+  /// No description provided for @botsEmptyTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'No bots yet'**
+  String get botsEmptyTitle;
+
+  /// No description provided for @botsEmptyMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'A bot appears here after its program has used the setup code.'**
+  String get botsEmptyMessage;
+
+  /// No description provided for @botsAddedByYou.
+  ///
+  /// In en, this message translates to:
+  /// **'Added by you'**
+  String get botsAddedByYou;
+
+  /// No description provided for @botsAddedByOther.
+  ///
+  /// In en, this message translates to:
+  /// **'Added by someone else'**
+  String get botsAddedByOther;
+
+  /// No description provided for @botsRevoke.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke'**
+  String get botsRevoke;
+
+  /// Screen reader label of a bot's Revoke button.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke @{name}'**
+  String botsRevokeNamed(String name);
+
+  /// No description provided for @botsRevokeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke this bot?'**
+  String get botsRevokeTitle;
+
+  /// No description provided for @botsRevokeMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'@{name} will stop at once and can no longer send or receive messages. This cannot be undone. To replace it, create a new bot with another name.'**
+  String botsRevokeMessage(String name);
+
+  /// No description provided for @botsRevokedPill.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoked'**
+  String get botsRevokedPill;
+
+  /// No description provided for @botsStoppedPill.
+  ///
+  /// In en, this message translates to:
+  /// **'Suspended'**
+  String get botsStoppedPill;
+
   /// No description provided for @adminAccountsTab.
   ///
   /// In en, this message translates to:

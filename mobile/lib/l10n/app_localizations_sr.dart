@@ -3282,6 +3282,100 @@ class AppLocalizationsSr extends AppLocalizations {
   String get settingsAdminDetail => 'Налози и дневник ревизије';
 
   @override
+  String get settingsBots => 'Ботови';
+
+  @override
+  String get botsIntro =>
+      'Бот објављује аутоматске поруке, на пример упозорења сервера, у групама у које је додат.';
+
+  @override
+  String get botsOwnerKeyFirst =>
+      'Прво направите власнички кључ бота (veritra-notify owner-key). Опозив само зауставља бота на овом серверу; за трајно повлачење бота потребан је тај кључ.';
+
+  @override
+  String get botsNew => 'Нови бот';
+
+  @override
+  String get botsName => 'Име бота';
+
+  @override
+  String get botsCreate => 'Направи бота';
+
+  @override
+  String get botsNameTaken =>
+      'Ово име је заузето или га чува неискоришћен код за подешавање. Изаберите друго име.';
+
+  @override
+  String botsCodeTitle(String name) {
+    return 'Код за подешавање бота @$name';
+  }
+
+  @override
+  String get botsCodeMessage =>
+      'Унесите овај код у програм бота. Приказује се само једном, сада. Бот ће се појавити на списку када његов програм искористи код.';
+
+  @override
+  String botsCodeExpires(String time) {
+    return 'Важи за једну употребу, до $time';
+  }
+
+  @override
+  String botsCreateUnsure(String name) {
+    return 'Од сервера није стигао употребљив одговор. Ако је код за подешавање направљен, изгубљен је и чува име @$name 24 сата. Можете безбедно поново да пробате исто име: ако је заузето, изаберите друго.';
+  }
+
+  @override
+  String get botsCodeKeepOpen =>
+      'Када копирате код, не затварајте апликацију, како би могла да га обрише из оставе.';
+
+  @override
+  String get botsCodeCopiedShort => 'Копирано';
+
+  @override
+  String get botsCodeCopied => 'Код за подешавање је копиран.';
+
+  @override
+  String get botsCodeDone => 'Сачувао/ла сам код';
+
+  @override
+  String get botsList => 'Ботови на овом серверу';
+
+  @override
+  String get botsEmptyTitle => 'Још нема ботова';
+
+  @override
+  String get botsEmptyMessage =>
+      'Бот се појављује овде када његов програм искористи код за подешавање.';
+
+  @override
+  String get botsAddedByYou => 'Додали сте га ви';
+
+  @override
+  String get botsAddedByOther => 'Додао га је неко други';
+
+  @override
+  String get botsRevoke => 'Опозови';
+
+  @override
+  String botsRevokeNamed(String name) {
+    return 'Опозови бота @$name';
+  }
+
+  @override
+  String get botsRevokeTitle => 'Опозвати овог бота?';
+
+  @override
+  String botsRevokeMessage(String name) {
+    return 'Бот @$name ће одмах престати да ради и више неће моћи да шаље ни прима поруке. Ово се не може поништити. За замену направите новог бота са другим именом.';
+  }
+
+  @override
+  String get botsRevokedPill => 'Опозван';
+
+  @override
+  String get botsStoppedPill => 'Суспендован';
+
+  @override
   String get adminAccountsTab => 'Налози';
 
   @override
@@ -9167,6 +9261,100 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get settingsAdminDetail => 'Nalozi i dnevnik revizije';
+
+  @override
+  String get settingsBots => 'Botovi';
+
+  @override
+  String get botsIntro =>
+      'Bot objavljuje automatske poruke, na primer upozorenja servera, u grupama u koje je dodat.';
+
+  @override
+  String get botsOwnerKeyFirst =>
+      'Prvo napravite vlasnički ključ bota (veritra-notify owner-key). Opoziv samo zaustavlja bota na ovom serveru; za trajno povlačenje bota potreban je taj ključ.';
+
+  @override
+  String get botsNew => 'Novi bot';
+
+  @override
+  String get botsName => 'Ime bota';
+
+  @override
+  String get botsCreate => 'Napravi bota';
+
+  @override
+  String get botsNameTaken =>
+      'Ovo ime je zauzeto ili ga čuva neiskorišćen kod za podešavanje. Izaberite drugo ime.';
+
+  @override
+  String botsCodeTitle(String name) {
+    return 'Kod za podešavanje bota @$name';
+  }
+
+  @override
+  String get botsCodeMessage =>
+      'Unesite ovaj kod u program bota. Prikazuje se samo jednom, sada. Bot će se pojaviti na spisku kada njegov program iskoristi kod.';
+
+  @override
+  String botsCodeExpires(String time) {
+    return 'Važi za jednu upotrebu, do $time';
+  }
+
+  @override
+  String botsCreateUnsure(String name) {
+    return 'Od servera nije stigao upotrebljiv odgovor. Ako je kod za podešavanje napravljen, izgubljen je i čuva ime @$name 24 sata. Možete bezbedno ponovo da probate isto ime: ako je zauzeto, izaberite drugo.';
+  }
+
+  @override
+  String get botsCodeKeepOpen =>
+      'Kada kopirate kod, ne zatvarajte aplikaciju, kako bi mogla da ga obriše iz ostave.';
+
+  @override
+  String get botsCodeCopiedShort => 'Kopirano';
+
+  @override
+  String get botsCodeCopied => 'Kod za podešavanje je kopiran.';
+
+  @override
+  String get botsCodeDone => 'Sačuvao/la sam kod';
+
+  @override
+  String get botsList => 'Botovi na ovom serveru';
+
+  @override
+  String get botsEmptyTitle => 'Još nema botova';
+
+  @override
+  String get botsEmptyMessage =>
+      'Bot se pojavljuje ovde kada njegov program iskoristi kod za podešavanje.';
+
+  @override
+  String get botsAddedByYou => 'Dodali ste ga vi';
+
+  @override
+  String get botsAddedByOther => 'Dodao ga je neko drugi';
+
+  @override
+  String get botsRevoke => 'Opozovi';
+
+  @override
+  String botsRevokeNamed(String name) {
+    return 'Opozovi bota @$name';
+  }
+
+  @override
+  String get botsRevokeTitle => 'Opozvati ovog bota?';
+
+  @override
+  String botsRevokeMessage(String name) {
+    return 'Bot @$name će odmah prestati da radi i više neće moći da šalje ni prima poruke. Ovo se ne može poništiti. Za zamenu napravite novog bota sa drugim imenom.';
+  }
+
+  @override
+  String get botsRevokedPill => 'Opozvan';
+
+  @override
+  String get botsStoppedPill => 'Suspendovan';
 
   @override
   String get adminAccountsTab => 'Nalozi';

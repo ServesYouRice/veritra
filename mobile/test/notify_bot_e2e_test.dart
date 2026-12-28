@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:private_messenger/core/service_account_models.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:private_messenger/storage/encrypted_database.dart';
 
@@ -143,37 +144,19 @@ void main() {
       );
       owner.expectOk();
       expect(await owner.state.reauthenticate('owner-password-123'), isTrue);
+
       final http = HttpClient();
       addTearDown(() => http.close(force: true));
-      Future<(int, Map<String, Object?>)> ownerCall(
-        String method,
-        String path, [
-        Map<String, Object?>? body,
-      ]) async {
-        final request = await http.openUrl(method, Uri.parse('$baseUrl$path'));
-        request.headers
-          ..set('Authorization', 'Bearer ${owner.state.session!.token}')
-          ..contentType = ContentType.json;
-        if (body != null) request.write(jsonEncode(body));
-        final response = await request.close();
-        final text = await response.transform(utf8.decoder).join();
-        return (
-          response.statusCode,
-          text.isEmpty
-              ? <String, Object?>{}
-              : jsonDecode(text) as Map<String, Object?>,
-        );
-      }
-
       // 1. The owner makes the service account; the bot enrols with the
       // one-time code (read from a file) and signs in by challenge.
-      final (made, madeBody) = await ownerCall(
-        'POST',
-        '/api/v1/service-accounts',
-        <String, Object?>{'username': 'alerts'},
-      );
-      expect(made, 201, reason: '$madeBody');
-      final code = madeBody['enrollment_code']! as String;
+      // Through the calls of the app's Bots screen.
+      final made = await owner.state.api!
+          .createServiceAccount(owner.state.session!.token, 'alerts');
+      expect(made.expiresAt.isAfter(DateTime.now()), isTrue);
+      final code = made.code;
+      Future<List<ServiceAccount>> bots() =>
+          owner.state.api!.listServiceAccounts(owner.state.session!.token);
+      expect(await bots(), isEmpty, reason: 'listed only once it enrolled');
       // The key that can end the bot: made offline, kept by the owner.
       final keyMade = await Process.run(
         bot!,
@@ -196,6 +179,11 @@ void main() {
           jsonDecode((enrol.stdout as String).trim()) as Map<String, Object?>;
       final botAccount = enrolled['account_id']! as String;
       final botDevice = enrolled['device_id']! as String;
+      final listed = (await bots()).single;
+      expect(listed.id, botAccount);
+      expect(listed.username, 'alerts');
+      expect(listed.ownerAccountId, owner.state.session!.accountId);
+      expect(listed.liveDevices.single.id, botDevice);
 
       // A DM with a service account is refused (D106/D142).
       final dm = await owner.state.startConversation(
@@ -328,11 +316,12 @@ void main() {
       // 6. Revoking the bot stops delivery: its next sign-in or call is
       // refused and it exits with code 3.
       expect(await owner.state.reauthenticate('owner-password-123'), isTrue);
-      final (revoked, revokedBody) = await ownerCall(
-        'DELETE',
-        '/api/v1/service-accounts/$botAccount/devices/$botDevice',
+      await owner.state.api!.revokeServiceDevice(
+        owner.state.session!.token,
+        botAccount,
+        botDevice,
       );
-      expect(revoked, anyOf(200, 204), reason: '$revokedBody');
+      expect((await bots()).single.revoked, isTrue);
       grafana =
           File('${fixtures.path}/grafana-after-revoke.json').readAsStringSync();
       expect(
@@ -349,17 +338,38 @@ void main() {
       final again = await runBot(<String>['run', '--once']);
       expect(again.exitCode, 3, reason: '${again.stderr}');
 
+      // The app has no screen for the retirement, so these are plain calls.
+      Future<(int, Map<String, Object?>)> ownerCall(
+        String method,
+        String path, [
+        Map<String, Object?>? body,
+      ]) async {
+        final request = await http.openUrl(method, Uri.parse('$baseUrl$path'));
+        request.headers
+          ..set('Authorization', 'Bearer ${owner.state.session!.token}')
+          ..contentType = ContentType.json;
+        if (body != null) request.write(jsonEncode(body));
+        final response = await request.close();
+        final text = await response.transform(utf8.decoder).join();
+        return (
+          response.statusCode,
+          text.isEmpty
+              ? <String, Object?>{}
+              : jsonDecode(text) as Map<String, Object?>,
+        );
+      }
+
       // The owner makes it final: signs the retirement offline and posts it.
       // Until then the bot's own list still names its device.
       expect(
         (await owner.store.loadDeviceListPin(botAccount))?.retired,
         isFalse,
       );
-      final (listed, listBody) = await ownerCall(
+      final (listStatus, listBody) = await ownerCall(
         'GET',
         '/api/v1/accounts/$botAccount/device-list?after=0',
       );
-      expect(listed, 200, reason: '$listBody');
+      expect(listStatus, 200, reason: '$listBody');
       final signing = await Process.start(
         bot,
         <String>['retire', botAccount],

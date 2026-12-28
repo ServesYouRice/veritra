@@ -464,10 +464,10 @@ Started early by the owner (D139). Nothing here is released: the SDK gate
 | M7 🟢 | `veritra-notify` | 2026-12-28: a bot is enrolled with an owner key, and only that key can retire its device list for good (ABI 30, [`L1-bot-retirement.md`](docs/designs/L1-bot-retirement.md)); bots enrolled before have none and must be enrolled again to get one; independent review pending. One-way bot: Grafana, GitHub, Healthchecks sources; storm guard; sealed state; dead-man ping; `/healthz`; image (never pushed); `docs/notify-bot.md`; e2e (`notify_bot_e2e_test.dart`) passes on the demo stack | Opus review — 2026-12-05 |
 
 Open: the independent review of the whole slice (G25 list in
-`docs/security-review.md`); the full `.claude/hooks/check.sh` gate (blocked
-in the cloud session by an `rm` wrapper and today's golden drift, see the
-evidence); an app screen to create and revoke service accounts (the API
-exists; today it is a call with the owner's session); Infra's deployment.
+`docs/security-review.md`); Infra's deployment. The full
+`.claude/hooks/check.sh` gate, blocked when the slice was built (see the
+evidence), passed in a cloud session on 2026-12-28. 2026-12-28: owners and admins create, see and
+revoke bots in the app (Settings › Administration › Bots, password first).
 Since D145 the M6 sign-in is ML-DSA-87 (`veritra-service-auth-v2`), so the
 non-strict-Ed25519 item is gone.
 
