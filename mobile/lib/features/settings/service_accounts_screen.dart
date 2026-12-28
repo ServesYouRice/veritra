@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/api_client.dart';
@@ -135,7 +137,7 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
     } catch (err) {
       if (err is ApiException && err.serverCode == 'username_taken') {
         if (mounted) setState(() => _nameError = l10n.botsNameTaken);
-      } else if (_answerLost(err)) {
+      } else if (err is ServiceCodeLostException) {
         if (mounted) setState(() => _nameError = l10n.botsCreateUnsure(name));
       } else {
         _showError(err);
@@ -149,82 +151,14 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
     if (mounted) await _load();
   }
 
-  /// Whether the server may have made the code although no code arrived. It
-  /// is not sent again, and until it expires it holds the name.
-  static bool _answerLost(Object err) =>
-      err is ApiException ? err.statusCode >= 500 : err is! UserFacingException;
-
   /// Shows the setup code, once. Only its button closes the dialog, so a
   /// stray tap or a back gesture does not lose the code.
-  Future<void> _showCode(String name, ServiceEnrollmentCode code) {
-    var copied = false;
-    return showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => StatefulBuilder(builder: (dialogContext, setDialog) {
-        final l10n = dialogContext.l10n;
-        final theme = Theme.of(dialogContext);
-        return PopScope(
-          canPop: false,
-          child: AlertDialog(
-            scrollable: true,
-            title: Text(l10n.botsCodeTitle(name)),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(l10n.botsCodeMessage),
-                const SizedBox(height: BoneSpacing.lg),
-                // Not selectable: the system menu would copy it without
-                // the clearing, or send it to another app.
-                Text(
-                  code.code,
-                  key: const Key('bot-setup-code'),
-                  style: BoneType.mono.copyWith(
-                    fontSize: 15,
-                    color: theme.colorScheme.onSurface,
-                  ),
-                ),
-                const SizedBox(height: BoneSpacing.sm),
-                Text(
-                  l10n.botsCodeExpires(
-                    formatDateTime(dialogContext, code.expiresAt.toLocal()),
-                  ),
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-                // Here, not in a snackbar behind the dialog.
-                if (copied) ...<Widget>[
-                  const SizedBox(height: BoneSpacing.sm),
-                  Semantics(
-                    liveRegion: true,
-                    child: Text(l10n.botsCodeCopied),
-                  ),
-                ],
-              ],
-            ),
-            actions: <Widget>[
-              TextButton.icon(
-                key: const Key('bot-code-copy'),
-                icon: const Icon(Icons.copy_outlined),
-                label: Text(l10n.commonCopy),
-                onPressed: () async {
-                  await SecretClipboard.instance.copy(code.code);
-                  if (dialogContext.mounted) setDialog(() => copied = true);
-                },
-              ),
-              FilledButton(
-                key: const Key('bot-code-done'),
-                onPressed: () => Navigator.of(dialogContext).pop(),
-                child: Text(l10n.botsCodeDone),
-              ),
-            ],
-          ),
-        );
-      }),
-    );
-  }
+  Future<void> _showCode(String name, ServiceEnrollmentCode code) =>
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _SetupCode(name: name, code: code),
+      );
 
   Future<void> _revoke(ServiceAccount bot) async {
     if (_busy) return;
@@ -440,6 +374,110 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
           l10n.botsRevoke,
           semanticsLabel: l10n.botsRevokeNamed(bot.username),
         ),
+      ),
+    );
+  }
+}
+
+/// The dialog with a new bot's one-use setup code.
+class _SetupCode extends StatefulWidget {
+  const _SetupCode({required this.name, required this.code});
+
+  final String name;
+  final ServiceEnrollmentCode code;
+
+  @override
+  State<_SetupCode> createState() => _SetupCodeState();
+}
+
+class _SetupCodeState extends State<_SetupCode> {
+  bool _copied = false;
+
+  /// While it runs, the button itself says "Copied": on a small screen or at
+  /// large text the line under the code is out of sight.
+  Timer? _flash;
+
+  @override
+  void dispose() {
+    _flash?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    await SecretClipboard.instance.copy(widget.code.code);
+    if (!mounted) return;
+    _flash?.cancel();
+    setState(() {
+      _copied = true;
+      _flash = Timer(
+        const Duration(seconds: 3),
+        () => setState(() => _flash = null),
+      );
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final flash = _flash != null;
+    return PopScope(
+      canPop: false,
+      child: AlertDialog(
+        scrollable: true,
+        title: Text(l10n.botsCodeTitle(widget.name)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Text(l10n.botsCodeMessage),
+            const SizedBox(height: BoneSpacing.lg),
+            // Not selectable: the system menu would copy it without the
+            // clearing, or send it to another app.
+            Text(
+              widget.code.code,
+              key: const Key('bot-setup-code'),
+              style: BoneType.mono.copyWith(
+                fontSize: 15,
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: BoneSpacing.sm),
+            Text(
+              l10n.botsCodeExpires(
+                formatDateTime(context, widget.code.expiresAt.toLocal()),
+              ),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: BoneSpacing.sm),
+            Text(
+              l10n.botsCodeKeepOpen,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            // Here, not in a snackbar behind the dialog.
+            if (_copied) ...<Widget>[
+              const SizedBox(height: BoneSpacing.sm),
+              Semantics(liveRegion: true, child: Text(l10n.botsCodeCopied)),
+            ],
+          ],
+        ),
+        actions: <Widget>[
+          TextButton.icon(
+            key: const Key('bot-code-copy'),
+            icon: Icon(flash ? Icons.check : Icons.copy_outlined),
+            label: Text(flash ? l10n.botsCodeCopiedShort : l10n.commonCopy),
+            onPressed: _copy,
+          ),
+          FilledButton(
+            key: const Key('bot-code-done'),
+            onPressed: () => Navigator.of(context).pop(),
+            child: Text(l10n.botsCodeDone),
+          ),
+        ],
       ),
     );
   }

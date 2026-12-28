@@ -197,6 +197,7 @@ void main() {
     WidgetTester tester,
     _BotsApi api, {
     bool password = true,
+    bool endSession = false,
     Locale? locale,
     Size size = const Size(600, 1200),
     double scale = 1,
@@ -224,6 +225,7 @@ void main() {
                       // As the server does: the old token stops working.
                       state.session = _session(token: 'token2');
                     }
+                    if (endSession) state.session = null;
                     return password;
                   },
                 ),
@@ -331,25 +333,77 @@ void main() {
 
   testWidgets('a lost answer to create says what may have happened',
       (tester) async {
-    final api = _BotsApi();
+    final api = _BotsApi()..createError = const ServiceCodeLostException();
     await open(tester, api);
-    for (final lost in <Object>[
-      const SocketException('gone'),
-      TimeoutException('slow'),
-      ApiException(502),
-    ]) {
-      api.createError = lost;
-      await tester.enterText(name, 'alerts2');
-      await tester.tap(create);
-      await tester.pumpAndSettle();
-      expect(find.text(l10n.botsCreateUnsure('alerts2')), findsOneWidget);
-    }
-    // A refusal is certain: nothing was made.
-    api.createError = ApiException(403, '{"error":"forbidden"}');
+    await tester.enterText(name, 'alerts2');
     await tester.tap(create);
     await tester.pumpAndSettle();
-    expect(find.text(l10n.botsCreateUnsure('alerts2')), findsNothing);
-    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.text(l10n.botsCreateUnsure('alerts2')), findsOneWidget);
+    // Any other failure is certain: nothing was made, and it says why.
+    for (final (failure, said) in <(Object, String)>[
+      (const SocketException('refused'), l10n.errorUnreachable),
+      (
+        ApiException(503, '{"error":"session_check_unavailable"}'),
+        ApiException(503, '{"error":"session_check_unavailable"}').message,
+      ),
+    ]) {
+      api.createError = failure;
+      await tester.tap(create);
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.botsCreateUnsure('alerts2')), findsNothing);
+      expect(find.text(said), findsOneWidget);
+      ScaffoldMessenger.of(tester.element(create)).clearSnackBars();
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('Copy answers where it was tapped, on a small screen too',
+      (tester) async {
+    _Clipboard(tester);
+    await open(tester, _BotsApi(), size: const Size(360, 568), scale: 1.3);
+    await tester.enterText(name, 'alerts2');
+    await tester.ensureVisible(create);
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('bot-code-copy')));
+    await tester.pump();
+    expect(find.text(l10n.botsCodeCopiedShort).hitTestable(), findsOneWidget);
+    expect(find.text(l10n.commonCopy), findsNothing);
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text(l10n.commonCopy).hitTestable(), findsOneWidget);
+    // Closing the dialog while the button still says so is fine.
+    await tester.tap(find.byKey(const Key('bot-code-copy')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('bot-code-done')));
+    await tester.pumpAndSettle();
+    await tester.pump(SecretClipboard.lifetime);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a session that ends during the password is said',
+      (tester) async {
+    final api = _BotsApi()..needsReauth = true;
+    await open(tester, api, password: false, endSession: true);
+    await tester.enterText(name, 'alerts2');
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.apiErrorSessionInvalid), findsOneWidget);
+    expect(api.created, hasLength(1));
+  });
+
+  testWidgets('a list without a session says so, not a spinner',
+      (tester) async {
+    final api = _BotsApi();
+    final state = _state(api)..session = null;
+    addTearDown(state.dispose);
+    await tester.pumpWidget(
+      _app(
+        ServiceAccountsScreen(state: state, reauthenticate: (_) async => true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.apiErrorSessionInvalid), findsOneWidget);
+    expect(api.lists, 0);
   });
 
   testWidgets('an ended session is said, not met with silence', (tester) async {

@@ -71,6 +71,12 @@ class ServiceAccountDevice {
       );
 }
 
+/// The request for a setup code went out and no usable answer came back: the
+/// server may have made a code, which it will not send again.
+class ServiceCodeLostException implements Exception {
+  const ServiceCodeLostException();
+}
+
 /// The one-use code a bot's program enrols with. The server returns it once
 /// and keeps only a hash, so it must never be stored or logged here.
 class ServiceEnrollmentCode {

@@ -3313,8 +3313,15 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String botsCreateUnsure(String name) {
-    return 'Одговор сервера није стигао. Ако је бот направљен, његов код за подешавање је изгубљен, а име @$name остаје заузето 24 сата. Покушајте поново са другим именом.';
+    return 'Од сервера није стигао употребљив одговор. Ако је код за подешавање направљен, изгубљен је и чува име @$name 24 сата. Можете безбедно поново да пробате исто име: ако је заузето, изаберите друго.';
   }
+
+  @override
+  String get botsCodeKeepOpen =>
+      'Када копирате код, не затварајте апликацију, како би могла да га обрише из оставе.';
+
+  @override
+  String get botsCodeCopiedShort => 'Копирано';
 
   @override
   String get botsCodeCopied => 'Код за подешавање је копиран.';
@@ -9279,8 +9286,15 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String botsCreateUnsure(String name) {
-    return 'Odgovor servera nije stigao. Ako je bot napravljen, njegov kod za podešavanje je izgubljen, a ime @$name ostaje zauzeto 24 sata. Pokušajte ponovo sa drugim imenom.';
+    return 'Od servera nije stigao upotrebljiv odgovor. Ako je kod za podešavanje napravljen, izgubljen je i čuva ime @$name 24 sata. Možete bezbedno ponovo da probate isto ime: ako je zauzeto, izaberite drugo.';
   }
+
+  @override
+  String get botsCodeKeepOpen =>
+      'Kada kopirate kod, ne zatvarajte aplikaciju, kako bi mogla da ga obriše iz ostave.';
+
+  @override
+  String get botsCodeCopiedShort => 'Kopirano';
 
   @override
   String get botsCodeCopied => 'Kod za podešavanje je kopiran.';

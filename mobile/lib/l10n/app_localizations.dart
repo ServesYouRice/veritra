@@ -5334,8 +5334,20 @@ abstract class AppLocalizations {
   /// No description provided for @botsCreateUnsure.
   ///
   /// In en, this message translates to:
-  /// **'The server\'s answer did not arrive. If the bot was created, its setup code is lost and the name @{name} stays taken for 24 hours. Try again with another name.'**
+  /// **'No usable answer came from the server. If a setup code was made, it is lost, and it holds the name @{name} for 24 hours. It is safe to try the same name again: if it is taken, choose another.'**
   String botsCreateUnsure(String name);
+
+  /// No description provided for @botsCodeKeepOpen.
+  ///
+  /// In en, this message translates to:
+  /// **'After copying, keep this app open so it can clear the code from the clipboard.'**
+  String get botsCodeKeepOpen;
+
+  /// No description provided for @botsCodeCopiedShort.
+  ///
+  /// In en, this message translates to:
+  /// **'Copied'**
+  String get botsCodeCopiedShort;
 
   /// No description provided for @botsCodeCopied.
   ///

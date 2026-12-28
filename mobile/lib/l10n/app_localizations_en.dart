@@ -3294,8 +3294,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String botsCreateUnsure(String name) {
-    return 'The server\'s answer did not arrive. If the bot was created, its setup code is lost and the name @$name stays taken for 24 hours. Try again with another name.';
+    return 'No usable answer came from the server. If a setup code was made, it is lost, and it holds the name @$name for 24 hours. It is safe to try the same name again: if it is taken, choose another.';
   }
+
+  @override
+  String get botsCodeKeepOpen =>
+      'After copying, keep this app open so it can clear the code from the clipboard.';
+
+  @override
+  String get botsCodeCopiedShort => 'Copied';
 
   @override
   String get botsCodeCopied => 'Setup code copied.';
