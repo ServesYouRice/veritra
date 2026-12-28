@@ -96,9 +96,24 @@ func dropStaleMLSRevocations(ctx context.Context, tx *sql.Tx, conversationID str
 // confirmed, and a revocation whose commit is in and has nothing else left
 // to wait for completes.
 func releaseMLSRevocationConfirmations(ctx context.Context, tx *sql.Tx, deviceID string, now time.Time) error {
-	rows, err := tx.QueryContext(ctx, `SELECT conversation_id, revoked_device_id
-		FROM mls_revocation_required_devices WHERE device_id = ? AND confirmed_at IS NULL
-		ORDER BY conversation_id, revoked_device_id`, deviceID)
+	return releaseMLSRevocationConfirmationsWhere(ctx, tx, now, `device_id = ?`, deviceID)
+}
+
+// releaseDepartedMLSRevocationConfirmations is the same for the devices of
+// an account that has just left conversationID, there only: the app drops
+// the group, so none of them will confirm. An account that joins again gets
+// a new leaf after the removal and has nothing to confirm either.
+func releaseDepartedMLSRevocationConfirmations(ctx context.Context, tx *sql.Tx, conversationID, accountID string, now time.Time) error {
+	return releaseMLSRevocationConfirmationsWhere(ctx, tx, now,
+		`conversation_id = ? AND device_id IN (SELECT id FROM devices WHERE account_id = ?)`, conversationID, accountID)
+}
+
+// releaseMLSRevocationConfirmationsWhere releases the required rows that
+// match where, which is fixed SQL text and never a value.
+func releaseMLSRevocationConfirmationsWhere(ctx context.Context, tx *sql.Tx, now time.Time, where string, args ...any) error {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT conversation_id, revoked_device_id
+		FROM mls_revocation_required_devices WHERE `+where+` AND confirmed_at IS NULL
+		ORDER BY conversation_id, revoked_device_id`, args...)
 	if err != nil {
 		return err
 	}
@@ -123,7 +138,7 @@ func releaseMLSRevocationConfirmations(ctx context.Context, tx *sql.Tx, deviceID
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE mls_revocation_required_devices SET confirmed_at = ?
-		WHERE device_id = ? AND confirmed_at IS NULL`, formatTime(now), deviceID); err != nil {
+		WHERE `+where+` AND confirmed_at IS NULL`, append([]any{formatTime(now)}, args...)...); err != nil {
 		return err
 	}
 	for _, item := range released {

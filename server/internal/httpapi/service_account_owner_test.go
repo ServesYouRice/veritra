@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"net/http"
+	"reflect"
 	"testing"
 	"time"
 
@@ -67,9 +68,19 @@ func TestDeletingABotOwnerRevokesItsBots(t *testing.T) {
 	if !socketClosed(botLive) {
 		t.Fatal("the bot's socket stayed open after its owner was deleted")
 	}
-	count, conversation, payload := drainRevocationPending(t, bobLive)
-	if count != 1 || conversation != conversationID || payload["device_id"] != bot.deviceID || payload["account_id"] != bot.accountID {
-		t.Fatalf("Bob heard %d revocations (%q, %v), want the bot device's in %q", count, conversation, payload, conversationID)
+	// Both devices leave the group: the deleted person's and the bot's.
+	heard := drainRevocationsPending(t, bobLive)
+	want := []map[string]string{
+		{"account_id": adminID, "device_id": adminDevice},
+		{"account_id": bot.accountID, "device_id": bot.deviceID},
+	}
+	if len(heard) != len(want) {
+		t.Fatalf("Bob heard %d revocations (%v), want the owner device's and the bot device's", len(heard), heard)
+	}
+	for i, event := range heard {
+		if event.conversationID != conversationID || !reflect.DeepEqual(event.payload, want[i]) {
+			t.Fatalf("revocation %d = %v, want %v in %q", i, event, want[i], conversationID)
+		}
 	}
 	var state, coordinator string
 	if err := w.db.QueryRow(`SELECT state, coordinator_device_id FROM mls_revocations WHERE conversation_id = ? AND revoked_device_id = ?`, conversationID, bot.deviceID).Scan(&state, &coordinator); err != nil {

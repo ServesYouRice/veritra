@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
@@ -44,6 +45,8 @@ type svcWorld struct {
 	ownerToken string
 	logs       *lockedBuffer
 	source     int
+	// botOwnerKey, when set, is the owner key every genesis list names.
+	botOwnerKey ed25519.PrivateKey
 }
 
 type svcResponse struct {
@@ -183,7 +186,11 @@ func (w *svcWorld) enrolBotFor(ownerToken, username string, genesis bool) svcBot
 	addEnrollmentProof(body, reservation)
 	if genesis {
 		actor := dlActor{deviceID: reservation.DeviceID, accountID: reservation.AccountID, pub: pub, priv: priv}
-		body["device_list"] = dlSign(dlBodyAfter(reservation.AccountID, nil, w.t, devicelist.ChangeGenesis, []devicelist.Entry{actor.entry()}, nil), actor)
+		list := dlBodyAfter(reservation.AccountID, nil, w.t, devicelist.ChangeGenesis, []devicelist.Entry{actor.entry()}, nil)
+		if w.botOwnerKey != nil {
+			list.OwnerKey = w.botOwnerKey.Public().(ed25519.PublicKey)
+		}
+		body["device_list"] = dlSign(list, actor)
 	}
 	registered := w.do(http.MethodPost, "/api/v1/service/register", "", body)
 	w.expect(registered, http.StatusCreated, "")

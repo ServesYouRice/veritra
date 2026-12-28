@@ -1,8 +1,11 @@
 package storage
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+
+	"private-messenger/server/internal/devicelist"
 )
 
 // What happens to a person's service accounts (M6) when the person goes.
@@ -11,10 +14,11 @@ import (
 // PrincipalByTokenHash require an active owner), and the caller closes
 // their sockets.
 
-// ServiceDeviceRevocation is one device of a service account that its
-// owner's deletion revoked: the device.revoked event and the per-group MLS
-// revocations it queued, for the caller to announce after the commit.
-type ServiceDeviceRevocation struct {
+// AccountDeviceRevocation is one device a transaction revoked: the device.revoked
+// event (0 when it recorded none, as for a deleted account's own devices)
+// and the per-group MLS revocations it queued, for the caller to announce
+// after the commit.
+type AccountDeviceRevocation struct {
 	AccountID      string
 	DeviceID       string
 	EventID        int64
@@ -27,8 +31,9 @@ type ServiceDeviceRevocation struct {
 // of theirs it revoked.
 type AccountDeletion struct {
 	StorageKeys        []string
+	OwnRevocations     []AccountDeviceRevocation // the account's own devices
 	ServiceAccountIDs  []string
-	ServiceRevocations []ServiceDeviceRevocation
+	ServiceRevocations []AccountDeviceRevocation
 }
 
 // ownedServiceAccount is a service account an owner holds, with the devices
@@ -86,15 +91,15 @@ func markOwnedServiceDevicesRevokedTx(ctx context.Context, tx *sql.Tx, ownerAcco
 // suspended with every session and challenge gone; and the owner's unused
 // enrollment codes go. Audit rows carry ids only. The caller announces the
 // returned revocations and closes the accounts' sockets after the commit.
-func revokeOwnedServiceAccountsTx(ctx context.Context, tx *sql.Tx, ownerAccountID string, owned []ownedServiceAccount, now string) ([]ServiceDeviceRevocation, error) {
-	var revoked []ServiceDeviceRevocation
+func revokeOwnedServiceAccountsTx(ctx context.Context, tx *sql.Tx, ownerAccountID string, owned []ownedServiceAccount, now string) ([]AccountDeviceRevocation, error) {
+	var revoked []AccountDeviceRevocation
 	for _, account := range owned {
 		for _, deviceID := range account.liveDevices {
 			eventID, queued, err := revokeDeviceQueuedTx(ctx, tx, account.id, deviceID, "device.revoked", now)
 			if err != nil {
 				return nil, err
 			}
-			revoked = append(revoked, ServiceDeviceRevocation{AccountID: account.id, DeviceID: deviceID, EventID: eventID, MLSRevocations: queued})
+			revoked = append(revoked, AccountDeviceRevocation{AccountID: account.id, DeviceID: deviceID, EventID: eventID, MLSRevocations: queued})
 			if err := insertAuditEvent(ctx, tx, &ownerAccountID, "device.revoked", map[string]string{"device_id": deviceID}); err != nil {
 				return nil, err
 			}
@@ -121,6 +126,79 @@ func revokeOwnedServiceAccountsTx(ctx context.Context, tx *sql.Tx, ownerAccountI
 		return nil, err
 	}
 	return revoked, nil
+}
+
+// ServiceAccountRetirement is what RetireServiceAccount committed. It is
+// empty when this very statement had already retired the account.
+type ServiceAccountRetirement struct {
+	Revoked    []AccountDeviceRevocation
+	DeviceList *DeviceListResult
+}
+
+// RetireServiceAccount ends a service account for good: statement is the
+// version its owner key signed (change 8), which leaves the account's list
+// with no device. In one transaction it revokes every live device of the
+// account, as DELETE /api/v1/service-accounts/{id}/devices/{device_id} does,
+// and stores the version. A device revoked earlier stays revoked, so a bot
+// that was only revoked can be retired later. Sending the same statement
+// again changes nothing.
+func (s *Store) RetireServiceAccount(ctx context.Context, accountID string, statement []byte) (ServiceAccountRetirement, error) {
+	next, err := devicelist.Parse(statement)
+	if err != nil || next.Body.Change != devicelist.ChangeRetire {
+		return ServiceAccountRetirement{}, ErrInvalidDeviceList
+	}
+	now := nowString()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return ServiceAccountRetirement{}, err
+	}
+	defer tx.Rollback()
+	service, err := isServiceAccountTx(ctx, tx, accountID)
+	if err != nil {
+		return ServiceAccountRetirement{}, err
+	}
+	if !service {
+		return ServiceAccountRetirement{}, ErrNotFound
+	}
+	head, err := deviceListHeadTx(ctx, tx, accountID)
+	if err != nil {
+		return ServiceAccountRetirement{}, err
+	}
+	if head != nil && bytes.Equal(head.statement.Raw, statement) {
+		return ServiceAccountRetirement{}, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM devices WHERE account_id = ? AND revoked_at IS NULL ORDER BY id`, accountID)
+	if err != nil {
+		return ServiceAccountRetirement{}, err
+	}
+	defer rows.Close()
+	var live []string
+	for rows.Next() {
+		var deviceID string
+		if err := rows.Scan(&deviceID); err != nil {
+			return ServiceAccountRetirement{}, err
+		}
+		live = append(live, deviceID)
+	}
+	if err := rows.Err(); err != nil {
+		return ServiceAccountRetirement{}, err
+	}
+	rows.Close()
+	var out ServiceAccountRetirement
+	for _, deviceID := range live {
+		eventID, queued, err := revokeDeviceQueuedTx(ctx, tx, accountID, deviceID, "device.revoked", now)
+		if err != nil {
+			return ServiceAccountRetirement{}, err
+		}
+		out.Revoked = append(out.Revoked, AccountDeviceRevocation{AccountID: accountID, DeviceID: deviceID, EventID: eventID, MLSRevocations: queued})
+	}
+	rule := DeviceListRule{Changes: []devicelist.Change{devicelist.ChangeRetire}, RemovedRevoked: true}
+	result, err := insertDeviceListTx(ctx, tx, accountID, statement, rule, now)
+	if err != nil {
+		return ServiceAccountRetirement{}, err
+	}
+	out.DeviceList = &result
+	return out, tx.Commit()
 }
 
 // serviceAccountIDsOwnedByTx lists the ids of the service accounts

@@ -223,7 +223,10 @@ class MessageNotifier {
         envelope: envelope,
         message: local,
         now: _now(),
-        blocked: state.isBlocked(envelope.senderAccountId),
+        // The server hides a blocked account's identified messages, never its
+        // sealed ones: with no block list read yet, those stay quiet.
+        blocked: state.isBlocked(envelope.senderAccountId) ||
+            (envelope.sealed && !state.blocksKnown),
         conversationAccepted: state.conversationOpen(envelope.conversationId),
         freshness: freshness,
       );

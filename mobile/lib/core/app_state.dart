@@ -1584,7 +1584,18 @@ class AppState extends ChangeNotifier
       isMuted(conversationId) ? _mutes[conversationId] : null;
 
   bool isBlocked(String accountId) =>
+      (_blockedIds?.contains(accountId) ?? false) ||
       blockedAccounts.any((block) => block.accountId == accountId);
+
+  /// The block list this device last knew, kept in the encrypted store: the
+  /// server cannot hide a sealed sender, so the app must know whom to hide
+  /// before it hears from the server, and when it does not. Null until a
+  /// list was read once.
+  Set<String>? _blockedIds;
+
+  /// Whether this device ever read the account's block list. Until then a
+  /// sealed message raises no notification: its sender may be blocked.
+  bool get blocksKnown => _blockedIds != null || blocksLoaded;
 
   // Message requests (B8). A DM or group that someone else started, whose
   // starter this account has not accepted, waits as a request: no read
@@ -2372,6 +2383,7 @@ class AppState extends ChangeNotifier
           await localStore.loadSetting(_chatPreviewsSetting) != 'false';
       allowDirectCalls =
           await localStore.loadSetting(directCallsSetting) == 'true';
+      _blockedIds = await _loadBlockedIds();
       await loadCommunityInvitesSharedOnly();
       _updateScreenGuard();
       _armMuteTimer();
@@ -4204,9 +4216,13 @@ class AppState extends ChangeNotifier
           _profileAccountBlocked(block.accountId);
         }
       }
+      await _keepBlockedIds(
+        current,
+        {for (final block in blockedAccounts) block.accountId},
+      );
+      // Only a list that was read counts as loaded.
+      blocksLoaded = true;
     });
-    blocksLoaded = true;
-    notifyListeners();
   }
 
   Future<bool> blockAccount(String accountId) {
@@ -4222,6 +4238,9 @@ class AppState extends ChangeNotifier
         ...blockedAccounts.where((item) => item.accountId != accountId),
       ];
       _profileAccountBlocked(accountId);
+      if (_blockedIds case final known?) {
+        await _keepBlockedIds(current, {...known, accountId});
+      }
       // Blocking hides the peer's future messages server-side, so the
       // conversation list and unread counts change immediately.
       await _refreshConversations(notify: false);
@@ -4239,6 +4258,9 @@ class AppState extends ChangeNotifier
       blockedAccounts = blockedAccounts
           .where((item) => item.accountId != accountId)
           .toList(growable: false);
+      if (_blockedIds case final known?) {
+        await _keepBlockedIds(current, {...known}..remove(accountId));
+      }
       await _refreshConversations(notify: false);
     });
   }
@@ -7408,6 +7430,7 @@ class AppState extends ChangeNotifier
           await localStore.loadSetting(_chatPreviewsSetting) != 'false';
       allowDirectCalls =
           await localStore.loadSetting(directCallsSetting) == 'true';
+      _blockedIds = await _loadBlockedIds();
       await loadCommunityInvitesSharedOnly();
       _updateScreenGuard();
       final cached = await localStore.loadSnapshot();
@@ -7519,6 +7542,9 @@ class AppState extends ChangeNotifier
               await wake.check();
               blockedAccounts = await client.listBlocks(current.token);
               blocksLoaded = true;
+              _blockedIds = {
+                for (final block in blockedAccounts) block.accountId,
+              };
             } catch (_) {
               return null;
             }
@@ -10399,6 +10425,7 @@ class AppState extends ChangeNotifier
     membersByConversation = <String, List<ConversationMember>>{};
     blockedAccounts = <BlockedAccount>[];
     blocksLoaded = false;
+    _blockedIds = null;
     _mutes.clear();
     _muteTimer?.cancel();
     _muteTimer = null;
@@ -12115,14 +12142,15 @@ class AppState extends ChangeNotifier
   /// native batch limit and the server's per-request limit.
   static const _keyPackageBatchCap = 10;
 
-  /// A new device's first batch (the native default).
-  static const _initialKeyPackages = 5;
+  /// A new device's first batch, and what a low-supply hint adds: one full
+  /// request. The server calls a supply low at half of what this leaves.
+  static const _initialKeyPackages = 10;
 
   /// Most refills a low-supply hint gets in [_keyPackageRefillWindow], so
   /// the answers of a server never decide how many private keys this device
   /// stores. 50 packages a day cover the default daily claim total of 40;
   /// they live 14 days, which stays below the 1,000 the core holds.
-  static const _keyPackageRefillCap = 10;
+  static const _keyPackageRefillCap = 5;
   static const _keyPackageRefillWindow = Duration(days: 1);
 
   /// False only once this process has seen nothing owed for this session;

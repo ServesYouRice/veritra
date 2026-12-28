@@ -39,12 +39,15 @@ use crate::{SdkError, PROTOCOL};
 const PAGE: usize = 200;
 /// The one MLS suite (D145); the server refuses key packages of any other.
 const CIPHERSUITE: &str = "MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87";
-const INITIAL_KEY_PACKAGES: u32 = 5;
+const INITIAL_KEY_PACKAGES: u32 = KEY_PACKAGE_BATCH_MAX;
 const KEY_PACKAGE_BATCH_MAX: u32 = 10;
 const KEY_PACKAGE_LIFETIME_SECONDS: u64 = 14 * 24 * 3600;
 /// A fresh batch is published when the last one is this old, so claimable
 /// packages never run out by expiry (the app republishes only per Welcome).
 const KEY_PACKAGE_REFRESH_SECONDS: u64 = 7 * 24 * 3600;
+/// Most batches the server's low-supply hint gets in a day (as in the app),
+/// so its answers never decide how many private keys this device stores.
+const KEY_PACKAGE_REFILLS_PER_DAY: u32 = 5;
 const MAX_OUTBOX: usize = 1000;
 const MAX_INBOX: usize = 10_000;
 const MAX_APPLIED_COMMITS: usize = 1024;
@@ -112,6 +115,15 @@ struct State {
     /// one from before a device was revoked), across restarts too.
     #[serde(default)]
     list_heads: BTreeMap<String, (u64, String)>,
+    /// Refills after a low-supply hint since `key_package_refills_from`.
+    #[serde(default)]
+    key_package_refills: u32,
+    #[serde(default)]
+    key_package_refills_from: u64,
+    /// Accounts whose owner retired their list (L1 change 8, a bot). Final:
+    /// no device of theirs is approved again, whatever the server serves.
+    #[serde(default)]
+    retired: BTreeSet<String>,
     /// MLS commit message IDs applied, newest last (revocation confirms).
     applied_commits: VecDeque<String>,
     confirmed_revocations: BTreeSet<String>,
@@ -256,7 +268,7 @@ impl Session {
             &json!({ "invite_code": invite_code }),
         )?;
         let reservation = Self::reservation(&reserved)?;
-        let (device, fields) = Self::enrolment_fields(&reservation)?;
+        let (device, fields) = Self::enrolment_fields(&reservation, None)?;
         let mut body = json!({
             "invite_code": invite_code,
             "username": username,
@@ -300,12 +312,18 @@ impl Session {
 
     /// Registers a service device (M6) with a one-time enrolment code the
     /// owner made. No password: the device signs in by challenge.
+    ///
+    /// `owner_key` is the public key the signed device list names as the one
+    /// that may retire this bot for good ([`crate::owner`]). It can never be
+    /// added or changed later: a bot enrolled without one can only be
+    /// revoked by the server.
     pub fn register_service(
         mut client: Client,
         mut store: Store,
         enrollment_code: &str,
         device_name: &str,
         scopes: Vec<String>,
+        owner_key: Option<[u8; 32]>,
     ) -> Result<Self, SdkError> {
         crate::Sdk::open()?;
         if !store.is_empty() {
@@ -319,7 +337,7 @@ impl Session {
             &json!({ "enrollment_code": enrollment_code }),
         )?;
         let reservation = Self::reservation(&reserved)?;
-        let (device, fields) = Self::enrolment_fields(&reservation)?;
+        let (device, fields) = Self::enrolment_fields(&reservation, owner_key)?;
         let mut body = json!({
             "enrollment_code": enrollment_code,
             "enrollment_reservation_id": reservation.id,
@@ -393,7 +411,10 @@ impl Session {
     }
 
     /// A new device, its enrolment proof and its signed L1 genesis list.
-    fn enrolment_fields(reservation: &Reservation) -> Result<(MlsDevice, Value), SdkError> {
+    fn enrolment_fields(
+        reservation: &Reservation,
+        owner_key: Option<[u8; 32]>,
+    ) -> Result<(MlsDevice, Value), SdkError> {
         let device = MlsDevice::new(
             reservation.account_id.as_bytes(),
             reservation.device_id.as_bytes(),
@@ -418,6 +439,7 @@ impl Session {
                 signing_key,
             }],
             recovery_key: None,
+            owner_key,
             frank_keys: Vec::new(),
         };
         let body_bytes = l1::encode_body(&body).map_err(|_| SdkError::Crypto)?;
@@ -923,6 +945,9 @@ impl Session {
     /// (every group device must confirm before the server completes it).
     fn confirm_revocations(&mut self, report: &mut SyncReport) -> Result<(), SdkError> {
         let listed = self.authed(|c| c.get("/api/v1/mls/revocations"))?;
+        if listed.get("key_packages_low").and_then(Value::as_bool) == Some(true) {
+            self.state.owe_refill(now_unix());
+        }
         let items = listed
             .get("mls_revocations")
             .and_then(Value::as_array)
@@ -1200,16 +1225,19 @@ impl Session {
                     && p.pair.signing_key.as_slice() == leaf.signing_key
             });
             if !listed {
-                return Err(SdkError::Rejected {
-                    status: 0,
-                    code: "device_not_approved".into(),
-                });
+                // What the lists said stays, across a restart too: above all
+                // a retirement, which is final.
+                self.save()?;
+                return Err(not_approved());
             }
         }
         self.save()
     }
 
     fn device_list(&mut self, account: &str) -> Result<l1::ChainResult, SdkError> {
+        if self.state.retired.contains(account) {
+            return Err(not_approved());
+        }
         let mut statements = Vec::new();
         let mut after = 0i64;
         loop {
@@ -1240,29 +1268,7 @@ impl Session {
         }
         let chain =
             l1::check_chain(account.as_bytes(), &statements).map_err(|_| SdkError::Crypto)?;
-        let list_id: String = chain.list_id.iter().map(|b| format!("{b:02x}")).collect();
-        match self.state.list_pins.get(account) {
-            Some(pinned) if *pinned != list_id => {
-                return Err(SdkError::Rejected {
-                    status: 0,
-                    code: "device_list_changed".into(),
-                })
-            }
-            Some(_) => {}
-            None => {
-                self.state.list_pins.insert(account.to_owned(), list_id);
-            }
-        }
-        let head = (chain.head.body.version, hex(&chain.head.list_hash()));
-        if let Some((version, hash)) = self.state.list_heads.get(account) {
-            if !extends_pinned_head(&statements, head.0, *version, hash) {
-                return Err(SdkError::Rejected {
-                    status: 0,
-                    code: "device_list_rolled_back".into(),
-                });
-            }
-        }
-        self.state.list_heads.insert(account.to_owned(), head);
+        self.state.pin_list(account, &statements, &chain)?;
         Ok(chain)
     }
 }
@@ -1288,11 +1294,78 @@ impl State {
             key_packages_published_at: 0,
             list_pins: BTreeMap::new(),
             list_heads: BTreeMap::new(),
+            key_package_refills: 0,
+            key_package_refills_from: 0,
+            retired: BTreeSet::new(),
             applied_commits: VecDeque::new(),
             confirmed_revocations: BTreeSet::new(),
             stopped: false,
             host_data: String::new(),
         }
+    }
+
+    /// The server holds few unclaimed key packages of this device: owes a
+    /// full batch, up to the daily cap. Stored with the next save, before
+    /// anything is published.
+    fn owe_refill(&mut self, now: u64) {
+        let same_day =
+            self.key_package_refills_from <= now && now - self.key_package_refills_from < 24 * 3600;
+        if !same_day {
+            self.key_package_refills_from = now;
+            self.key_package_refills = 0;
+        }
+        if self.key_packages_owed >= KEY_PACKAGE_BATCH_MAX
+            || self.key_package_refills >= KEY_PACKAGE_REFILLS_PER_DAY
+        {
+            return;
+        }
+        self.key_packages_owed = KEY_PACKAGE_BATCH_MAX;
+        self.key_package_refills += 1;
+    }
+
+    /// Holds a checked chain against what this device pinned for `account`
+    /// and moves the pin. A retirement of the pinned list wins over every
+    /// other version, newer ones included: the owner key is fixed by the
+    /// genesis, and the holder of a stolen bot key can sign versions too.
+    fn pin_list(
+        &mut self,
+        account: &str,
+        statements: &[l1::Statement],
+        chain: &l1::ChainResult,
+    ) -> Result<(), SdkError> {
+        let refused = |code: &str| {
+            Err(SdkError::Rejected {
+                status: 0,
+                code: code.into(),
+            })
+        };
+        let list_id = hex(&chain.list_id);
+        match self.list_pins.get(account) {
+            Some(pinned) if *pinned != list_id => return refused("device_list_changed"),
+            Some(_) => {}
+            None => {
+                self.list_pins.insert(account.to_owned(), list_id);
+            }
+        }
+        let head = (chain.head.body.version, hex(&chain.head.list_hash()));
+        if l1::is_retirement(&chain.head) {
+            self.retired.insert(account.to_owned());
+        } else if self.retired.contains(account) {
+            return refused("device_not_approved");
+        } else if let Some((version, hash)) = self.list_heads.get(account) {
+            if !extends_pinned_head(statements, head.0, *version, hash) {
+                return refused("device_list_rolled_back");
+            }
+        }
+        self.list_heads.insert(account.to_owned(), head);
+        Ok(())
+    }
+}
+
+fn not_approved() -> SdkError {
+    SdkError::Rejected {
+        status: 0,
+        code: "device_not_approved".into(),
     }
 }
 
@@ -1369,6 +1442,7 @@ mod tests {
                 })
                 .collect(),
             recovery_key: None,
+            owner_key: None,
             frank_keys: Vec::new(),
         };
         let bytes = l1::encode_body(&body).unwrap();
@@ -1396,6 +1470,82 @@ mod tests {
         // A different statement at the pinned version (a fork).
         let fork = statement(2, v1.list_hash(), 3);
         assert!(!extends_pinned_head(&[v1, fork], 2, 2, &h2));
+    }
+
+    #[test]
+    fn a_low_supply_hint_owes_a_batch_up_to_the_daily_cap() {
+        let mut state = State::new(
+            "acct_1".into(),
+            "dev_1".into(),
+            Credential::Service { scopes: vec![] },
+            false,
+        );
+        let day = 24 * 3600;
+        let now = 1_800_000_000;
+        state.key_packages_owed = 0;
+        for refill in 1..=KEY_PACKAGE_REFILLS_PER_DAY {
+            state.owe_refill(now);
+            // Still owed: the hint again adds nothing.
+            state.owe_refill(now + 1);
+            assert_eq!(state.key_packages_owed, KEY_PACKAGE_BATCH_MAX);
+            assert_eq!(state.key_package_refills, refill);
+            state.key_packages_owed = 0;
+        }
+        // A server that always says low gets no more today, restart or not.
+        let bytes = serde_json::to_vec(&state).unwrap();
+        let mut state: State = serde_json::from_slice(&bytes).unwrap();
+        state.owe_refill(now + day - 1);
+        assert_eq!(state.key_packages_owed, 0);
+        state.owe_refill(now + day);
+        assert_eq!(state.key_packages_owed, KEY_PACKAGE_BATCH_MAX);
+        assert_eq!(state.key_package_refills, 1);
+    }
+
+    #[test]
+    fn a_retired_bot_stays_refused_whatever_the_server_serves_next() {
+        let vector: Value = serde_json::from_str(include_str!(
+            "../../../testing/vectors/l1-owner-key-v1.json"
+        ))
+        .unwrap();
+        let account = vector["account_id"].as_str().unwrap();
+        let chain = |names: &[&str]| {
+            let statements: Vec<l1::Statement> = names
+                .iter()
+                .map(|name| {
+                    let text = vector[*name].as_str().unwrap();
+                    let raw: Vec<u8> = (0..text.len())
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+                        .collect();
+                    l1::parse_statement(&raw).unwrap()
+                })
+                .collect();
+            let result = l1::check_chain(account.as_bytes(), &statements).unwrap();
+            (statements, result)
+        };
+        let mut state = State::new(
+            "acct_1".into(),
+            "dev_1".into(),
+            Credential::Service { scopes: vec![] },
+            false,
+        );
+        let pin = |state: &mut State, names: &[&str]| {
+            let (statements, result) = chain(names);
+            state.pin_list(account, &statements, &result)
+        };
+        // The holder of the stolen key adds a second device first; the
+        // owner's retirement sits on the version before it and still wins.
+        pin(&mut state, &["genesis_hex", "add_hex"]).unwrap();
+        pin(&mut state, &["genesis_hex", "retire_after_genesis_hex"]).unwrap();
+        assert!(state.retired.contains(account));
+        // Across a restart, neither branch is taken back.
+        let bytes = serde_json::to_vec(&state).unwrap();
+        let mut state: State = serde_json::from_slice(&bytes).unwrap();
+        for replay in [&["genesis_hex", "add_hex"][..], &["genesis_hex"][..]] {
+            assert_eq!(pin(&mut state, replay), Err(not_approved()));
+        }
+        // The same retirement again is no news.
+        pin(&mut state, &["genesis_hex", "retire_after_genesis_hex"]).unwrap();
     }
 
     #[test]

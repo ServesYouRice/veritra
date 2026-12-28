@@ -833,11 +833,17 @@ abstract class LocalStore {
   Future<DeviceListPin?> loadDeviceListPin(String accountId);
 
   /// Writes [pin] only while the stored pin is at [expectedVersion] (null:
-  /// none) and not in conflict. Returns whether it was written.
+  /// none), not in conflict and not retired. Returns whether it was written.
   Future<bool> saveDeviceListPin(
     DeviceListPin pin, {
     required int? expectedVersion,
   });
+
+  /// Replaces whatever pin is stored for [pin.accountId], a conflicted or a
+  /// newer one included, with the retirement [pin] of the same list identity
+  /// ([DeviceListPin.retired]). Final: nothing replaces it. Returns whether
+  /// the stored pin is retired now.
+  Future<bool> retireDeviceListPin(DeviceListPin pin);
   Future<void> touchDeviceListPin(String accountId, int checkedAt);
   Future<void> saveDeviceListConflict({
     required String accountId,
@@ -2225,7 +2231,9 @@ class MemoryLocalStore implements LocalStore {
     final current = _deviceListPins[pin.accountId];
     if (current?.version != expectedVersion) return false;
     if (current != null &&
-        (current.conflict || pin.version < current.version)) {
+        (current.conflict ||
+            current.retired ||
+            pin.version < current.version)) {
       return false;
     }
     // Review M2: the first pin's time stays as the pin advances.
@@ -2234,6 +2242,23 @@ class MemoryLocalStore implements LocalStore {
           ? (pin.pinnedAt ?? pin.checkedAt)
           : (current.pinnedAt ?? current.checkedAt),
     );
+    return true;
+  }
+
+  @override
+  Future<bool> retireDeviceListPin(DeviceListPin pin) async {
+    final current = _deviceListPins[pin.accountId];
+    if (current == null ||
+        !pin.retired ||
+        !_sameDeviceListBytes(current.listId, pin.listId)) {
+      return false;
+    }
+    if (!current.retired) {
+      _deviceListPins[pin.accountId] = pin.copyWith(
+        conflict: false,
+        pinnedAt: current.pinnedAt ?? current.checkedAt,
+      );
+    }
     return true;
   }
 
@@ -2253,6 +2278,7 @@ class MemoryLocalStore implements LocalStore {
     required int recordedAt,
   }) async {
     final pin = _deviceListPins[accountId];
+    if (pin != null && pin.retired) return;
     if (pin != null) {
       _deviceListPins[accountId] = pin.copyWith(conflict: true);
     }
@@ -4542,6 +4568,10 @@ class SecureLocalStore implements LocalStore {
         pin,
         expectedVersion: expectedVersion,
       );
+
+  @override
+  Future<bool> retireDeviceListPin(DeviceListPin pin) async =>
+      (await _database()).retireDeviceListPin(pin);
 
   @override
   Future<void> touchDeviceListPin(String accountId, int checkedAt) async =>

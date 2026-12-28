@@ -264,6 +264,10 @@ class DeviceListPins {
     if (pin != null && pin.conflict) {
       return DeviceListStatus(DeviceListState.conflict, pin);
     }
+    // A bot its owner retired: final, so there is nothing more to ask.
+    if (pin != null && pin.retired) {
+      return DeviceListStatus(DeviceListState.ok, pin, fresh: true);
+    }
     final now = _clock();
     final last = _lastFetch[accountId];
     if (!force && last != null && now.difference(last) < minRefresh) {
@@ -615,11 +619,23 @@ class DeviceListPins {
     // Ask from the version below the pin, so the server must show the
     // pinned head itself again: a different statement there is a fork.
     final after = pin.version - 1;
-    final statements = await statementsAfter(accountId, after);
+    final List<({int version, Uint8List statement})>? statements;
+    try {
+      statements = await statementsAfter(accountId, after);
+    } on _DeviceListBehind {
+      // A shorter list is not trusted, unless its owner ended it there.
+      final retired = await _adoptRetirement(accountId, pin);
+      if (retired == null) rethrow;
+      return retired;
+    }
     // A list not shown to this account, or a lower head: nothing changes,
     // and the pin is not fresh.
     if (statements == null) throw const _DeviceListNotShown();
-    if (statements.isEmpty) throw _DeviceListBehind(after);
+    if (statements.isEmpty) {
+      final retired = await _adoptRetirement(accountId, pin);
+      if (retired == null) throw _DeviceListBehind(after);
+      return retired;
+    }
     if (!_same(statements.first.statement, pin.headStatement)) {
       return _maybeConflict(accountId, pin, statements.first.statement);
     }
@@ -661,6 +677,38 @@ class DeviceListPins {
     return DeviceListStatus(DeviceListState.ok, next, fresh: complete);
   }
 
+  /// Pins the retirement (L1 change 8) of [accountId]'s list when that is
+  /// what the server serves, on whichever branch it sits; null otherwise.
+  ///
+  /// The owner key is fixed by the genesis, so a verified retirement of the
+  /// same list identity is the owner's word. It wins over every version a
+  /// listed device signed, later ones included: the holder of a stolen bot
+  /// key can sign versions of its own, and those must not hold it off.
+  Future<DeviceListStatus?> _adoptRetirement(
+    String accountId,
+    DeviceListPin pin, [
+    List<({int version, Uint8List statement})>? served,
+  ]) async {
+    final List<({int version, Uint8List statement})>? whole;
+    try {
+      whole = served ?? await statementsAfter(accountId, 0);
+    } on Object {
+      return null;
+    }
+    if (whole == null || whole.isEmpty) return null;
+    final DeviceListPin chain;
+    try {
+      chain = _verifyChain(accountId, [
+        for (final item in whole) item.statement,
+      ]);
+    } on NativeCryptoException {
+      return null;
+    }
+    if (!chain.retired || !_same(chain.listId, pin.listId)) return null;
+    if (!await store.retireDeviceListPin(chain)) return null;
+    return DeviceListStatus(DeviceListState.ok, chain, fresh: true);
+  }
+
   /// The server showed another statement at the pinned version. It is a
   /// conflict only if the whole chain it serves verifies and grows from the
   /// pinned list identity (the same version 1): the other statement is then
@@ -675,6 +723,8 @@ class DeviceListPins {
     List<int> other,
   ) async {
     final whole = await statementsAfter(accountId, 0);
+    final retired = await _adoptRetirement(accountId, pin, whole);
+    if (retired != null) return retired;
     if (whole == null || whole.length < pin.version) {
       return DeviceListStatus(DeviceListState.ok, pin);
     }
@@ -751,7 +801,8 @@ class DeviceListPins {
     if (!_same(chain.listId, stored.listId)) {
       throw const DeviceListResetRefused('another list identity');
     }
-    _checkProvenBranch(statements, proofs, stored);
+    // A retirement is the owner's word on either branch and approves nothing.
+    if (!chain.retired) _checkProvenBranch(statements, proofs, stored);
     final newDevices = chain.listed
         .where(
           (key) => !stored.listed.any(
@@ -824,7 +875,9 @@ class DeviceListPins {
     if (proofs.isEmpty) {
       throw const DeviceListResetRefused('no fork proof is kept');
     }
-    _checkProvenBranch(plan._statements, proofs, stored);
+    if (!plan.chain.retired) {
+      _checkProvenBranch(plan._statements, proofs, stored);
+    }
     final now = _nowMs;
     final chain = plan.chain.copyWith(checkedAt: now, pinnedAt: now);
     if (!await store.replaceConflictedDeviceListPin(

@@ -265,7 +265,8 @@ func TestRevocationWithNoEligibleDeviceReportsNoCoordinator(t *testing.T) {
 }
 
 // A device that must confirm a revocation and is then revoked, or whose
-// account is deleted, never confirms. It stops holding the revocation at
+// account is deleted or leaves the conversation, never confirms. It stops
+// holding the revocation at
 // commit_submitted: the revocation completes, with one completion event.
 func TestRevokedOrDeletedConfirmingDeviceReleasesTheRevocation(t *testing.T) {
 	for _, tc := range []struct {
@@ -274,6 +275,16 @@ func TestRevokedOrDeletedConfirmingDeviceReleasesTheRevocation(t *testing.T) {
 	}{
 		{"revoked", func(t *testing.T, ctx context.Context, f rosteredRevocation) {
 			if _, err := f.store.RevokeDeviceWithSyncEvent(ctx, f.carol.Account.ID, coordCarol); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"left the conversation", func(t *testing.T, ctx context.Context, f rosteredRevocation) {
+			if _, err := f.store.RemoveConversationMember(ctx, f.conversation.ID, f.carol.Account.ID, f.carol.Account.ID); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"removed from the conversation", func(t *testing.T, ctx context.Context, f rosteredRevocation) {
+			if _, err := f.store.RemoveConversationMember(ctx, f.conversation.ID, f.owner.Account.ID, f.carol.Account.ID); err != nil {
 				t.Fatal(err)
 			}
 		}},
@@ -339,5 +350,45 @@ func TestConfirmingDeviceRevokedBeforeTheCommitDoesNotHoldIt(t *testing.T) {
 	if err := f.store.db.QueryRowContext(ctx, `SELECT state FROM mls_revocations WHERE conversation_id = ? AND revoked_device_id = ?`,
 		f.conversation.ID, coordTablet).Scan(&state); err != nil || state != "completed" {
 		t.Fatalf("state = %q, err = %v, want completed", state, err)
+	}
+}
+
+// Leaving one conversation releases nothing anywhere else, and only for the
+// account that left: the devices of members who stay must still confirm.
+func TestLeavingReleasesOnlyTheLeaversConfirmations(t *testing.T) {
+	ctx := context.Background()
+	f := newRosteredRevocation(t, ctx)
+	if err := f.revocationBundle(ctx, f.bob.Account.ID, coordBob, 1, "coordinator"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.store.CreateConversation(ctx, CreateConversationInput{Kind: "group", CreatedBy: f.owner.Account.ID,
+		MemberAccountIDs: []string{f.carol.Account.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.store.RemoveConversationMember(ctx, other.ID, f.carol.Account.ID, f.carol.Account.ID); err != nil {
+		t.Fatal(err)
+	}
+	open := func(device string) int {
+		return testRowCount(t, ctx, f.store, `SELECT COUNT(*) FROM mls_revocation_required_devices
+			WHERE conversation_id = ? AND device_id = ? AND confirmed_at IS NULL`, f.conversation.ID, device)
+	}
+	if open(coordCarol) != 1 || open(f.owner.Device.ID) != 1 {
+		t.Fatal("leaving another conversation released a confirmation here")
+	}
+	if _, err := f.store.RemoveConversationMember(ctx, f.conversation.ID, f.carol.Account.ID, f.carol.Account.ID); err != nil {
+		t.Fatal(err)
+	}
+	if open(coordCarol) != 0 || open(f.owner.Device.ID) != 1 {
+		t.Fatal("want only the leaver's confirmation released")
+	}
+	if n := completedRevocationEvents(t, ctx, f.store, f.conversation.ID, coordTablet); n != 0 {
+		t.Fatalf("completed with a member's confirmation missing: %d events", n)
+	}
+	if _, err := f.store.ConfirmMLSRevocation(ctx, f.conversation.ID, coordTablet, f.owner.Account.ID, f.owner.Device.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := completedRevocationEvents(t, ctx, f.store, f.conversation.ID, coordTablet); n != 1 {
+		t.Fatalf("completion events = %d, want 1", n)
 	}
 }

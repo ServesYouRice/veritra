@@ -15,7 +15,7 @@ func TestLimitsDefaultWhenUnset(t *testing.T) {
 	}
 	got := cfg.Limits.WithDefaults()
 	want := Limits{AccountStorageBytes: 512 << 20, AccountBlobs: 10000, DevicesPerAccount: 4, ConversationMembers: 250,
-		ConversationsPerAccount: 1000, KeyPackageClaimsPerTarget: 25, KeyPackageClaimsTotal: 40, KeyPackageClaimsShare: 1, KeyPackageSupplyLow: 3, MLSSelfUpdateMinutes: 60, DeliveriesPerMinute: 1000, WriteBytesPerHour: 64 << 20, AttachmentBytes: 48 << 20, SocketsPerIPv6Prefix: 200, SocketsPerIPv4Address: 20}
+		ConversationsPerAccount: 1000, KeyPackageClaimsPerTarget: 25, KeyPackageClaimsTotal: 40, KeyPackageClaimsShare: 1, KeyPackageSupplyLow: 5, MLSSelfUpdateMinutes: 60, DeliveriesPerMinute: 1000, WriteBytesPerHour: 64 << 20, AttachmentBytes: 48 << 20, SocketsPerIPv6Prefix: 200, SocketsPerIPv4Address: 20}
 	if got != want {
 		t.Fatalf("defaults = %+v, want %+v", got, want)
 	}

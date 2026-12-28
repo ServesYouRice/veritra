@@ -26,6 +26,13 @@ DeviceListPin _pin(int version, {bool conflict = false}) => DeviceListPin(
           addedVersion: 1,
           removedVersion: version > 1 ? version : 0,
         ),
+        // Still listed: only a retirement leaves a list with no device.
+        DeviceListKeyRow(
+          deviceId: [1, 3],
+          signingKey: Uint8List(deviceSigningKeyBytes)..[0] = 8,
+          addedVersion: 1,
+          removedVersion: 0,
+        ),
       ],
     );
 
@@ -78,8 +85,9 @@ void main() {
           final read = (await store.loadDeviceListPin('acct_a'))!;
           expect(read.version, 3);
           expect(read.recoveryKey![1], 5);
-          expect(read.keys.single.removedVersion, 3);
-          expect(read.listed, isEmpty);
+          expect(read.keys.first.removedVersion, 3);
+          // The removed device is out; the other one is still listed.
+          expect(read.listed.single.deviceId, [1, 3]);
         },
       );
 
@@ -220,8 +228,8 @@ void main() {
       expect(pin.headStatement, [2, 1, 2]);
       expect(pin.recoveryKey, Uint8List(32)..[1] = 5);
       expect(pin.pinnedAt, 10);
-      expect(pin.keys.single.removedVersion, 2);
-      expect(pin.keys.single.frankKey, isNull);
+      expect(pin.keys.first.removedVersion, 2);
+      expect(pin.keys.first.frankKey, isNull);
       final conflicted = (await db.readDeviceListPin('acct_b'))!;
       expect(conflicted.conflict, isTrue);
       expect(conflicted.keys.single.listed, isTrue);

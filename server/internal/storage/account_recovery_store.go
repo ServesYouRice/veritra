@@ -369,8 +369,10 @@ type RecoveryCompletion struct {
 	SessionIssued bool
 	// RevokedDevices and RevokedEventIDs are the old devices this
 	// completion revoked and their device.revoked sync events.
-	RevokedDevices   []string
-	RevokedEventIDs  []int64
+	RevokedDevices  []string
+	RevokedEventIDs []int64
+	// MLSRevocations are, per old device, the group removals it queued.
+	MLSRevocations   [][]QueuedMLSRevocation
 	RecoveredEventID int64
 }
 
@@ -501,11 +503,12 @@ func (s *Store) CompleteRecovery(ctx context.Context, id, claimTokenHash, sessio
 		return RecoveryCompletion{}, err
 	}
 	for _, deviceID := range oldDevices {
-		eventID, err := revokeDeviceTx(ctx, tx, record.AccountID, deviceID, "device.revoked", nowText)
+		eventID, queued, err := revokeDeviceQueuedTx(ctx, tx, record.AccountID, deviceID, "device.revoked", nowText)
 		if err != nil {
 			return RecoveryCompletion{}, err
 		}
 		completion.RevokedEventIDs = append(completion.RevokedEventIDs, eventID)
+		completion.MLSRevocations = append(completion.MLSRevocations, queued)
 	}
 	// Completion means the user lost every device: passkeys registered on a
 	// lost phone, or by whoever held it, do not outlive it (B7, O5). A synced

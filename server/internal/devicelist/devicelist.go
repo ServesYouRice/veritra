@@ -69,7 +69,14 @@ const (
 	// ChangeFrankKey (L2-3): a listed device sets its own franking key, from
 	// none to some, and changes nothing else.
 	ChangeFrankKey Change = 7
+	// ChangeRetire (crypto ABI 30): the owner key a bot's genesis named ends
+	// the list. It lists no device and nothing can follow it.
+	ChangeRetire Change = 8
 )
+
+// keyKindOwner says a body's list key is an owner key (0 none, 1 recovery
+// key). 2 was malformed before the owner key existed and still is.
+const keyKindOwner = 3
 
 // SignerKind says what kind of key signed a version.
 type SignerKind uint8
@@ -77,6 +84,7 @@ type SignerKind uint8
 const (
 	SignerDevice      SignerKind = 1
 	SignerRecoveryKey SignerKind = 2
+	SignerOwnerKey    SignerKind = 3
 )
 
 // ErrMalformed reports bytes that are not one well-formed VDL1 statement.
@@ -95,6 +103,7 @@ var (
 	ErrBadRecoveryKey  = errors.New("devicelist: recovery key does not follow the rules for this change")
 	ErrReturningDevice = errors.New("devicelist: a removed or recovered-away device or key cannot return")
 	ErrNotGenesis      = errors.New("devicelist: first version must be a genesis")
+	ErrBadOwnerKey     = errors.New("devicelist: the owner key is fixed by the first version")
 	ErrBadFrankKey     = errors.New("devicelist: franking keys do not follow the rules for this change")
 )
 
@@ -116,6 +125,9 @@ type Body struct {
 	// RecoveryKey is the 32-byte key derived from the user's recovery key,
 	// or nil when the list has none.
 	RecoveryKey []byte
+	// OwnerKey is the 32-byte Ed25519 key that may retire a bot's list, or
+	// nil. Fixed by the genesis, never together with a recovery key.
+	OwnerKey []byte
 	// FrankKeys are the listed devices' X25519 franking keys, sorted by
 	// device id; every id is listed in Entries. May be empty.
 	FrankKeys []FrankKey
@@ -144,7 +156,7 @@ type Statement struct {
 	// BodyBytes are the exact bytes the hash and the signature cover.
 	BodyBytes      []byte
 	SignerKind     SignerKind
-	SignerDeviceID string // empty for SignerRecoveryKey
+	SignerDeviceID string // empty for SignerRecoveryKey and SignerOwnerKey
 	Signature      []byte
 	// Raw is the whole statement as parsed.
 	Raw []byte
@@ -209,11 +221,11 @@ func (r *reader) id() string {
 }
 
 // Parse reads exactly one statement. It refuses a statement over
-// MaxStatementBytes, a wrong magic or format, a trailing byte, a count of 0 or
-// above MaxEntries, entries that are not strictly ascending by device id bytes,
-// a repeated signing key, a recovery key that is not a canonical, valid,
+// MaxStatementBytes, a wrong magic or format, a trailing byte, a count of 0
+// (except in change 8, which must have it) or above MaxEntries, entries that are not strictly ascending by device id bytes,
+// a repeated signing key, a recovery or owner key that is not a canonical, valid,
 // non-small-order Ed25519 point (a key the clients' strict verifier would
-// refuse), a recovery flag other than 0 or 1, a version 0, a genesis
+// refuse), a key kind other than 0, 1 or 2, a version 0, a genesis
 // (change 1 or 6) that is not version 1 or a version 1 that is not a genesis,
 // a prev_hash that is not all zero on version 1, and a signer that does not fit
 // its kind. Whether the chain rules hold is CheckStep's business.
@@ -235,8 +247,8 @@ func Parse(statement []byte) (Statement, error) {
 	body.CreatedAtMs = r.u64()
 	body.Change = Change(r.u8())
 	count := int(r.u8())
-	if !r.ok || body.Version == 0 || count < 1 || count > MaxEntries ||
-		body.Change < ChangeGenesis || body.Change > ChangeFrankKey {
+	if !r.ok || body.Version == 0 || (count == 0) != (body.Change == ChangeRetire) || count > MaxEntries ||
+		body.Change < ChangeGenesis || body.Change > ChangeRetire {
 		return Statement{}, ErrMalformed
 	}
 	zero := make([]byte, hashSize)
@@ -266,6 +278,11 @@ func Parse(statement []byte) (Statement, error) {
 	case 1:
 		body.RecoveryKey = append([]byte(nil), r.take(keySize)...)
 		if !r.ok || !ValidPublicKey(body.RecoveryKey) {
+			return Statement{}, ErrMalformed
+		}
+	case keyKindOwner:
+		body.OwnerKey = append([]byte(nil), r.take(keySize)...)
+		if !r.ok || !ValidPublicKey(body.OwnerKey) {
 			return Statement{}, ErrMalformed
 		}
 	default:
@@ -304,7 +321,7 @@ func Parse(statement []byte) (Statement, error) {
 	case SignerDevice:
 		out.SignerDeviceID = r.id()
 		sigSize = deviceSigSize
-	case SignerRecoveryKey:
+	case SignerRecoveryKey, SignerOwnerKey:
 		if r.u16() != 0 {
 			return Statement{}, ErrMalformed
 		}
@@ -331,7 +348,7 @@ func (s Statement) Hash() []byte {
 }
 
 // signedMessage is the label, the SHA-256 of the body, the signer kind and
-// lp(signer device id, empty for the recovery key). The design writes the
+// lp(signer device id, empty for the recovery and owner keys). The design writes the
 // label with no length prefix.
 func (s Statement) signedMessage() []byte {
 	digest := sha256.Sum256(s.BodyBytes)
@@ -346,14 +363,14 @@ func (s Statement) signedMessage() []byte {
 
 // VerifySignature checks the signature under key: a device's ML-DSA-87 key
 // for a device signer (internal/devicesig, the crypto core's rule), the
-// recovery key for signer kind 2. For the recovery key Go's crypto/ed25519 is
+// recovery key for signer kind 2, the owner key for kind 3. For both Go's crypto/ed25519 is
 // the check here; clients verify strictly. An honest signer's signature
 // passes both.
 func (s Statement) VerifySignature(key []byte) bool {
 	switch s.SignerKind {
 	case SignerDevice:
 		return devicesig.Verify(key, s.signedMessage(), s.Signature)
-	case SignerRecoveryKey:
+	case SignerRecoveryKey, SignerOwnerKey:
 		return len(key) == ed25519.PublicKeySize && len(s.Signature) == ed25519.SignatureSize &&
 			ed25519.Verify(ed25519.PublicKey(key), s.signedMessage(), s.Signature)
 	default:
@@ -407,6 +424,11 @@ func CheckStep(accountID string, history History, next Statement) error {
 		return ErrPrevHash
 	}
 	prev := head.Body
+	// The owner key is fixed by the genesis: no change sets, replaces or
+	// drops it, a retirement included.
+	if !bytes.Equal(prev.OwnerKey, body.OwnerKey) || (prev.OwnerKey == nil) != (body.OwnerKey == nil) {
+		return ErrBadOwnerKey
+	}
 	// A franking key is fixed: every device listed before and after keeps
 	// exactly the key (or none) it had. Change 7 is the one exception, for
 	// its signer only, checked below.
@@ -516,6 +538,15 @@ func CheckStep(accountID string, history History, next Statement) error {
 		if had || !has || !frankKept(prev, body, next.SignerDeviceID) {
 			return ErrBadFrankKey
 		}
+	case ChangeRetire:
+		// Only the owner key, and only while the list has devices: a retired
+		// list is final. Parse tied change 8 to no entries.
+		if next.SignerKind != SignerOwnerKey || prev.OwnerKey == nil {
+			return ErrBadSigner
+		}
+		if len(prev.Entries) == 0 {
+			return ErrBadChange
+		}
 	default:
 		// A genesis (1, 6) can only be version 1.
 		return ErrBadChange
@@ -530,13 +561,20 @@ func CheckStep(accountID string, history History, next Statement) error {
 		if !next.VerifySignature(prev.RecoveryKey) {
 			return ErrBadSignature
 		}
+	case SignerOwnerKey:
+		if !next.VerifySignature(prev.OwnerKey) {
+			return ErrBadSignature
+		}
+	default:
+		return ErrBadSigner
 	}
 	return nil
 }
 
 // checkGenesis is the first version of a chain: change 1 (the one registering
 // device lists itself and signs) or change 6 (a listed device signs the
-// account's reviewed devices). Neither carries a recovery key.
+// account's reviewed devices). Neither carries a recovery key; only change 1
+// may carry an owner key (a bot's list).
 func checkGenesis(next Statement) error {
 	body := next.Body
 	if body.Version != 1 {
@@ -547,6 +585,9 @@ func checkGenesis(next Statement) error {
 	}
 	if body.RecoveryKey != nil {
 		return ErrBadRecoveryKey
+	}
+	if body.OwnerKey != nil && body.Change != ChangeGenesis {
+		return ErrBadOwnerKey
 	}
 	if next.SignerKind != SignerDevice {
 		return ErrBadSigner
@@ -659,11 +700,15 @@ func Encode(body Body, kind SignerKind, signerDeviceID string, signature []byte)
 		out = appendLP(out, entry.DeviceID)
 		out = append(out, entry.SigningKey...)
 	}
-	if body.RecoveryKey == nil {
-		out = append(out, 0)
-	} else {
+	switch {
+	case body.OwnerKey != nil:
+		out = append(out, keyKindOwner)
+		out = append(out, body.OwnerKey...)
+	case body.RecoveryKey != nil:
 		out = append(out, 1)
 		out = append(out, body.RecoveryKey...)
+	default:
+		out = append(out, 0)
 	}
 	out = append(out, byte(len(body.FrankKeys)))
 	for _, frank := range body.FrankKeys {
@@ -695,6 +740,11 @@ func SignDevice(body Body, signerDeviceID string, key devicesig.Signer) []byte {
 // SignRecovery signs as the recovery key (signer kind 2, Ed25519).
 func SignRecovery(body Body, key ed25519.PrivateKey) []byte {
 	return Sign(body, SignerRecoveryKey, "", func(message []byte) []byte { return ed25519.Sign(key, message) })
+}
+
+// SignOwner signs as the owner key of a bot's list (signer kind 3, Ed25519).
+func SignOwner(body Body, key ed25519.PrivateKey) []byte {
+	return Sign(body, SignerOwnerKey, "", func(message []byte) []byte { return ed25519.Sign(key, message) })
 }
 
 func appendLP(out []byte, s string) []byte {

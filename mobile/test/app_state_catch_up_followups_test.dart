@@ -58,7 +58,7 @@ void main() {
     harness.state.handleAppLifecycleState(AppLifecycleState.resumed);
     await harness.waitFor(() => api.revocationReads > reads);
     await Future<void>.delayed(const Duration(milliseconds: 100));
-    expect(api.published, <int>[5]);
+    expect(api.published, <int>[10]);
     harness.dispose();
   });
 
@@ -77,27 +77,27 @@ void main() {
 
     // Every hint is followed at once up to the cap, and no further.
     await catchUp(6);
-    expect(api.published, hasLength(greaterThan(5)));
+    expect(api.published, hasLength(greaterThan(3)));
     await catchUp(9);
-    expect(api.published, List<int>.filled(10, 5));
+    expect(api.published, List<int>.filled(5, 10));
 
     // A restart keeps the count.
     harness.dispose();
     harness = await _Harness.start(api, store: store);
     await catchUp(2);
-    expect(api.published, hasLength(10));
+    expect(api.published, hasLength(5));
 
     // The next day has its own.
     const setting = 'mls.key_package_need';
     final record =
         jsonDecode((await store.loadSetting(setting))!) as Map<String, Object?>;
-    expect(record['refills'], 10);
+    expect(record['refills'], 5);
     record['refills_from'] = DateTime.now()
         .subtract(const Duration(days: 1, minutes: 1))
         .millisecondsSinceEpoch;
     await store.saveSetting(setting, jsonEncode(record));
     await catchUp(1);
-    expect(api.published, hasLength(11));
+    expect(api.published, hasLength(6));
     harness.dispose();
   });
 
@@ -112,7 +112,7 @@ void main() {
     await harness.waitFor(() => api.revocationReads > reads);
     await Future<void>.delayed(const Duration(milliseconds: 100));
     final owed = await harness.store.loadSetting('mls.key_package_need');
-    expect((jsonDecode(owed!) as Map)['need'], 5);
+    expect((jsonDecode(owed!) as Map)['need'], 10);
     harness.dispose();
   });
 

@@ -117,6 +117,9 @@ func (s *Store) removeCommunityMemberTx(ctx context.Context, tx *sql.Tx, communi
 		if _, err := tx.ExecContext(ctx, `DELETE FROM memberships WHERE conversation_id = ? AND account_id = ?`, conversationID, targetAccountID); err != nil {
 			return CommunityRemoval{}, err
 		}
+		if err := releaseDepartedMLSRevocationConfirmations(ctx, tx, conversationID, targetAccountID, parseTime(now)); err != nil {
+			return CommunityRemoval{}, err
+		}
 		// Cursors of a member who is gone must not come back if they join again.
 		for _, query := range []string{
 			`DELETE FROM delivery_receipts WHERE conversation_id = ? AND account_id = ?`,

@@ -118,6 +118,7 @@ fn body(
         change,
         entries: sorted_pairs(entries),
         recovery_key,
+        owner_key: None,
         frank_keys: sorted_franks(franks),
     }
 }
@@ -140,10 +141,11 @@ fn sign_raw(body_bytes: &[u8], signer: &Signer, key: Key<'_>) -> Vec<u8> {
     out.push(match signer {
         Signer::Device(_) => SIGNER_DEVICE,
         Signer::Recovery => SIGNER_RECOVERY,
+        Signer::Owner => SIGNER_OWNER,
     });
     let id: &[u8] = match signer {
         Signer::Device(id) => id,
-        Signer::Recovery => &[],
+        Signer::Recovery | Signer::Owner => &[],
     };
     out.extend_from_slice(&(id.len() as u16).to_be_bytes());
     out.extend_from_slice(id);
@@ -928,6 +930,7 @@ fn the_franking_key_is_the_one_the_list_names() {
         change: Change::Genesis,
         entries: vec![own.clone()],
         recovery_key: None,
+        owner_key: None,
         frank_keys: vec![frank.clone()],
     };
     let bytes = encode_body(&genesis).unwrap();

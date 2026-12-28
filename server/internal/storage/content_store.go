@@ -833,25 +833,35 @@ func (s *Store) PruneCallSessions(ctx context.Context, now time.Time) (int64, er
 }
 
 func (s *Store) PruneOperationalRows(ctx context.Context, now time.Time) (int64, error) {
+	removed, _, err := s.PruneOperationalRowsAnnounced(ctx, now)
+	return removed, err
+}
+
+// PruneOperationalRowsAnnounced is PruneOperationalRows that also returns
+// the devices it revoked, those of links nobody finished, for the caller to
+// announce live.
+func (s *Store) PruneOperationalRowsAnnounced(ctx context.Context, now time.Time) (int64, []AccountDeviceRevocation, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	defer tx.Rollback()
 	if err := retireHistoryForLinks(ctx, tx, `id IN (SELECT id FROM device_links_v3 WHERE COALESCE(transfer_expires_at,expires_at) < ? ORDER BY COALESCE(transfer_expires_at,expires_at),id LIMIT 500)`, formatTime(now.UTC().Add(-OperationalRowRetention))); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if err := retireHistoryIntents(ctx, tx, `storage_key IN (SELECT storage_key FROM device_history_upload_intents WHERE expires_at<=? ORDER BY expires_at LIMIT 500)`, formatTime(now.UTC())); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if err := retireHistoryTransfers(ctx, tx, `link_id IN (SELECT link_id FROM device_history_transfers WHERE state='active' AND expires_at<=? ORDER BY expires_at LIMIT 500)`, "expired", formatTime(now.UTC())); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	if err := cancelExpiredApprovedDeviceLinks(ctx, tx, now); err != nil {
-		return 0, err
+	revoked, err := cancelExpiredApprovedDeviceLinks(ctx, tx, now)
+	if err != nil {
+		return 0, nil, err
 	}
-	if err := cancelExpiredApprovedDeviceLinksV3(ctx, tx, now); err != nil {
-		return 0, err
+	revokedV3, err := cancelExpiredApprovedDeviceLinksV3(ctx, tx, now)
+	if err != nil {
+		return 0, nil, err
 	}
 	cutoff := formatTime(now.UTC().Add(-OperationalRowRetention))
 	queries := []struct {
@@ -877,18 +887,18 @@ func (s *Store) PruneOperationalRows(ctx context.Context, now time.Time) (int64,
 	for _, item := range queries {
 		result, err := tx.ExecContext(ctx, item.query, item.args...)
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		count, err := result.RowsAffected()
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		removed += count
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return removed, nil
+	return removed, append(revoked, revokedV3...), nil
 }
 
 // enforceBlobQuota admits one more blob of incoming bytes for accountID

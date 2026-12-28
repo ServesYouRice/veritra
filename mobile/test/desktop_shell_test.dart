@@ -128,6 +128,7 @@ ReceivedMessageEnvelope _envelope(
   String device = 'dev_other',
   DateTime? createdAt,
   DateTime? deletedAt,
+  bool sealed = false,
 }) {
   return ReceivedMessageEnvelope(
     id: id,
@@ -139,6 +140,7 @@ ReceivedMessageEnvelope _envelope(
     cryptoProtocol: 'mls',
     createdAt: createdAt ?? _now,
     deletedAt: deletedAt,
+    sealed: sealed,
   );
 }
 
@@ -232,6 +234,33 @@ void main() {
     history(<LocalMessage>[_local('m1')]);
     await messages.handle(<ReceivedMessageEnvelope>[_envelope('m1')]);
     expect(notifier.shown, isEmpty);
+  });
+
+  test(
+      'a sealed message stays quiet from a blocked sender, and until the '
+      'block list is known', () async {
+    history(<LocalMessage>[_local('m1'), _local('m2'), _local('m3')]);
+    // Nothing read yet: whoever sent it may be blocked.
+    await messages.handle(<ReceivedMessageEnvelope>[
+      _envelope('m1', sealed: true),
+    ]);
+    expect(notifier.shown, isEmpty);
+
+    state
+      ..blocksLoaded = true
+      ..blockedAccounts = <BlockedAccount>[
+        BlockedAccount(accountId: 'acct_other'),
+      ];
+    await messages.handle(<ReceivedMessageEnvelope>[
+      _envelope('m2', sealed: true),
+    ]);
+    expect(notifier.shown, isEmpty);
+
+    state.blockedAccounts = <BlockedAccount>[];
+    await messages.handle(<ReceivedMessageEnvelope>[
+      _envelope('m3', sealed: true),
+    ]);
+    expect(notifier.shown, hasLength(1));
   });
 
   test('nothing is shown while the window is in front', () async {

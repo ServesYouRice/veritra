@@ -86,8 +86,10 @@ const (
 	MaxKeyPackageClaimsTotal     = 1000
 	DefaultKeyPackageClaimsShare = 1
 	// DefaultKeyPackageSupplyLow is half of what a new device holds: the app
-	// publishes 5 packages next to the one it enrolled with.
-	DefaultKeyPackageSupplyLow = 3
+	// publishes 10 packages next to the one it enrolled with. A device that
+	// stays online publishes 10 more each time it gets this low, 50 a day,
+	// which covers DefaultKeyPackageClaimsTotal and ten shares.
+	DefaultKeyPackageSupplyLow = 5
 	MaxKeyPackageSupplyLow     = 40
 	// DefaultMLSSelfUpdateMinutes allows one self-update an hour per device
 	// and conversation. Apps refresh after 100 sent messages or 7 days, so

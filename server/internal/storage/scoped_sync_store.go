@@ -214,7 +214,8 @@ func (s *Store) scopedSyncCursorExpired(ctx context.Context, accountID, deviceID
 		        WHERE jd.conversation_id = k.conversation_id AND jd.device_id = ?3
 		          AND k.pruned_through > jd.joined_after_event_id
 		          AND (jd.removed_after_event_id IS NULL
-		            OR (jd.removed_after_event_id > ?2 AND jd.removed_after_event_id > jd.joined_after_event_id))))
+		            OR (jd.removed_after_event_id > ?2 AND jd.removed_after_event_id > jd.joined_after_event_id)))
+		      OR `+mlsPastWindowExpired("?2", "?3")+`)
 		)`, accountID, afterID, deviceID, conversationID).Scan(&expired); err != nil {
 		return false, err
 	}

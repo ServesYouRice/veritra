@@ -495,10 +495,10 @@ void main() {
 
         await h.state.createOwner(_origin, 'owner', 'password', 'setup');
         expect(h.state.error, isNotNull);
-        expect(await owed(h.store), 5);
+        expect(await owed(h.store), 10);
 
         await waitFor(() => h.api.published.isNotEmpty);
-        expect(h.api.published, <int>[5]);
+        expect(h.api.published, <int>[10]);
         await waitFor(() async => await owed(h.store) == 0);
         h.dispose();
       },
@@ -521,7 +521,7 @@ void main() {
         final second = _Harness(mls: true, store: first.store, api: first.api);
         await second.state.tryRestoreSession();
         await waitFor(() => second.api.published.isNotEmpty);
-        expect(second.api.published, <int>[5]);
+        expect(second.api.published, <int>[10]);
         await waitFor(() async => await owed(second.store) == 0);
         second.dispose();
       },
@@ -626,7 +626,7 @@ void main() {
           );
           await waitFor(() => _deaths.contains('after-generation'));
           expect((await first.store.loadSession())?.deviceId, 'dev_owner');
-          expect(await owed(first.store), 5);
+          expect(await owed(first.store), 10);
           first.dispose();
           _deaths.clear();
 
@@ -637,7 +637,7 @@ void main() {
           );
           await second.state.tryRestoreSession();
           await waitFor(() async => await owed(second.store) == 0);
-          expect(first.api.published, <int>[5]);
+          expect(first.api.published, <int>[10]);
           second.dispose();
         },
       );
@@ -706,11 +706,11 @@ void main() {
         await SecureLocalStore.releaseInstanceLocks();
 
         final reopened = open();
-        expect(await owed(reopened), 5);
+        expect(await owed(reopened), 10);
         final second = _Harness(mls: true, store: reopened, api: api);
         await second.state.tryRestoreSession();
         await waitFor(() async => await owed(reopened) == 0);
-        expect(api.published, <int>[5]);
+        expect(api.published, <int>[10]);
         second.dispose();
         await settle();
       });

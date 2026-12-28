@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"private-messenger/server/internal/auth"
 	"private-messenger/server/internal/config"
 	"private-messenger/server/internal/mlswire/mlswiretest"
 )
@@ -53,15 +54,15 @@ func claimedPackages(t *testing.T, handler http.Handler, token, conversationID s
 // can still add the target to a new conversation and successfully claim a key
 // package.
 func TestTargetedKeyPackageExhaustionPreventedByClaimCap(t *testing.T) {
-	// Cap per claimer-target pair is set to 2. Target has 5 key packages.
+	// Cap per claimer-target pair is set to 2. Target has 11 key packages.
 	handler, ownerToken := newLimitedHandler(t, config.Limits{
 		KeyPackageClaimsPerTarget: 2,
 	})
 
 	targetToken, targetID := registerMemberWithID(t, handler, ownerToken, "target")
 	targetDevice := firstDeviceID(t, handler, targetToken)
-	// Target initially has 1 key package from registration; upload 4 more so total is 5.
-	uploadKeyPackages(t, handler, targetToken, 4)
+	// One key package from the registration and what the app publishes with it.
+	uploadKeyPackages(t, handler, targetToken, 10)
 
 	attackerToken, _ := registerMemberWithID(t, handler, ownerToken, "attacker")
 	legitimateToken, _ := registerMemberWithID(t, handler, ownerToken, "legitimate")
@@ -86,7 +87,7 @@ func TestTargetedKeyPackageExhaustionPreventedByClaimCap(t *testing.T) {
 	}
 
 	// Legitimate account now adds target to a new conversation and claims a key package.
-	// Since the legitimate account has claimed 0 from target, and target still has 3 packages left,
+	// Since the legitimate account has claimed 0 from target, and target still has 9 packages left,
 	// the claim succeeds.
 	legitConv := createGroupWithMember(t, handler, legitimateToken, targetID)
 	if got := claimedPackages(t, handler, legitimateToken, legitConv, targetDevice); got != 1 {
@@ -114,10 +115,10 @@ func TestTargetedKeyPackageLowSupplyIsKeptForOthers(t *testing.T) {
 		}
 		return *body.Low
 	}
-	// One from the registration and three more.
-	uploadKeyPackages(t, handler, targetToken, 3)
+	// One from the registration and five more.
+	uploadKeyPackages(t, handler, targetToken, 5)
 	if supplyLow() {
-		t.Fatal("4 packages were called low")
+		t.Fatal("6 packages were called low")
 	}
 	firstToken, _ := registerMemberWithID(t, handler, ownerToken, "firstlow")
 	secondToken, _ := registerMemberWithID(t, handler, ownerToken, "secondlow")
@@ -128,7 +129,7 @@ func TestTargetedKeyPackageLowSupplyIsKeptForOthers(t *testing.T) {
 		}
 	}
 	if !supplyLow() {
-		t.Fatal("3 packages were not called low")
+		t.Fatal("5 packages were not called low")
 	}
 	conversation := createGroupWithMember(t, handler, secondToken, targetID)
 	if got := claimedPackages(t, handler, secondToken, conversation, targetDevice); got != 1 {
@@ -141,6 +142,79 @@ func TestTargetedKeyPackageLowSupplyIsKeptForOthers(t *testing.T) {
 	conversation = createGroupWithMember(t, handler, firstToken, targetID)
 	if got := claimedPackages(t, handler, firstToken, conversation, targetDevice); got != 1 {
 		t.Fatalf("claim after the refill returned %d packages, want 1", got)
+	}
+}
+
+// A claim that leaves a connected device with few packages wakes it, so it
+// publishes more at once: the claims of several accounts then leave enough
+// for the device's own account and for one more account.
+func TestAClaimWakesADeviceWithALowSupply(t *testing.T) {
+	application, handler, ownerToken, _ := newTestAppWithOwner(t)
+	targetToken, targetID := registerMemberWithID(t, handler, ownerToken, "targetwake")
+	targetDevice := firstDeviceID(t, handler, targetToken)
+	uploadKeyPackages(t, handler, targetToken, 10)
+	socket, err := application.Hub.Register(targetID, targetDevice, "10.0.0.7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(socket.Close)
+	takerToken, _ := registerMemberWithID(t, handler, ownerToken, "takerwake")
+	takers := []string{ownerToken, takerToken}
+	honestToken, _ := registerMemberWithID(t, handler, ownerToken, "honestwake")
+
+	// claim makes a group, then claims, and returns what it got and how many
+	// frames the claim itself sent the device.
+	claim := func(token string) (int, int) {
+		t.Helper()
+		conversation := createGroupWithMember(t, handler, token, targetID)
+		drainSyncAvailableFrames(t, socket)
+		got := claimedPackages(t, handler, token, conversation, targetDevice)
+		return got, len(drainSyncAvailableFrames(t, socket))
+	}
+	taken, refills := 0, 0
+	for _, token := range takers {
+		for i := 0; i < 20; i++ {
+			got, frames := claim(token)
+			taken += got
+			if got == 0 && frames != 0 {
+				t.Fatal("a claim that took nothing woke the device")
+			}
+			if taken < 6 && frames != 0 {
+				t.Fatalf("woken after %d claims, with more than half of its packages left", taken)
+			}
+			// What the app does on a frame: read the flag, publish a batch,
+			// at most five times a day.
+			if frames > 0 && refills < 5 {
+				uploadKeyPackages(t, handler, targetToken, 10)
+				refills++
+			}
+		}
+	}
+	if refills == 0 {
+		t.Fatalf("%d claims never woke the device", taken)
+	}
+	if got, _ := claim(honestToken); got != 1 {
+		t.Fatalf("one more account got %d packages, want 1", got)
+	}
+	// The device's own account adds it to a group of its new tablet.
+	linkLegacyDevice(t, handler, targetToken, "7")
+	devices, err := application.Store.ListDevices(t.Context(), targetID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tablet string
+	for _, device := range devices {
+		if device.ID != targetDevice {
+			tablet = device.ID
+		}
+	}
+	const tabletToken = "own-tablet-session-token"
+	if err := application.Store.CreateSession(t.Context(), auth.HashToken(tabletToken), targetID, tablet, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	conversation := createGroupWithMember(t, handler, tabletToken, targetID)
+	if got := claimedPackages(t, handler, tabletToken, conversation, targetDevice); got != 1 {
+		t.Fatalf("the device's own account got %d packages, want 1", got)
 	}
 }
 

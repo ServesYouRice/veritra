@@ -409,6 +409,16 @@ func (s *Store) CreateMLSCommitBundle(ctx context.Context, input MLSCommitBundle
 	}
 	welcomes := make([]domain.MLSMessage, 0, len(input.Added))
 	for _, added := range input.Added {
+		// A device added again keeps its last window: if it was offline for
+		// both commits it must apply its removal before this Welcome.
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO conversation_mls_past_devices(
+				conversation_id, device_id, joined_after_event_id, removed_after_event_id)
+			SELECT conversation_id, device_id, joined_after_event_id, removed_after_event_id
+			FROM conversation_mls_devices
+			WHERE conversation_id = ? AND device_id = ? AND removed_after_event_id IS NOT NULL`,
+			input.ConversationID, added.DeviceID); err != nil {
+			return MLSCommitBundleResult{}, err
+		}
 		// The join cursor is the commit: the new device sees everything after
 		// it, starting with its Welcome, and nothing before.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO conversation_mls_devices(
@@ -956,6 +966,12 @@ func (s *Store) ClaimDeviceKeyPackages(ctx context.Context, conversationID, requ
 // later, because the device cannot decrypt it. A targeted C7 history_sync
 // goes only to the devices that joined at its epoch and to its sender
 // (c7SyncTargetFilter).
+//
+// A device that was added again also gets the MLS messages, and only those,
+// of its earlier windows (mlsPastWindow): without the commit that removed it,
+// it would still hold its old group and refuse the new Welcome. Everything
+// else from those windows stays withheld, as the account had left by the time
+// of the removal.
 func mlsJoinFilterEventFor(device string) string {
 	return `(
 	NOT EXISTS (SELECT 1 FROM conversation_mls_groups jg WHERE jg.conversation_id = se.conversation_id)
@@ -967,15 +983,38 @@ func mlsJoinFilterEventFor(device string) string {
 			OR json_type(se.payload_json, '$.envelope.crypto_metadata.mls_epoch') IS NOT 'integer'
 			OR json_extract(se.payload_json, '$.envelope.crypto_metadata.mls_epoch') >= jd.joined_epoch)
 		AND ` + c7SyncTargetFilter + `)
+	OR (se.event_type = 'mls.message.created' AND ` + mlsPastWindow("se.conversation_id", "se.id", device) + `)
 )`
 }
 
+// mlsPastWindow is true when event (SQL text, like the others) lies in a
+// window device had in conversation's group before its current one.
+func mlsPastWindow(conversation, event, device string) string {
+	return `EXISTS (SELECT 1 FROM conversation_mls_past_devices pd
+		WHERE pd.conversation_id = ` + conversation + ` AND pd.device_id = ` + device + `
+		AND ` + event + ` > pd.joined_after_event_id AND ` + event + ` <= pd.removed_after_event_id)`
+}
+
+// mlsPastWindowExpired is true when retention pruned an event of one of
+// device's earlier windows that a cursor had not reached: the commit that
+// removed the device may be gone, so the device has to recover rather than
+// meet the new Welcome with its old group. k is the conversation's prune mark.
+func mlsPastWindowExpired(cursor, device string) string {
+	return `EXISTS (SELECT 1 FROM conversation_mls_past_devices pd
+		WHERE pd.conversation_id = k.conversation_id AND pd.device_id = ` + device + `
+		AND k.pruned_through > pd.joined_after_event_id AND pd.removed_after_event_id > ` + cursor + `)`
+}
+
 // mlsJoinFilterMessage is mlsJoinFilterEventFor for conversation_mls_messages
-// rows (alias mm), keyed by their sync event.
-const mlsJoinFilterMessage = `(
+// rows (alias mm), keyed by their sync event. Its one parameter, the device,
+// is numbered by the caller (device), because it is named twice.
+func mlsJoinFilterMessage(device string) string {
+	return `(
 	NOT EXISTS (SELECT 1 FROM conversation_mls_groups jg WHERE jg.conversation_id = mm.conversation_id)
 	OR EXISTS (SELECT 1 FROM conversation_mls_devices jd
-		WHERE jd.conversation_id = mm.conversation_id AND jd.device_id = ?
+		WHERE jd.conversation_id = mm.conversation_id AND jd.device_id = ` + device + `
 		AND mm.sync_event_id > jd.joined_after_event_id
 		AND (jd.removed_after_event_id IS NULL OR mm.sync_event_id <= jd.removed_after_event_id))
+	OR ` + mlsPastWindow("mm.conversation_id", "mm.sync_event_id", device) + `
 )`
+}

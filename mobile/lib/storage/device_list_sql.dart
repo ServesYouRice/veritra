@@ -214,6 +214,9 @@ extension DeviceListSql on EncryptedLocalDatabase {
         if (currentVersion != null && pin.version < currentVersion) {
           return false;
         }
+        // A retired list is final, whatever version a check that started
+        // before the retirement verified meanwhile.
+        if (await _deviceListRetired(pin.accountId)) return false;
         // Review M2: the first pin's time stays as the pin advances.
         final pinnedAt = current == null
             ? (pin.pinnedAt ?? pin.checkedAt)
@@ -259,6 +262,41 @@ extension DeviceListSql on EncryptedLocalDatabase {
         return true;
       });
 
+  /// Whether [accountId]'s stored list lists no device any more, which only
+  /// a retirement (L1 change 8) leaves behind ([DeviceListPin.retired]).
+  Future<bool> _deviceListRetired(String accountId) async {
+    final row = await customSelect(
+      'SELECT COUNT(*) AS known, '
+      'COALESCE(SUM(removed_version = 0), 0) AS listed '
+      'FROM local_device_list_keys WHERE account_id = ?',
+      variables: [Variable.withString(accountId)],
+    ).getSingle();
+    return row.read<int>('known') > 0 && row.read<int>('listed') == 0;
+  }
+
+  /// Replaces the stored pin, whatever its state and version, with the
+  /// retirement [pin] of the same list identity, in one transaction. The
+  /// first-pin time stays. Returns whether the stored pin is retired now.
+  Future<bool> retireDeviceListPin(DeviceListPin pin) => transaction(() async {
+        final current = await customSelect(
+          'SELECT list_id, pinned_at, checked_at FROM local_device_list_heads '
+          'WHERE account_id = ?',
+          variables: [Variable.withString(pin.accountId)],
+        ).getSingleOrNull();
+        if (current == null ||
+            !pin.retired ||
+            !_sameBytes(current.read<Uint8List>('list_id'), pin.listId)) {
+          return false;
+        }
+        if (await _deviceListRetired(pin.accountId)) return true;
+        await _replaceDeviceListPin(
+          pin,
+          current.readNullable<int>('pinned_at') ??
+              current.read<int>('checked_at'),
+        );
+        return true;
+      });
+
   /// Records when [accountId]'s pin was last checked (nothing newer seen).
   Future<void> touchDeviceListPin(String accountId, int checkedAt) =>
       customStatement(
@@ -276,6 +314,8 @@ extension DeviceListSql on EncryptedLocalDatabase {
     required int recordedAt,
   }) =>
       transaction(() async {
+        // Nothing disagrees with a retirement: it stays as it is.
+        if (await _deviceListRetired(accountId)) return;
         await customStatement(
           "UPDATE local_device_list_heads SET state = 'conflict' "
           'WHERE account_id = ?',
@@ -341,48 +381,52 @@ extension DeviceListSql on EncryptedLocalDatabase {
             )) {
           return false;
         }
-        await customStatement(
-          'DELETE FROM local_device_list_heads WHERE account_id = ?',
-          [pin.accountId],
-        );
-        await customStatement(
-          'INSERT INTO local_device_list_heads (account_id, version, '
-          'list_hash, list_id, head_statement, state, checked_at, '
-          "recovery_key, pinned_at) VALUES (?, ?, ?, ?, ?, 'ok', ?, ?, ?)",
-          [
-            pin.accountId,
-            pin.version,
-            Uint8List.fromList(pin.listHash),
-            Uint8List.fromList(pin.listId),
-            Uint8List.fromList(pin.headStatement),
-            pin.checkedAt,
-            pin.recoveryKey == null
-                ? null
-                : Uint8List.fromList(pin.recoveryKey!),
-            pin.pinnedAt ?? pin.checkedAt,
-          ],
-        );
-        await customStatement(
-          'DELETE FROM local_device_list_keys WHERE account_id = ?',
-          [pin.accountId],
-        );
-        for (final key in pin.keys) {
-          await customStatement(
-            'INSERT INTO local_device_list_keys (account_id, device_id, '
-            'signing_key, added_version, removed_version, frank_key) '
-            'VALUES (?, ?, ?, ?, ?, ?)',
-            [
-              pin.accountId,
-              Uint8List.fromList(key.deviceId),
-              Uint8List.fromList(key.signingKey),
-              key.addedVersion,
-              key.removedVersion,
-              key.frankKey == null ? null : Uint8List.fromList(key.frankKey!),
-            ],
-          );
-        }
+        await _replaceDeviceListPin(pin, pin.pinnedAt ?? pin.checkedAt);
         return true;
       });
+
+  /// Writes [pin] and its keys in place of the stored ones, state `ok`. Only
+  /// inside a transaction that decided to.
+  Future<void> _replaceDeviceListPin(DeviceListPin pin, int pinnedAt) async {
+    await customStatement(
+      'DELETE FROM local_device_list_heads WHERE account_id = ?',
+      [pin.accountId],
+    );
+    await customStatement(
+      'INSERT INTO local_device_list_heads (account_id, version, '
+      'list_hash, list_id, head_statement, state, checked_at, '
+      "recovery_key, pinned_at) VALUES (?, ?, ?, ?, ?, 'ok', ?, ?, ?)",
+      [
+        pin.accountId,
+        pin.version,
+        Uint8List.fromList(pin.listHash),
+        Uint8List.fromList(pin.listId),
+        Uint8List.fromList(pin.headStatement),
+        pin.checkedAt,
+        pin.recoveryKey == null ? null : Uint8List.fromList(pin.recoveryKey!),
+        pinnedAt,
+      ],
+    );
+    await customStatement(
+      'DELETE FROM local_device_list_keys WHERE account_id = ?',
+      [pin.accountId],
+    );
+    for (final key in pin.keys) {
+      await customStatement(
+        'INSERT INTO local_device_list_keys (account_id, device_id, '
+        'signing_key, added_version, removed_version, frank_key) '
+        'VALUES (?, ?, ?, ?, ?, ?)',
+        [
+          pin.accountId,
+          Uint8List.fromList(key.deviceId),
+          Uint8List.fromList(key.signingKey),
+          key.addedVersion,
+          key.removedVersion,
+          key.frankKey == null ? null : Uint8List.fromList(key.frankKey!),
+        ],
+      );
+    }
+  }
 
   Future<List<ApprovalLeaf>> readApprovalLeaves(String conversationId) async {
     final rows = await customSelect(

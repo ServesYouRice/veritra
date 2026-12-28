@@ -371,6 +371,7 @@ func (a *API) accountRecoveryStatus(w http.ResponseWriter, r *http.Request) {
 		now := time.Now().UTC()
 		for i, deviceID := range completion.RevokedDevices {
 			a.publishCommittedEvent(r.Context(), []string{accountID}, realtime.Event{Version: "v1", Type: "device.revoked", ID: completion.RevokedEventIDs[i], Payload: map[string]string{"device_id": deviceID}, CreatedAt: now})
+			a.publishRevocationsPending(r.Context(), accountID, deviceID, completion.MLSRevocations[i])
 			a.Hub.DisconnectDevice(accountID, deviceID)
 		}
 		// Completion also deleted the account's device-less sessions.
