@@ -234,6 +234,38 @@ void main() {
     expect(server.chain, signed);
   }, skip: skip);
 
+  for (final (name, act) in <(String, Future<void> Function(AppState))>[
+    ('signing in', (state) => state.login(_origin, 'owner', 'password')),
+    (
+      'typing the password',
+      (state) async => expect(await state.reauthenticate('password'), isTrue),
+    ),
+  ]) {
+    test('$name asks the server again, however recent its last answer',
+        () async {
+      final (:phone, :tablet) = await twoDevices();
+      await phone.sees(2);
+      await publish(phone, DeviceListChange.remove, [phone]);
+      server.devicesById[_tablet]!.revoked = true;
+      await phone.sees(3);
+      final signed = List.of(server.chain);
+      // Read again just before the restore: that answer is still remembered.
+      await phone.state.refreshDevices();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await phone.state.backgroundWorkIdle;
+      expect(phone.pins.isFresh(_account), isTrue);
+
+      server
+        ..restoreTo(2)
+        ..devicesById[_tablet]!.revoked = false;
+      await act(phone.state);
+      expect(phone.state.error, isNull);
+      await _until(() => server.chain.length == 3);
+      expect(server.chain, signed);
+      expect(server.devicesById[_tablet]!.revoked, isTrue);
+    }, skip: skip);
+  }
+
   test('removing a lost device works again after a restore', () async {
     final (:phone, :tablet) = await twoDevices();
     await phone.sees(2);
@@ -747,6 +779,23 @@ class _Server extends ApiClient with LegacySyncPageFake {
     if (!recentAuth) _refuse(403, 'recent_auth_required');
     if (deviceList != null) _take(deviceList);
     devicesById[deviceId]?.revoked = true;
+  }
+
+  @override
+  Future<Session> login({
+    required String username,
+    required String password,
+    String? deviceId,
+    String? deviceSecret,
+  }) async {
+    recentAuth = true;
+    return Session(
+      baseUrl: _origin,
+      token: 'tok_$deviceId',
+      accountId: _account,
+      deviceId: deviceId,
+      deviceSecret: deviceSecret,
+    );
   }
 
   @override

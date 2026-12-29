@@ -196,7 +196,7 @@ extension AppStateDeviceList on AppState {
       final account = session?.accountId;
       if (pins == null || account == null) return;
       try {
-        final status = await pins.refresh(account);
+        final status = await pins.refresh(account, force: asked);
         final pin = status.pin;
         if (status.state != DeviceListState.ok || pin == null) return;
         if (status.fresh) {

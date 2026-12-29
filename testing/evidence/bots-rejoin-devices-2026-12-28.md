@@ -46,4 +46,15 @@ After the third review (2026-12-29):
 | The replay starts after the last MLS event, not after a later message | `app_state_catch_up_test.dart` "a commit withheld below a message read since..." | fails |
 | After pruning, the server names where its stream goes on and the app starts there | `app_state_catch_up_test.dart` "the replay goes on after the pruned event...", `scoped_sync_handlers_test.go` `TestScopedSyncConversationExpiryIsScoped` | the app test fails; the server test asks for the new field |
 
+A live test that failed once in CI (2026-12-29): `l1_restore_live_e2e_test.dart`.
+A trace showed that after the restore the owner's app signed in again, but
+judged its own device list by an answer from before the restore, up to a
+minute old, and then had no reason to look again. The fault is older than this
+change: the test hid it, because the contact used to need about a minute to
+see a removed device, and now often sees it at once.
+
+| Change | Test | Without the change |
+|---|---|---|
+| Signing in, and typing the password, ask the server for the account's own list anew | `l1_own_list_history_test.dart` "signing in asks the server again...", "typing the password asks..." | both fail |
+
 - Not run: phones, Windows and macOS.

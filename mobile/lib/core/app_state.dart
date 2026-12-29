@@ -2660,6 +2660,10 @@ class AppState extends ChangeNotifier
       await _reloadStoredDrafts();
       await _mlsCrypto?.activateSession(signedIn);
       await _clearDeviceListAnchorJournal(signedIn);
+      // The server may have ended the old session because it went back to a
+      // backup: what it said about this account's list before is not reused,
+      // so the steps below find out and send what it lost.
+      _deviceListPins?.invalidate(signedIn.accountId ?? '');
       session = signedIn;
       // The same device signing in again keeps its cursor: it was committed
       // with the MLS state, and replaying from event 0 would meet commits
