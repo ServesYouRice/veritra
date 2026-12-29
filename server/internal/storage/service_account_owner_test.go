@@ -126,7 +126,7 @@ func TestDeletingAnOwnerEndsItsServiceAccounts(t *testing.T) {
 	if len(deletion.ServiceRevocations) != 2 {
 		t.Fatalf("service revocations %+v, want the two bots' devices", deletion.ServiceRevocations)
 	}
-	var botRevocation ServiceDeviceRevocation
+	var botRevocation AccountDeviceRevocation
 	for _, revoked := range deletion.ServiceRevocations {
 		if revoked.DeviceID == bot.Device.ID {
 			botRevocation = revoked

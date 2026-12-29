@@ -213,6 +213,15 @@ func TestScopedSyncConversationExpiryIsScoped(t *testing.T) {
 			t.Fatalf("409 lacks %s: %s", key, body)
 		}
 	}
+	// The answer names the last pruned event, and the stream goes on from it.
+	pruned := strconv.FormatInt(latest-1, 10)
+	if string(raw["pruned_through"]) != pruned {
+		t.Fatalf("409 pruned_through=%s, want %s", raw["pruned_through"], pruned)
+	}
+	kept := getScopedSyncPage(t, handler, "/api/v1/conversations/"+conversationID+"/sync-events?after="+pruned, token, http.StatusOK)
+	if len(kept.Events) != 1 || kept.Events[0].ID != latest {
+		t.Fatalf("events after the pruned ones = %+v, want only %d", kept.Events, latest)
+	}
 	getScopedSyncPage(t, handler, "/api/v1/sync/account-events?after="+strconv.FormatInt(cursor, 10), token, http.StatusOK)
 }
 

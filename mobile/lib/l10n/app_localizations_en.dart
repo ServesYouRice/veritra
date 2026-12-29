@@ -2623,6 +2623,14 @@ class AppLocalizationsEn extends AppLocalizations {
       'No one else in this conversation can add this device back, so its history is read-only here. Start a new conversation to send messages.';
 
   @override
+  String get chatWaitingForReadd =>
+      'You were added to this conversation again, but this device is not in its encryption group yet. It cannot read or send new messages here until another member\'s app adds it. That happens by itself once one of them is online.';
+
+  @override
+  String get chatWaitingForReaddHeld =>
+      'Your message waits until then and is sent after that, as long as the app keeps running; otherwise it stays in the text field. It goes to everyone who is in the chat at that time, and members may have changed by then.';
+
+  @override
   String get chatNoPeerCheckFailed =>
       'Can\'t check this conversation\'s members right now. Try again in a moment.';
 
@@ -3264,6 +3272,10 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get botsIntro =>
       'A bot posts automatic messages, such as server alerts, in the groups it is added to.';
+
+  @override
+  String get botsOwnerKeyFirst =>
+      'First make the bot\'s owner key (veritra-notify owner-key). Revoke only stops the bot on this server; retiring it for good takes that key.';
 
   @override
   String get botsNew => 'New bot';

@@ -21,12 +21,12 @@ atomically verifies and consumes a signed enrollment proof covering the server
 challenge, the device's MLS signature public key (ML-DSA-87 since D145), and
 SHA-256 key-package commitment. The Flutter
 client models this preflight, and its low-level Dart FFI binding requires ABI
-version 29 exactly (`native_crypto_bindings.dart`) and uses the owned
+version 30 exactly (`native_crypto_bindings.dart`) and uses the owned
 device/buffer calls. Native libraries are packaged for Android/iOS, while the
 production service remains behind the release gate.
 
 The public header is `crypto/rust/include/veritra_crypto.h`, which pins
-`PM_CRYPTO_ABI_VERSION` at 29. Among other things it defines:
+`PM_CRYPTO_ABI_VERSION` at 30. Among other things it defines:
 
 - account/device-bound opaque handles with exactly-once destruction
 - library-owned, zero-on-free output buffers
@@ -310,14 +310,77 @@ cannot do that. The refusal comes before the Welcome is staged, so the
 group and the key package are both kept.
 
 So a device removed while offline must be given its removal commit before
-its new Welcome. The server does not do that yet: the re-add upsert in
-`server/internal/storage/mls_group_store.go` (`ON CONFLICT ... DO UPDATE`)
-overwrites the old roster window, `joined_after_event_id` and
-`removed_after_event_id`. Sync then hides the removal commit, the Welcome
-is refused, and the device's sync stops under I33. The server change is
-pending.
+its new Welcome. The server keeps every membership window a device had: when a
+device is added again, its last window moves to `conversation_mls_past_devices`
+(migration 0101) before the row in `conversation_mls_devices` takes the new
+one. Sync then serves, in order, the MLS messages of the old window up to and
+including the removal, the new Welcome, and what follows it. From an old
+window it serves MLS messages only: the account had left when the device was
+removed, so messages, call signals and sealed posts of that time stay
+withheld. When retention pruned part of an old window that a device has not
+read, its cursor is expired and it recovers, as for any lost MLS message. A
+window that was overwritten before migration 0101 cannot be rebuilt.
 
-Tests: `crypto/rust/tests/rejoin_after_removal.rs`.
+A device that dropped its group itself (the user left on it) gets the same
+commits and has nothing to apply them to. It moves past a commit of another
+device for a conversation whose group it does not hold. It gives up nothing:
+its next state comes from a Welcome, and if a commit after that Welcome were
+withheld, the next one would not apply and the conversation would pause (I33).
+
+**Removed while online.** While the account is out, sync withholds the
+conversation, so the cursor of a connected device passes the removal commit
+before the account is back. The new Welcome then meets the old, active group
+and is refused, as above, and the conversation pauses (C1 P1). The app does
+not drop the group on the Welcome's word. It starts the replay of that pause
+after the last MLS event it applied there, and reads the conversation's own
+stream (`GET /conversations/{id}/sync-events`), which now serves the rest of
+the old window. A message processed later proves nothing: one that cannot be
+read for want of a withheld commit is marked as processed too. The old group
+applies those commits, the removal last, and only that ends it; then the Welcome joins and the later events follow. Events
+already applied are skipped by their markers. This happens once by itself; if
+it fails again the pause stays and the user chooses. An error the server gives
+for one conversation's stream is counted as that one attempt, one that says
+that the server was not reached or not ready is not, and neither keeps the
+other conversations from syncing. Neither the server nor a
+member gains by it: each replayed commit is authenticated by the group and
+must fit its epoch, so a false, repeated, missing or reordered one leaves the
+group as it was. If retention pruned something below the event that failed,
+the server's 409 names the last pruned event (`pruned_through`) and the replay
+goes on after it. An older server does not name it: the app then tries after
+the last event it processed, and then the failed event itself, which can pass
+over a commit the server still has. If the removal commit was among what
+was pruned, the event cannot apply: the pause stays, with Retry and Leave.
+
+**Added back before the removal was committed.** A leaf whose account left is
+marked departed when the membership ends (migration 0102), and the mark holds
+until the leaf's removal is committed, also when the account is back. The
+pending-change list keeps asking for the removal, and then for the add. A
+departed leaf is never the coordinator of a change, a link notice or a
+revocation, and need not confirm a revocation. A device's own departed leaf is
+not in the list it gets, since no device can remove itself, so two devices
+that came back can each remove the other's. Changes are listed only to
+members, so a device asks for the list again after its Welcome. A leaf from
+before the migration has no mark; leaving once more sets it.
+
+**A revocation nobody commits.** Three minutes after a revocation was asked
+for, every device in the group may commit it, not only its coordinator, and
+`GET /api/v1/mls/revocations` names the asking device as coordinator. The
+group's epoch check lets one commit land. A departed leaf may too, so a group
+of departed leaves alone is not stuck.
+
+**What the person sees.** A device that was in a group, is not in it now and
+whose account is a member says in the chat that it waits for another member's
+device to add it again. A conversation nobody has set up yet does not say so. A
+pause of the conversation is shown instead, with its buttons. A new message is
+refused with the same words and stays in the text field. One that already
+waited for a removal (D68) waits on, says so, and goes out once the device is
+back.
+
+Tests: `crypto/rust/tests/rejoin_after_removal.rs`,
+`server/internal/storage/mls_rejoin_window_test.go`,
+`server/internal/storage/mls_departed_leaf_test.go`,
+`mobile/test/app_state_catch_up_test.dart`,
+`mobile/test/rejoin_live_e2e_test.dart`.
 
 ## Member removal send hold (D68)
 
@@ -1371,6 +1434,25 @@ device key, the code-signing certificate or the recovery key).
 The crypto surface (ABI v5, payload semantics, local schema v7) froze after
 Stage 1. Every later change is listed here for the G25 reviewer.
 
+- **Owner key and retirement of a bot's list (2026-12-28, crypto ABI 30;
+  server migration 0100, a contract step; no local schema, payload or existing
+  vector change):** a bot's genesis may name an Ed25519 owner key, and that key
+  alone signs change 8, which leaves the list with no device for good. Design,
+  the table of which version wins and the limits:
+  [`L1-bot-retirement.md`](designs/L1-bot-retirement.md).
+  - **Format 3, additions.** Key kind 3 (owner key) in the byte that was
+    `has_recovery`; change 8 (`count` 0, and only there); signer kind 3
+    (Ed25519, empty id). Every other statement keeps its bytes. The step and
+    chain summaries carry the same values. `pm_crypto_c7_sign` refuses a
+    change-8 body: a device never signs one.
+  - **Mixed ABI.** A build before ABI 30 refuses a list that names an owner
+    key as malformed, so it approves no device of that bot (fails closed).
+  - **Rust only.** `l1::sign_retirement` and `l1::owner_public`, for the
+    owner's tool (`sdk/core/src/owner.rs`); not in the C ABI.
+  - **Vector.** `testing/vectors/l1-owner-key-v1.json`, written by
+    `l1::owner_tests::print_vector`; read by the Rust, Go, Dart and SDK tests.
+  - **Review.** With the rest of L1 and the bot slice (G25).
+
 - **Device-list checks and message padding (2026-12-25; no ABI, migration,
   schema or wire format change):**
   - **A late message counts for the device that sent it.** OpenMLS names the
@@ -1631,8 +1713,7 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     L1 signing input, so the server cannot turn a challenge into any other
     signature this key makes.
   - **Surface.** A Rust method only, for `veritra_sdk` which links the core as
-    a library; not in the C ABI, so the app cannot call it (the ABI stays
-    29). Rust checks with `service_auth::verify`, which is
+    a library; not in the C ABI, so the app cannot call it. Rust checks with `service_auth::verify`, which is
     `device_sig::verify` (crate `ml-dsa`) after exact length checks; the
     server checks with `serviceauth.Verify`, which is `devicesig.Verify`
     (Go 1.27 `crypto/mldsa` since D146) after the same checks. The Ed25519-era caveat (Go's
@@ -1650,15 +1731,9 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     key from the seed and makes the same signature byte for byte.
   - **Review.** Listed under "Required review surface" in
     `docs/security-review.md` with the rest of the SDK (D139).
-  - **Residual (G25): a revoked bot device stays on its L1 list.** Only a
-    bot's own devices can sign its list, and a bot has one device, so
-    revoking it writes no list version. If the device's key was stolen, a
-    malicious server could later re-add a leaf with that key and every L1
-    gate (the app's and the SDK's `check_leaves`) would still accept it.
-    Today's mitigations: re-enrolment always makes a new service account
-    (new list), and the owner removes the old bot from the group. The real
-    fix is a list removal the owner can sign for a service account (an
-    owner-signed tombstone); it needs a design and the independent review.
+  - **A revoked bot device stayed on its L1 list** until ABI 30: only a bot's
+    own devices can sign its list. Closed by the owner key and change 8 (the
+    ABI 30 entry above) for every bot whose genesis names an owner key.
 
 - **B6 call-group marker (2026-11-21, crypto ABI 28; no wire format the
   server parses, no server, migration, local schema, vector or dependency
@@ -3790,8 +3865,9 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     revocation pending for good. `GET /api/v1/mls/revocations` reports that
     device in `coordinator_device_id` and lists a pending revocation for it
     even when it joined the group later and has nothing to confirm. Only it
-    may submit the revocation commit; the group's epoch check, not the
-    coordinator rule, is what stops two commits from both landing.
+    may submit the revocation commit (since 2026-12-28 for the first three
+    minutes, see "Rejoining a conversation"); the group's epoch check, not
+    the coordinator rule, is what stops two commits from both landing.
   - Deleting an account queues the same per-group revocations as revoking
     each of its devices, so the remaining members commit the removal of its
     leaves. They are still not on the reconcile remove list, because a plain
@@ -3803,9 +3879,9 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     account is deleted, no longer holds it: its unconfirmed rows count as
     confirmed, and a revocation whose commit is in completes with its one
     `mls.revocation.completed` event (found by sync, not pushed live).
-  - Open: a device whose account only leaves the conversation still never
-    confirms (confirming needs membership), so that revocation stays
-    `commit_submitted`. Nothing waits on that state today.
+  - Since 2026-12-28 the same holds when an account leaves a conversation or
+    is removed from it: its devices stop holding that conversation's
+    revocations. The devices of members who stay must still confirm.
 - **Revocations only where a leaf exists (2026-10-31, roster review):** no
   ABI, wire or schema change.
   - A revoked device gets a revocation in a rostered group it is an active

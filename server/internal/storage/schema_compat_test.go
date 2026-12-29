@@ -56,6 +56,7 @@ var currentContractSteps = []string{
 	"0097_service_accounts.sql",
 	"0098_d145_pq_key_sizes.sql",
 	"0099_d145_mls_handshake_size.sql",
+	"0100_l1_retired_lists.sql",
 }
 
 func contractStepRows(t *testing.T, ctx context.Context, store *Store) []string {
@@ -116,20 +117,20 @@ func TestOlderBinaryRefusesADatabasePastAContractStepItDoesNotCarry(t *testing.T
 	}
 }
 
-// The same with the real migrations: 0099 is a contract step, so a binary
-// that stops at 0098 must not start on a current database.
+// The same with the real migrations: 0100 is a contract step, so a binary
+// that stops at 0099 must not start on a current database.
 func TestBinaryWithoutTheNewestContractStepRefusesACurrentDatabase(t *testing.T) {
 	ctx := context.Background()
 	store := openBareStore(t)
 	if err := store.Migrate(ctx, migrations.FS); err != nil {
 		t.Fatal(err)
 	}
-	upTo0098, _ := migrationsUpTo(t, "0098")
-	if _, err := fs.Stat(upTo0098, "0099_d145_mls_handshake_size.sql"); err == nil {
-		t.Fatal("the older set still holds 0099")
+	upTo0099, _ := migrationsUpTo(t, "0099")
+	if _, err := fs.Stat(upTo0099, "0100_l1_retired_lists.sql"); err == nil {
+		t.Fatal("the older set still holds 0100")
 	}
 	history := appliedMigrationRows(t, ctx, store)
-	requireRefusal(t, store.Migrate(ctx, upTo0098), "0099_d145_mls_handshake_size.sql")
+	requireRefusal(t, store.Migrate(ctx, upTo0099), "0100_l1_retired_lists.sql")
 	if after := appliedMigrationRows(t, ctx, store); !reflect.DeepEqual(history, after) {
 		t.Fatalf("a refused start changed the history:\nbefore %v\nafter  %v", history, after)
 	}
@@ -154,12 +155,12 @@ func TestMarkerIsBackfilledForADatabaseMigratedBeforeIt(t *testing.T) {
 	if _, err := store.db.ExecContext(ctx, `DROP TABLE schema_contract_steps`); err != nil {
 		t.Fatal(err)
 	}
-	upTo0098, _ := migrationsUpTo(t, "0098")
-	if err := store.Migrate(ctx, upTo0098); err != nil {
+	upTo0099, _ := migrationsUpTo(t, "0099")
+	if err := store.Migrate(ctx, upTo0099); err != nil {
 		t.Fatalf("without a marker nothing can refuse yet: %v", err)
 	}
-	if got := contractStepRows(t, ctx, store); !reflect.DeepEqual(got, want[:4]) {
-		t.Fatalf("an 0098 binary recorded %v, want only the steps it carries %v", got, want[:4])
+	if got := contractStepRows(t, ctx, store); !reflect.DeepEqual(got, want[:len(want)-1]) {
+		t.Fatalf("an 0099 binary recorded %v, want only the steps it carries %v", got, want[:len(want)-1])
 	}
 	if err := store.Migrate(ctx, migrations.FS); err != nil {
 		t.Fatal(err)
@@ -167,7 +168,7 @@ func TestMarkerIsBackfilledForADatabaseMigratedBeforeIt(t *testing.T) {
 	if got := contractStepRows(t, ctx, store); !reflect.DeepEqual(got, want) {
 		t.Fatalf("contract steps after the backfill = %v, want %v", got, want)
 	}
-	requireRefusal(t, store.Migrate(ctx, upTo0098), "0099_d145_mls_handshake_size.sql")
+	requireRefusal(t, store.Migrate(ctx, upTo0099), "0100_l1_retired_lists.sql")
 }
 
 // Migration numbers can land out of order across branches: a binary that

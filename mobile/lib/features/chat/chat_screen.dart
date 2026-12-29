@@ -652,6 +652,11 @@ class _ChatScreenState extends State<ChatScreen> {
                         conversationId: conversation.id,
                       )
                     else if (conversation != null &&
+                        widget.state.waitingToBeAddedAgain(conversation.id))
+                      _WaitingForReaddNotice(
+                        held: widget.state.sendHeldForReadd(conversation.id),
+                      )
+                    else if (conversation != null &&
                         widget.state.mlsConversationFailed(conversation.id))
                       _PausedConversationNotice(
                         state: widget.state,
@@ -1875,6 +1880,8 @@ List<Object?> _chatScreenSelection(AppState state, String conversationId) {
     state.conversationPauseFor(conversationId)?.generation,
     state.readOnlyWithoutPeer(conversationId),
     state.sendHeldForRemoval(conversationId),
+    state.sendHeldForReadd(conversationId),
+    state.waitingToBeAddedAgain(conversationId),
     state.channelKeyRenewalStuck(conversationId),
     ...state.approvalHoldAccounts(conversationId),
     state.approvalHoldRechecking(conversationId),
@@ -4417,6 +4424,49 @@ class _NoPeerReadOnlyNotice extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// This device is out of the conversation's encrypted group until another
+/// member's device adds it again ([AppState.waitingToBeAddedAgain]).
+class _WaitingForReaddNotice extends StatelessWidget {
+  const _WaitingForReaddNotice({required this.held});
+
+  /// A message waits here and goes out once the device is back.
+  final bool held;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        key: const ValueKey('waiting-to-be-added-again'),
+        width: double.infinity,
+        color: scheme.surfaceContainerHigh,
+        padding: const EdgeInsets.symmetric(
+          horizontal: BoneSpacing.gutter,
+          vertical: BoneSpacing.sm,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            Icon(Icons.schedule,
+                size: 18, color: VeritraStateColors.of(context).warning),
+            const SizedBox(width: BoneSpacing.md),
+            Expanded(
+              child: Text(
+                held
+                    ? '${context.l10n.chatWaitingForReadd} '
+                        '${context.l10n.chatWaitingForReaddHeld}'
+                    : context.l10n.chatWaitingForReadd,
+                style: TextStyle(color: scheme.onSurface),
+              ),
+            ),
+          ],
         ),
       ),
     );

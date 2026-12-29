@@ -474,7 +474,7 @@ func (a *App) runRetentionSweeper(ctx context.Context) {
 			return a.Store.PruneRooms(ctx, time.Now().UTC(), 12*time.Hour)
 		})
 		a.drainRetention(ctx, "operational_rows", func() (int64, error) {
-			return a.Store.PruneOperationalRows(ctx, time.Now().UTC())
+			return a.pruneOperationalRows(ctx, time.Now().UTC())
 		})
 		// C6 (D95): sealed reports go 90 days after filing if nobody dismissed
 		// them first.
@@ -534,6 +534,16 @@ func (a *App) drainExpiredContent(ctx context.Context, now time.Time) {
 	if total > 0 {
 		a.Log.Info("expired_messages_pruned", "removed", total)
 	}
+}
+
+// pruneOperationalRows prunes one batch and announces the devices it
+// revoked, so the groups they were in remove them now.
+func (a *App) pruneOperationalRows(ctx context.Context, now time.Time) (int64, error) {
+	removed, revoked, err := a.Store.PruneOperationalRowsAnnounced(ctx, now)
+	if err == nil && a.api != nil {
+		a.api.AnnounceRevokedDevices(ctx, revoked)
+	}
+	return removed, err
 }
 
 func (a *App) drainRetention(ctx context.Context, name string, prune func() (int64, error)) {

@@ -364,6 +364,57 @@ void main() {
     restarted.dispose();
   });
 
+  test('a block list that could not be read at first is read again', () async {
+    final store = await _storeWith(_countDue('conv_a'));
+    final api = _Api()
+      ..failedBlockReads = 1
+      ..convA = () => Conversation(
+            id: 'conv_a',
+            kind: 'dm',
+            createdBy: 'acct_me',
+            peerAccountId: 'acct_peer',
+            lastMessageAt: DateTime.now().toUtc(),
+          );
+    final crypto = _Crypto(store);
+    final state = await _start(api, store, crypto);
+    await _waitFor(() => api.blockReads >= 1);
+    await _settle();
+    // Any later pass will do; nobody opened the blocked-accounts page.
+    state.handleAppLifecycleState(AppLifecycleState.resumed);
+    await _waitFor(() => crypto.completed.contains('conv_a'));
+    expect(state.blocksLoaded, isTrue);
+    expect(api.blockReads, 2);
+    state.dispose();
+
+    // Not read at all, but known from the last session: enough to decide.
+    final offline = _Api()
+      ..failedBlockReads = 1000
+      ..convA = api.convA;
+    final known = await _storeWith(_countDue('conv_a'));
+    await known.saveSetting(
+      blockedIdsSetting,
+      '{"account":"${_session.accountId}","blocked":[]}',
+    );
+    final again = _Crypto(known);
+    final restarted = await _start(offline, known, again);
+    await _waitFor(() => again.completed.contains('conv_a'));
+    expect(restarted.blocksLoaded, isFalse);
+    restarted.dispose();
+
+    // Known, and the peer is blocked: none.
+    final blocked = await _storeWith(_countDue('conv_a'));
+    await blocked.saveSetting(
+      blockedIdsSetting,
+      '{"account":"${_session.accountId}","blocked":["acct_peer"]}',
+    );
+    final none = _Crypto(blocked);
+    final last = await _start(offline, blocked, none);
+    await _waitFor(() => offline.pendingReads >= 2);
+    await _settle();
+    expect(none.staged, isEmpty);
+    last.dispose();
+  });
+
   test('a crypto service without self-update is never asked', () async {
     final store = await _storeWith(_countDue('conv_a'));
     final api = _Api();
@@ -498,9 +549,14 @@ class _Api extends ApiClient with LegacySyncPageFake {
   Future<List<Conversation>> conversations(String token) async =>
       <Conversation>[convA(), Conversation(id: 'conv_b', kind: 'group')];
 
+  int failedBlockReads = 0;
+
   @override
   Future<List<BlockedAccount>> listBlocks(String token) async {
     blockReads++;
+    if (blockReads <= failedBlockReads) {
+      throw const SocketException('offline');
+    }
     return blocks;
   }
 

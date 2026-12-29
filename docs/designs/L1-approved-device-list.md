@@ -132,6 +132,8 @@ signed message = "veritra-l1-device-list-sig-v1" | SHA-256(body)
 list_hash(v)   = SHA-256("veritra-l1-device-list-hash-v1" | body)
 ```
 
+- **Owner key and change 8 (crypto ABI 30)** end a bot's list:
+  [`L1-bot-retirement.md`](L1-bot-retirement.md).
 - **Format 3 (D145, crypto ABI 29) is the only format.** Device signing
   keys are the devices' ML-DSA-87 MLS keys (2592 bytes, 4627-byte
   signatures); the recovery signer (kind 2) stays Ed25519. The franking

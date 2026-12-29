@@ -166,6 +166,8 @@ impl MlsDevice {
             }
             // Only the recovery key signs a recovery version.
             Change::Recovery => return Err(MlsError::InvalidIdentity),
+            // Only the owner key retires a list.
+            Change::Retire => return Err(MlsError::InvalidIdentity),
         }
         let message = l1::signed_message(body, &Signer::Device(self.device_id.clone()))
             .map_err(|_| MlsError::InvalidMessage)?;

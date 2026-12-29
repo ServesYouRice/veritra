@@ -1,6 +1,7 @@
 // U12: the last message on a chat row. It comes from this device's local store
 // only, never from a request, and a Settings switch hides it.
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -57,8 +58,19 @@ class _Api extends ApiClient {
 
   List<Conversation> list;
 
+  List<BlockedAccount> blocks = <BlockedAccount>[];
+  bool offline = false;
+
   @override
-  Future<List<Conversation>> conversations(String token) async => list;
+  Future<List<Conversation>> conversations(String token) async =>
+      offline ? throw const SocketException('offline') : list;
+
+  @override
+  Future<List<BlockedAccount>> listBlocks(String token) async =>
+      offline ? throw const SocketException('offline') : blocks;
+
+  @override
+  Future<void> unblockAccount(String token, String accountId) async {}
 }
 
 class _NoSync implements SyncService {
@@ -319,6 +331,63 @@ void main() {
       ];
       expect(line(_dm('c', 'acct_pal'), _row('c')), isNull);
     });
+  });
+
+  // The server hides a blocked account's identified messages but cannot tell
+  // who sent a sealed one, so the app must know whom to hide before, and
+  // without, an answer from the server.
+  testWidgets('a restart offline still hides a blocked sender', (tester) async {
+    final store = _Store()..rows['c'] = <LocalMessage>[_row('c')];
+    final list = <Conversation>[_dm('c', 'acct_pal')];
+    final state = await _state(tester, store, list);
+    (state.api! as _Api).blocks = <BlockedAccount>[
+      BlockedAccount(accountId: 'acct_pal'),
+    ];
+    expect(state.blocksKnown, isFalse);
+    await tester.runAsync(state.refreshBlocks);
+    expect(state.isBlocked('acct_pal'), isTrue);
+    await store.saveSession(state.session!);
+    await store.saveSnapshot(
+      list,
+      const <String, List<ReceivedMessageEnvelope>>{},
+      0,
+    );
+
+    Future<AppState> restart() async {
+      final restarted = AppState(
+        apiClientFactory: (_) => _Api(list)..offline = true,
+        cryptoService: TestOnlyCryptoService(),
+        localStore: store,
+        syncServiceFactory: (_, __) => _NoSync(),
+      );
+      addTearDown(restarted.dispose);
+      await tester.runAsync(restarted.tryRestoreSession);
+      return restarted;
+    }
+
+    final blocked = await restart();
+    expect(blocked.session, isNotNull);
+    expect(blocked.blockedAccounts, isEmpty, reason: 'nothing was read');
+    expect(blocked.blocksKnown, isTrue);
+    expect(
+      chatPreviewLine(englishL10n, blocked, list.single, _row('c')),
+      isNull,
+    );
+
+    // Unblocked, and the change is remembered too.
+    final undone =
+        await tester.runAsync(() => state.unblockAccount('acct_pal'));
+    expect(undone, isTrue, reason: '${state.error}');
+    expect((await restart()).isBlocked('acct_pal'), isFalse);
+
+    // Another account's list never counts.
+    await store.saveSetting(
+      blockedIdsSetting,
+      '{"account":"acct_other","blocked":["acct_pal"]}',
+    );
+    final other = await restart();
+    expect(other.isBlocked('acct_pal'), isFalse);
+    expect(other.blocksKnown, isFalse);
   });
 
   testWidgets('a cold start shows the last message from the local store', (

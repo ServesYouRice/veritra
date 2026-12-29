@@ -30,21 +30,15 @@ type MemberLinkNotice struct {
 
 // insertMemberLinkNotices records, in the link's (or the recovery version's)
 // own transaction, one event for each other account whose device is the
-// coordinator (lowest live MLS device id of a person, as in
-// ListMLSPendingChangesRead) of
-// an MLS group the linking account belongs to. The linking account's own
+// coordinator (mlsGroupCoordinator, as in ListMLSPendingChangesRead) of an
+// MLS group the linking account belongs to. The linking account's own
 // devices already get device.updated or device_list.updated.
 func insertMemberLinkNotices(ctx context.Context, tx *sql.Tx, accountID, deviceID, now string) ([]MemberLinkNotice, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT DISTINCT cd.account_id
 		FROM memberships m
 		JOIN conversation_mls_groups g ON g.conversation_id = m.conversation_id
-		JOIN devices cd ON cd.id = (
-			SELECT MIN(r.device_id) FROM conversation_mls_devices r
-			JOIN devices d ON d.id = r.device_id AND d.revoked_at IS NULL
-			JOIN accounts ca ON ca.id = d.account_id AND ca.kind = 'person'
-			JOIN memberships mm ON mm.conversation_id = r.conversation_id AND mm.account_id = r.account_id
-			WHERE r.conversation_id = g.conversation_id AND r.removed_after_event_id IS NULL)
+		JOIN devices cd ON cd.id = `+mlsGroupCoordinator("g.conversation_id")+`
 		WHERE m.account_id = ?1 AND cd.account_id <> ?1
 		ORDER BY cd.account_id
 		LIMIT ?2`, accountID, maxMemberLinkNotices)

@@ -16,6 +16,7 @@ pub mod bundle;
 pub mod error;
 pub mod http;
 pub mod membership;
+pub mod owner;
 pub mod payload;
 pub mod session;
 pub mod store;

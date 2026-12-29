@@ -99,6 +99,8 @@ implements.
 | `VERITRA_NOTIFY_GITHUB_ONCALL_AUTHOR` | no | Login of the on-call workflow's pull requests, default `github-actions[bot]` |
 | `VERITRA_NOTIFY_HEALTHCHECKS_KEY_FILE` | with Healthchecks | Read-only API key |
 | `VERITRA_NOTIFY_ENROLLMENT_CODE_FILE` | `enrol` only | The one-time enrolment code |
+| `VERITRA_NOTIFY_OWNER_KEY` | `enrol` only | The owner **public** key, 64 hex characters (see Enrol) |
+| `VERITRA_NOTIFY_OWNER_SECRET_FILE` | `retire` only, on the owner's machine | The owner secret. Never put it on the bot's host. |
 
 Source and dead-man URLs must be `https://`. Plain `http://` is accepted only
 for loopback, which is used by local tests.
@@ -128,6 +130,11 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
 
 ## Enrol (once)
 
+0. On their own machine, the owner runs `veritra-notify owner-key`. It prints
+   an `owner_secret` and an `owner_public` key and contacts nobody. The secret
+   goes into the owner's password manager: it is the only thing that can end
+   this bot for good. The bot gets the public key, and it cannot be changed
+   later.
 1. An owner or admin creates the service account and gets a one-time
    enrolment code. In the app: Settings › Administration › Bots, confirm the
    password, enter a name such as `alerts`, Create bot. The app calls it the
@@ -143,7 +150,7 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
    The service account is owned by the owner's account. It has no password
    and can never sign in with one.
 2. Put the code in a Secret. Run the image once as a `Job` with the same
-   volume and state key, and the args `enrol`.
+   volume and state key, `VERITRA_NOTIFY_OWNER_KEY`, and the args `enrol`.
    - It creates the MLS device and signs its L1 genesis device list.
    - It registers, signs in by challenge, and publishes key packages.
    - It prints the account and device IDs.
@@ -171,6 +178,22 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
   - Group members remove its leaf through the normal revocation commit.
   - The next cycle gets 401 and exits with code 3. No further notice is
     delivered.
+  - Revoke is not Retire: the app has no Retire. The Bots screen says so.
+- **Retire (final):** revoking works on the server only. The bot's own signed
+  device list still names the device, so after a compromise, or whenever the
+  bot is not coming back, the owner also signs its end:
+  1. Save the answer of
+     `GET /api/v1/accounts/{account}/device-list?after=0` in a file.
+  2. On the owner's machine:
+     `veritra-notify retire {account} < list.json > retire.json`, with
+     `VERITRA_NOTIFY_OWNER_SECRET_FILE` set.
+  3. `POST /api/v1/service-accounts/{account}/retire` with `retire.json`, after
+     a recent sign-in. It answers 204 and revokes the device too, so it can
+     replace the `DELETE` above. If the answer is lost, send it again.
+
+  An app or bot that has seen this never approves the device again, whatever
+  the server says. Keep `retire.json`: after a server restore from an older
+  backup, send it once more.
 - **Lost or rolled-back state is refused.**
   - A missing `state.sealed` next to `state.counter`, or a sealed file older
     than the counter, exits with code 4.
@@ -179,7 +202,7 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
     no longer has (the conversation pauses).
   - The bot never re-creates an identity in a directory that held one.
 - **Re-enrolment**, after lost state, a lost key or a compromise:
-  1. Revoke the old device (above).
+  1. Retire the old bot (above).
   2. Wipe the volume.
   3. Create a new enrolment code. A code always creates a new service
      account, with a new username, so the old and new bot never share an
@@ -192,11 +215,11 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
 
 ## Known limits (for the independent review)
 
-- **A revoked device stays approved.** A revoked bot device stays on the
-  bot's own signed L1 device list, because nothing else can sign that list.
-  After a compromise, always re-enrol, which makes a new service account,
-  and remove the old bot from the group (`docs/crypto.md`, "M6 service
-  sign-in signer").
+- **Retiring needs the owner key.** A bot enrolled without one, or whose
+  owner secret is lost, can only be revoked on the server, and its own signed
+  list keeps naming the device. Enrol a new bot and remove the old one from the
+  group. A client the server never shows the retirement to does not know of it
+  (`docs/designs/L1-bot-retirement.md`).
 - **Role changes are not judged.** The bot does not judge C4 role changes
   in the commits it applies (D141). It acts on no roles.
 

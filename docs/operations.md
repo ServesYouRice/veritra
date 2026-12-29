@@ -423,6 +423,7 @@ byte fields are standard base64; times are RFC 3339.
 | `GET /api/v1/service-accounts` | person | none | 200 `{"service_accounts":[{"id","username","owner_account_id","status","created_at","devices":[{"id","created_at","revoked_at"?}]}]}`: the caller's own, every one for an owner or admin |
 | `PATCH /api/v1/service-accounts/{id}/status` | its owner, or an instance owner or admin; recent auth | `{"status":"suspended"\|"active"}` | 200 `{"account_id","status"}`; suspending ends its tokens; 404 `not_found` to any other person, the same as for an id that is no service account |
 | `DELETE /api/v1/service-accounts/{id}/devices/{device_id}` | its owner, or an instance owner or admin; recent auth | none | 204; revoked exactly as `DELETE /api/v1/devices/{id}` (event, MLS removals queued, sockets closed); 404 `not_found` to any other person, as above |
+| `POST /api/v1/service-accounts/{id}/retire` | its owner, or an instance owner or admin; recent auth | `{"device_list"}`: the change-8 version the bot's owner key signed (`veritra-notify retire`) | 204; ends the bot for good: its live devices are revoked as above and its signed list names none any more; the same version again is 204 with no change; 400 `invalid_device_list`, 409 `device_list_conflict` (read the list and sign again), 404 as above |
 
 The signed message is `"veritra-service-auth-v2"`, then the challenge, the
 account id and the device id, each after its length as a big-endian u16
@@ -545,6 +546,15 @@ next to `docker-compose.yml`, so that the scheduled backup gets them too.
   (its local backup is kept). An rclone mount is no longer supported there:
   see [Scheduled backups](#scheduled-backups).
 
+**Before upgrading to a release with migration 0100: make a backup, and keep
+it.** Starting the new server changes the database for good. The server you
+run today then refuses to start on it, so putting the old version back does
+not work by itself. The only way back is the backup you made before the
+upgrade, together with the old version, and everything sent or changed after
+that backup is lost. If you have no such backup, the only way is forward, to a
+fixed release. Do step 1 below, and check that the backup finished, before you
+start the new version.
+
 Then, as for every upgrade:
 
 1. Run a completed backup and copy its whole directory off-host.
@@ -566,7 +576,8 @@ rebuilt; an older binary would also read a live service token as an
 unscoped session), and 0098 and 0099 (D145: device-key, device-list,
 invite, recovery, device-link and MLS message tables rebuilt for
 post-quantum sizes; 0098 refuses a database with classical device keys)
-are such contract steps. When 0098 refuses (the server does not start and
+and 0100 (device list table rebuilt for retired bots; an older binary cannot
+read a list that names an owner key) are such contract steps. When 0098 refuses (the server does not start and
 names the migration), the database still holds pre-D145 accounts: their
 classical keys cannot be converted, so there is no in-place upgrade. Stop,
 keep the backup, and either restore it with the previous release or start
@@ -1344,7 +1355,8 @@ them off; they then answer 404 and the app falls back to stopping the device
 when one conversation fails. The app reads the conversation route only to
 pause one failing conversation (C1-P1). When a conversation stream falls
 behind retention it answers 409 `conversation_recovery_required` and only that
-conversation pauses. The routes are read-only, member-checked, and expose
+conversation pauses; `pruned_through` in that answer is the last pruned event
+the cursor had not reached, from where the stream is served again. The routes are read-only, member-checked, and expose
 nothing the legacy stream does not.
 
 **Community shared-group layout (C0, on by default).**
@@ -1737,7 +1749,7 @@ write transaction, so concurrent requests cannot both take the last slot.
 | `KEY_PACKAGE_CLAIMS_PER_TARGET` | 25 | 1-50, at most `KEY_PACKAGE_CLAIMS_TOTAL` | key packages one account claims from one device of another account in 24 hours; claiming from its own devices is not limited | none: a claim skips a device over its limit, as it skips one with no package left (it stays listed, so a later claim or another member adds it); the skip is counted in `veritra_admission_rejections_total` |
 | `KEY_PACKAGE_CLAIMS_TOTAL` | 40, or `KEY_PACKAGE_CLAIMS_PER_TARGET` if that is set higher | 1-1,000 | key packages all other accounts together claim from one device in 24 hours (D100), apart from the share below. Raise it if people here are added to more groups than that in a day | as above |
 | `KEY_PACKAGE_CLAIMS_SHARE` | 1 | 1-50, at most `KEY_PACKAGE_CLAIMS_PER_TARGET` | key packages each other account may claim from one device in 24 hours even when the total is used up or the device's supply is low, as long as the device has one | as above |
-| `KEY_PACKAGE_SUPPLY_LOW` | 3 (a new device holds 6: the app publishes 5 next to the one it enrolled with) | 1-40 | unclaimed key packages at which a device's supply is low: another account then gets no more than its share, and `GET /api/v1/mls/revocations` tells the device (`key_packages_low`), whose app publishes 5 more at its next catch-up, at most 10 times in 24 hours. A device can hold 50 | as above |
+| `KEY_PACKAGE_SUPPLY_LOW` | 5 (a new device holds 11: the app publishes 10 next to the one it enrolled with) | 1-40 | unclaimed key packages at which a device's supply is low: another account then gets no more than its share, and `GET /api/v1/mls/revocations` tells the device (`key_packages_low`), whose app then publishes 10 more, at most 5 times in 24 hours. A claim that leaves a supply low wakes the device if it is connected; otherwise it reads the flag when it next catches up. A device can hold 50 | as above |
 | `MLS_SELF_UPDATE_MINUTES` | 60 | 1-10,080 | update-only MLS commits (a device's periodic key refresh, adding and removing no one) per device and conversation; each moves the group to a new epoch | 429 `mls_self_update_limit` with `Retry-After`; the app drops that update and waits for the `Retry-After` (at least an hour). One update after a C4 leave notice the same device sent in the last hour passes once (it voids a cancelled leave, `docs/crypto.md`) |
 | `DELIVERIES_PER_MINUTE` | 1,000 | 60-1,000,000, and at least 2 × (1 + members) | per account, each fan-out write counts 1 plus every account it is published to | 429 `write_rate_limited` with `Retry-After` |
 | `WRITE_MIB_PER_HOUR` | 64 | 16-65,536 | request bodies of those writes | 429 `write_rate_limited` |

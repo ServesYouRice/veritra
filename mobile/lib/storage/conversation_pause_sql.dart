@@ -67,7 +67,7 @@ extension ConversationPauseSql on EncryptedLocalDatabase {
   /// resumes after the event just below it: every earlier event of the
   /// conversation was applied in order. A conversation already paused keeps
   /// its [ConversationPause.resumeAfter] (a replay that gets further moved
-  /// it) and gets the new failure with a higher generation; a failure at or
+  /// it), unless [resumeAfter] is higher, and gets the new failure with a higher generation; a failure at or
   /// below what was already replayed is refused.
   Future<ConversationPause> writeConversationPause({
     required String conversationId,
@@ -75,6 +75,7 @@ extension ConversationPauseSql on EncryptedLocalDatabase {
     required SyncFailureKind kind,
     String? failedEventType,
     String? failedRef,
+    int? resumeAfter,
     String? leaseKey,
     void Function()? checkCanCommit,
   }) =>
@@ -102,7 +103,7 @@ extension ConversationPauseSql on EncryptedLocalDatabase {
             'kind, recorded_at, generation) VALUES (?, ?, ?, ?, ?, ?, ?, 1)',
             [
               conversationId,
-              failedEventId - 1,
+              pauseResumeAfter(failedEventId, resumeAfter),
               failedEventId,
               failedEventType,
               failedRef,
@@ -114,10 +115,11 @@ extension ConversationPauseSql on EncryptedLocalDatabase {
           if (failedEventId <= existing.resumeAfter) {
             throw StateError('pause failure is behind the replayed events');
           }
+          final resumeFrom = pauseResumeAfter(failedEventId, resumeAfter ?? 0);
           await customStatement(
             'UPDATE local_conversation_pauses SET failed_event_id = ?, '
             'failed_event_type = ?, failed_ref = ?, kind = ?, '
-            'recorded_at = ?, generation = generation + 1 '
+            'recorded_at = ?, resume_after = ?, generation = generation + 1 '
             'WHERE conversation_id = ?',
             [
               failedEventId,
@@ -125,6 +127,9 @@ extension ConversationPauseSql on EncryptedLocalDatabase {
               failedRef,
               kind.name,
               now,
+              resumeFrom > existing.resumeAfter
+                  ? resumeFrom
+                  : existing.resumeAfter,
               conversationId,
             ],
           );
@@ -132,6 +137,42 @@ extension ConversationPauseSql on EncryptedLocalDatabase {
         checkCanCommit?.call();
         return (await _pauseRow(conversationId))!;
       });
+
+  /// See [LocalStore.lastAppliedMlsEvent].
+  Future<int> lastAppliedMlsEvent(String conversationId) =>
+      _lastApplied(conversationId, const ['mls']);
+
+  /// See [LocalStore.lastAppliedCryptoEvent].
+  Future<int> lastAppliedCryptoEvent(String conversationId) =>
+      _lastApplied(conversationId, syncEventMarkerKinds);
+
+  /// Markers are `<kind>:<sync event id>:<id>`, so each kind is a range of
+  /// the key (`;` follows `:`).
+  Future<int> _lastApplied(String conversationId, List<String> kinds) async {
+    final ranges = [
+      for (final kind in kinds)
+        "(message_id >= '$kind:' AND message_id < '$kind;')",
+    ].join(' OR ');
+    final row = await customSelect(
+      'SELECT COALESCE(MAX(cursor), 0) AS last FROM local_mls_transitions '
+      'WHERE ($ranges) AND conversation_id = ?',
+      variables: <Variable<Object>>[Variable<String>(conversationId)],
+    ).getSingle();
+    return row.read<int>('last');
+  }
+
+  /// See [LocalStore.hasAppliedSyncEvent].
+  Future<bool> hasAppliedSyncEvent(int eventId) async {
+    final ranges = [
+      for (final kind in syncEventMarkerKinds)
+        "(message_id >= '$kind:$eventId:' AND message_id < '$kind:$eventId;')",
+    ].join(' OR ');
+    final row = await customSelect(
+      'SELECT 1 FROM local_mls_transitions '
+      "WHERE message_id = 'sync:$eventId' OR $ranges LIMIT 1",
+    ).getSingleOrNull();
+    return row != null;
+  }
 
   /// Moves the global cursor past [eventId], an event of a paused
   /// conversation, without applying it: no processed marker, no state, no

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"private-messenger/server/internal/domain"
+	"private-messenger/server/internal/realtime"
 	"private-messenger/server/internal/storage"
 )
 
@@ -91,5 +93,28 @@ func (a *API) claimConversationKeyPackages(w http.ResponseWriter, r *http.Reques
 		handleStorageError(w, err)
 		return
 	}
+	a.wakeLowKeyPackageSupply(r.Context(), packages)
 	writeJSON(w, http.StatusOK, map[string]any{"key_packages": packages})
+}
+
+// wakeLowKeyPackageSupply sends the bare sync.available frame to the devices
+// a claim left with few key packages, so one that is online publishes more
+// now and not at its next catch-up for some other reason: every catch-up
+// reads key_packages_low. The claim made no sync event, so a device that is
+// offline, or misses the frame, reads the same flag when it connects.
+func (a *API) wakeLowKeyPackageSupply(ctx context.Context, claimed []domain.DeviceKeyPackage) {
+	devices := make([]string, 0, len(claimed))
+	for _, item := range claimed {
+		devices = append(devices, item.DeviceID)
+	}
+	accounts, err := a.Store.AccountsWithLowKeyPackages(ctx, devices)
+	if err != nil {
+		a.warn("key_package_supply_check_failed", "err", err)
+		return
+	}
+	if len(accounts) == 0 {
+		return
+	}
+	countRecipients(ctx, len(accounts))
+	a.Hub.Publish(accounts, realtime.Event{Version: "v1", Type: realtimeSyncAvailable, CreatedAt: time.Now().UTC()})
 }

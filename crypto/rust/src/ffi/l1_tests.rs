@@ -109,6 +109,7 @@ fn body(
         change,
         entries,
         recovery_key,
+        owner_key: None,
         frank_keys: Vec::new(),
     }
 }

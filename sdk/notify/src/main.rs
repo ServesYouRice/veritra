@@ -12,6 +12,10 @@
 //! veritra-notify status         account, device, conversations, safety numbers
 //! veritra-notify run [--once]   poll the sources and send notices
 //! veritra-notify send           send one plain-text message read from stdin
+//! veritra-notify owner-key      make the key that can retire a bot (offline)
+//! veritra-notify retire <account id>
+//!                               sign a bot's retirement (offline): its device
+//!                               list on stdin, the request body on stdout
 //! ```
 //!
 //! One way only: it never acts on incoming messages. It reads only what
@@ -32,6 +36,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use guard::{GuardState, Notice};
 use sources::Http;
 use veritra_sdk::http::{Client, ServerUrl};
+use veritra_sdk::owner::{self, OwnerKey};
 use veritra_sdk::session::Session;
 use veritra_sdk::store::{StateKey, Store};
 use veritra_sdk::SdkError;
@@ -243,6 +248,21 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let command = args.next().unwrap_or_default();
     let rest: Vec<String> = args.collect();
+    // The owner's offline commands: no server, no state, no configuration.
+    let offline = match command.as_str() {
+        "owner-key" => Some(owner_key()),
+        "retire" => Some(retire(rest.first().map(String::as_str))),
+        _ => None,
+    };
+    if let Some(result) = offline {
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(message) => {
+                eprintln!("veritra-notify: {command}: {message}");
+                ExitCode::from(EXIT_CONFIG)
+            }
+        };
+    }
     let config = match Config::load() {
         Ok(config) => config,
         Err(message) => {
@@ -256,7 +276,7 @@ fn main() -> ExitCode {
         "send" => send(&config),
         "run" => run(&config, rest.iter().any(|a| a == "--once")),
         _ => {
-            eprintln!("veritra-notify: usage: veritra-notify enrol|status|run [--once]|send");
+            eprintln!("veritra-notify: usage: veritra-notify enrol|status|run [--once]|send|owner-key|retire <account id>");
             return ExitCode::from(EXIT_CONFIG);
         }
     };
@@ -290,7 +310,45 @@ fn error_kind(error: &SdkError) -> String {
     }
 }
 
+/// Makes an owner key. Run it on the owner's own machine, not the bot's.
+fn owner_key() -> Result<(), String> {
+    let key = OwnerKey::generate();
+    println!(
+        "{}",
+        serde_json::json!({ "owner_secret": key.secret_hex(), "owner_public": key.public_hex() })
+    );
+    Ok(())
+}
+
+/// Signs the retirement of `account`'s list, read as JSON from stdin, with
+/// the owner secret, and prints the body for `POST .../retire`.
+fn retire(account: Option<&str>) -> Result<(), String> {
+    let account = account.ok_or("usage: veritra-notify retire <account id>")?;
+    let secret = secret_file("VERITRA_NOTIFY_OWNER_SECRET_FILE")?
+        .ok_or("VERITRA_NOTIFY_OWNER_SECRET_FILE is not set")?;
+    let key = OwnerKey::from_secret_hex(&secret).map_err(|e| e.to_string())?;
+    let mut raw = String::new();
+    std::io::stdin()
+        .take(32 * 1024 * 1024)
+        .read_to_string(&mut raw)
+        .map_err(|_| "stdin is not the server's device-list answer")?;
+    let page: serde_json::Value =
+        serde_json::from_str(&raw).map_err(|_| "stdin is not the server's device-list answer")?;
+    let statement = key
+        .retire(account, &page, now() * 1000)
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::json!({ "device_list": veritra_sdk::owner::encode(&statement) })
+    );
+    Ok(())
+}
+
 fn enrol(config: &Config) -> Result<(), SdkError> {
+    // Named in the bot's signed list for good, so it is asked for up front.
+    let owner_key = owner::parse_public_hex(env("VERITRA_NOTIFY_OWNER_KEY").as_deref().ok_or(
+        SdkError::InvalidArgument("VERITRA_NOTIFY_OWNER_KEY is not set (veritra-notify owner-key)"),
+    )?)?;
     let code = secret_file("VERITRA_NOTIFY_ENROLLMENT_CODE_FILE")
         .map_err(|_| {
             SdkError::InvalidArgument("VERITRA_NOTIFY_ENROLLMENT_CODE_FILE cannot be read")
@@ -304,6 +362,7 @@ fn enrol(config: &Config) -> Result<(), SdkError> {
         &code,
         "veritra-notify",
         SCOPES.iter().map(|s| (*s).to_owned()).collect(),
+        Some(owner_key),
     )?;
     log(
         "enrolled",

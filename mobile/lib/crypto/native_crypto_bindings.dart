@@ -1059,7 +1059,7 @@ class NativeCryptoBindings {
             .lookupFunction<_AttachmentChunkNative, _AttachmentChunkDart>(
           'pm_crypto_attachment_decrypt_chunk',
         ) {
-    if (_abiVersion() != 29) {
+    if (_abiVersion() != 30) {
       throw const NativeCryptoException(NativeCryptoError.abiMismatch);
     }
     _k2Controls = {

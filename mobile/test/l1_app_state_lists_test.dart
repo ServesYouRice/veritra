@@ -30,6 +30,8 @@ import 'package:private_messenger/crypto/native_crypto_service.dart';
 import 'package:private_messenger/crypto/mls_commit_bundle.dart';
 import 'package:private_messenger/l10n/app_localizations.dart';
 import 'package:private_messenger/l10n/l10n.dart' show englishL10n;
+import 'package:private_messenger/push/background_wake_runner.dart';
+import 'package:private_messenger/push/wake_worker_bridge.dart';
 import 'package:private_messenger/storage/local_store.dart';
 import 'package:private_messenger/storage/encrypted_database.dart';
 import 'package:private_messenger/sync/sync_service.dart';
@@ -3368,6 +3370,92 @@ void main() {
     return (api: api, state: state, crypto: crypto, carol: carol);
   }
 
+  // Only an account's own devices are told of a new list version. The others
+  // hear of a revoked device, a retired bot's too, through its groups.
+  test('a revoked device of a contact has their list read at once', () async {
+    final store = MemoryLocalStore();
+    final (:api, :state, crypto: _, :fork) = await newChatSetup(store: store);
+    api.others['acct_bob'] = [fork.genesis];
+    final opened = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+      memberNames: {'acct_bob': 'Bob'},
+    );
+    expect(opened, isNotNull);
+    Future<int?> pinned() async =>
+        (await store.loadDeviceListPin('acct_bob'))?.version;
+    expect(await pinned(), 1);
+
+    api.others['acct_bob'] = [fork.genesis, fork.left];
+    await _catchUp(state);
+    expect(await pinned(), 1, reason: 'nothing says that it changed');
+    SyncEvent revoked(int id, Object? account) => SyncEvent(
+          id: id,
+          type: 'mls.revocation.pending',
+          conversationId: opened!.id,
+          payload: {'account_id': account, 'device_id': 'dev_gone'},
+          createdAt: DateTime.utc(2026, 12, 28),
+        );
+    // A name that is none, and a list that cannot be read, stop nothing.
+    api.events
+      ..add(revoked(9001, 7))
+      ..add(revoked(9002, 'acct_unknown'))
+      ..add(revoked(9003, 'acct_bob'))
+      ..add(revoked(9004, 'acct_bob'));
+    await _catchUp(state);
+    expect(await pinned(), 2);
+    expect(await store.loadSyncCursor(), 9004);
+  }, skip: skip);
+
+  test('a revoked device seen in the background has the list read on resume',
+      () async {
+    final store = MemoryLocalStore();
+    final (:api, :state, crypto: _, :fork) = await newChatSetup(store: store);
+    api.others['acct_bob'] = [fork.genesis];
+    final opened = await state.startConversation(
+      kind: 'dm',
+      memberAccountIds: ['acct_bob'],
+      memberNames: {'acct_bob': 'Bob'},
+    );
+    await _catchUp(state);
+    Future<int?> pinned() async =>
+        (await store.loadDeviceListPin('acct_bob'))?.version;
+    expect(await pinned(), 1);
+    api.others['acct_bob'] = [fork.genesis, fork.left];
+    api.events.add(
+      SyncEvent(
+        id: 9001,
+        type: 'mls.revocation.pending',
+        conversationId: opened!.id,
+        payload: {'account_id': 'acct_bob', 'device_id': 'dev_gone'},
+        createdAt: DateTime.utc(2026, 12, 28),
+      ),
+    );
+    state.handleAppLifecycleState(AppLifecycleState.detached);
+    await BackgroundWakeRunner(
+      profile: 'demo',
+      bridge: _WakeBridge(),
+      restoreExisting: state.restoreForBackgroundWake,
+      catchUp: state.catchUpForBackgroundWake,
+      mayStart: () => !state.foregroundActive,
+    ).run(
+      WakePermit(
+        permit: 'permit-1',
+        profile: 'demo',
+        wakeGeneration: 1,
+        budgetMs: 20000,
+        deadlineEpochMs: DateTime.now().millisecondsSinceEpoch + 20000,
+      ),
+    );
+    expect(await store.loadSyncCursor(), 9001);
+    expect(await pinned(), 1, reason: 'a background pass asks for no lists');
+    state.handleAppLifecycleState(AppLifecycleState.resumed);
+    for (var i = 0; i < 300 && await pinned() != 2; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(await pinned(), 2);
+  }, skip: skip);
+
   Future<Conversation?> askForCarol(AppState state) => state.startConversation(
         kind: 'dm',
         memberAccountIds: ['acct_carol'],
@@ -4845,6 +4933,18 @@ Future<void> _expectNoFrankKeys(
   expect(again, statement);
 }
 
+class _WakeBridge extends PlatformWakeWorkerBridge {
+  @override
+  Future<WakePermitStatus> validatePermit(WakePermit permit) async =>
+      const WakePermitStatus(true, 20000);
+  @override
+  Future<WakeNoticeResult> presentGenericNotice(
+    WakePermit permit,
+    String noticeId,
+  ) async =>
+      WakeNoticeResult.shown;
+}
+
 class _DiscoveryApi extends _ListApi {
   _DiscoveryApi(super.bindings);
   final claims = <List<String>>[];
@@ -5370,6 +5470,10 @@ class _ListApi extends ApiClient with LegacySyncPageFake {
     if (acceptGenesis) _take(deviceList);
     return _session;
   }
+
+  @override
+  Future<List<BlockedAccount>> listBlocks(String token) async =>
+      const <BlockedAccount>[];
 
   int listFetches = 0;
   String listRead = 'normal';

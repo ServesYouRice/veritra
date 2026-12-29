@@ -87,6 +87,11 @@ class DeviceListPin {
           if (key.listed) key,
       ];
 
+  /// Whether the owner of a bot retired this list (L1 change 8): it lists
+  /// no device any more, and no other version ever replaces this pin. Only
+  /// that change can leave a list with no device.
+  bool get retired => keys.isNotEmpty && keys.every((key) => !key.listed);
+
   DeviceListPin copyWith({bool? conflict, int? checkedAt, int? pinnedAt}) =>
       DeviceListPin(
         accountId: accountId,

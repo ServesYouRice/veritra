@@ -33,7 +33,11 @@ enum DeviceListChange {
   migrationGenesis(6),
 
   /// L2-3: a listed device sets its own franking key, from none to some.
-  frankKey(7);
+  frankKey(7),
+
+  /// The owner key a bot's genesis named ends the list (ABI 30): it lists no
+  /// device, and nothing can follow it.
+  retire(8);
 
   const DeviceListChange(this.code);
   final int code;
@@ -46,9 +50,10 @@ enum DeviceListChange {
 }
 
 /// Who signed a statement: a device on the version before (1), or the
-/// recovery-derived key (2).
+/// recovery-derived key (2), or the owner key of a bot's list (3).
 const int deviceListSignerDevice = 1;
 const int deviceListSignerRecovery = 2;
+const int deviceListSignerOwner = 3;
 
 /// The label `pm_crypto_c7_sign` takes for a device-list body (ABI 14).
 const String deviceListSignLabel = 'veritra-l1-device-list-sig-v1';
@@ -57,7 +62,7 @@ const String deviceListSignLabel = 'veritra-l1-device-list-sig-v1';
 /// franking section always present. Formats 1 and 2 are refused.
 const int deviceListFormat = 3;
 
-/// The recovery signer's Ed25519 signature (the recovery key stays Ed25519).
+/// The recovery or owner signer's Ed25519 signature (both keys are Ed25519).
 const int deviceListRecoverySignatureBytes = 64;
 
 /// A listed device: its id and its MLS credential signing key.
@@ -126,16 +131,23 @@ class DeviceListBody {
     required this.change,
     required this.entries,
     List<int>? recoveryKey,
+    List<int>? ownerKey,
     this.frankKeys = const [],
   })  : accountId = Uint8List.fromList(accountId),
         prevHash = Uint8List.fromList(prevHash),
         recoveryKey =
-            recoveryKey == null ? null : Uint8List.fromList(recoveryKey) {
+            recoveryKey == null ? null : Uint8List.fromList(recoveryKey),
+        ownerKey = ownerKey == null ? null : Uint8List.fromList(ownerKey) {
     if (this.prevHash.length != 32) {
       throw ArgumentError('prev_hash is 32 bytes');
     }
     if (this.recoveryKey != null && this.recoveryKey!.length != 32) {
       throw ArgumentError('A recovery key is 32 bytes');
+    }
+    if (this.ownerKey != null &&
+        (this.ownerKey!.length != 32 || this.recoveryKey != null)) {
+      throw ArgumentError(
+          'An owner key is 32 bytes and excludes a recovery key');
     }
   }
 
@@ -146,6 +158,9 @@ class DeviceListBody {
   final DeviceListChange change;
   final List<DeviceListPair> entries;
   final Uint8List? recoveryKey;
+
+  /// The key that may retire a bot's list, fixed by its genesis.
+  final Uint8List? ownerKey;
 
   /// The devices' franking keys, written after the recovery key (format 3
   /// always writes the section; empty writes a count of 0).
@@ -158,7 +173,8 @@ class DeviceListBody {
     if (version < 1 || createdAtMs < 0) {
       throw ArgumentError('A device-list version starts at 1');
     }
-    if (entries.isEmpty || entries.length > deviceListMaxEntries) {
+    if (entries.isEmpty != (change == DeviceListChange.retire) ||
+        entries.length > deviceListMaxEntries) {
       throw ArgumentError(
         'A device list holds 1 to $deviceListMaxEntries devices',
       );
@@ -192,12 +208,12 @@ class DeviceListBody {
       lp(pair.deviceId);
       out.add(pair.signingKey);
     }
-    final key = recoveryKey;
+    final key = recoveryKey ?? ownerKey;
     if (key == null) {
       out.addByte(0);
     } else {
       out
-        ..addByte(1)
+        ..addByte(recoveryKey != null ? 1 : 3)
         ..add(key);
     }
     final franks = [...frankKeys]
@@ -221,7 +237,8 @@ int _compareBytes(List<int> a, List<int> b) {
 
 /// `body | signer_kind | lp(signer device id) | signature`. A device signer
 /// names its own id and signs with ML-DSA-87 ([deviceSignatureBytes]); the
-/// recovery signer (kind 2) names none and signs with Ed25519 (64 bytes).
+/// recovery signer (kind 2) and the owner signer (kind 3) name none and sign
+/// with Ed25519 (64 bytes).
 /// Rust parses the result again when it checks the statement.
 Uint8List assembleDeviceListStatement({
   required List<int> body,
@@ -239,7 +256,8 @@ Uint8List assembleDeviceListStatement({
       ? (signerDeviceId ?? const <int>[])
       : const <int>[];
   if (signerKind != deviceListSignerDevice &&
-      signerKind != deviceListSignerRecovery) {
+      signerKind != deviceListSignerRecovery &&
+      signerKind != deviceListSignerOwner) {
     throw ArgumentError('Unknown signer kind');
   }
   final out = BytesBuilder(copy: false)
@@ -264,13 +282,14 @@ class DeviceListSummary {
     required this.accountId,
     required this.entries,
     required this.recoveryKey,
+    this.ownerKey,
     this.frankKeys = const [],
   });
 
   final DeviceListChange change;
   final int signerKind;
 
-  /// Empty for the recovery signer. Bytes, not text.
+  /// Empty for the recovery and owner signers. Bytes, not text.
   final Uint8List signerDeviceId;
   final int version;
   final Uint8List listHash;
@@ -279,6 +298,9 @@ class DeviceListSummary {
   final Uint8List accountId;
   final List<DeviceListPair> entries;
   final Uint8List? recoveryKey;
+
+  /// The owner key of a bot's list, or null.
+  final Uint8List? ownerKey;
 
   /// The franking keys this version lists (L2-3), sorted by id.
   final List<DeviceListFrankKey> frankKeys;
@@ -339,9 +361,10 @@ DeviceListSummary _readSummary(_SummaryReader reader) {
     for (var i = 0; i < count; i++)
       DeviceListPair(reader.lpBytes(), reader.take(deviceSigningKeyBytes)),
   ];
-  final recoveryKey = switch (reader.byte()) {
-    0 => null,
-    1 => reader.take(32),
+  final (recoveryKey, ownerKey) = switch (reader.byte()) {
+    0 => (null, null),
+    1 => (reader.take(32), null),
+    3 => (null, reader.take(32)),
     _ => throw const NativeCryptoException(NativeCryptoError.invalidOutput),
   };
   final frankCount = reader.byte();
@@ -360,6 +383,7 @@ DeviceListSummary _readSummary(_SummaryReader reader) {
     accountId: account,
     entries: entries,
     recoveryKey: recoveryKey,
+    ownerKey: ownerKey,
     frankKeys: frankKeys,
   );
 }

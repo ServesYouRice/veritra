@@ -33,6 +33,7 @@ void main() {
     required double spread,
     Duration fallback = const Duration(milliseconds: 500),
     List<MlsDeviceRef> removes = const [],
+    bool changes = true,
   }) async {
     FlutterSecureStorage.setMockInitialValues({});
     final store = MemoryLocalStore();
@@ -45,7 +46,9 @@ void main() {
       ),
       0,
     );
-    final api = _Api()..removes = removes;
+    final api = _Api()
+      ..removes = removes
+      ..changes = changes;
     final crypto = _Crypto();
     final state = AppState(
       apiClientFactory: (_) => api,
@@ -131,6 +134,17 @@ void main() {
     await _until(() => crypto.staged.contains('conv-a'));
     expect(api.claims, contains('conv-a'));
   });
+
+  test('a revocation its coordinator leaves is asked for again', () async {
+    // No pending change, whose own fallback would start the pass.
+    final (state: _, :api, :crypto) = await start(spread: 0, changes: false);
+    await _until(() => api.revocationReads >= 1);
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(crypto.revoked, isEmpty, reason: 'the coordinator goes first');
+    // The server now names every device that asks.
+    api.revocationCoordinator = 'dev_alice';
+    await _until(() => crypto.revoked.contains('dev_bob_tablet'));
+  });
 }
 
 Future<void> _until(bool Function() condition) async {
@@ -145,6 +159,9 @@ class _Api extends ApiClient with LegacySyncPageFake {
   _Api() : super(baseUrl: _origin);
   final List<String> claims = [];
   int reads = 0;
+  bool changes = true;
+  int revocationReads = 0;
+  String revocationCoordinator = 'dev_other';
   int epoch = 3;
   List<MlsDeviceRef> removes = const [];
 
@@ -158,10 +175,24 @@ class _Api extends ApiClient with LegacySyncPageFake {
   }) async =>
       const [];
   @override
-  Future<List<MlsRevocation>> mlsRevocations(String token) async => const [];
+  Future<List<MlsRevocation>> mlsRevocations(String token) async {
+    revocationReads++;
+    return [
+      MlsRevocation(
+        conversationId: 'conv-b',
+        revokedDeviceId: 'dev_bob_tablet',
+        revokedAccountId: 'bob',
+        coordinatorDeviceId: revocationCoordinator,
+        state: 'pending',
+        requestedAt: DateTime.utc(2026, 12, 28),
+      ),
+    ];
+  }
+
   @override
   Future<List<MlsPendingChange>> mlsPendingChanges(String token) async {
     reads++;
+    if (!changes) return const [];
     return [
       MlsPendingChange(
         conversationId: 'conv-a',
@@ -200,6 +231,12 @@ class _Api extends ApiClient with LegacySyncPageFake {
 class _Crypto implements MlsConversationCryptoService {
   final List<String> staged = [];
   final List<String> removed = [];
+  final List<String> revoked = [];
+
+  @override
+  Future<void> createRevocationCommit(MlsRevocation revocation) async =>
+      revoked.add(revocation.revokedDeviceId);
+
   int epoch = 3;
   @override
   Future<({int epoch, bool pending})?> groupEpoch(

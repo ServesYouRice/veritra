@@ -27,6 +27,7 @@ func (a *API) registerServiceAccountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/service-accounts", a.withAuth(a.listServiceAccounts))
 	mux.HandleFunc("PATCH /api/v1/service-accounts/{id}/status", a.withRecentAuth(a.setServiceAccountStatus))
 	mux.HandleFunc("DELETE /api/v1/service-accounts/{id}/devices/{device_id}", a.withRecentAuth(a.revokeServiceDevice))
+	mux.HandleFunc("POST /api/v1/service-accounts/{id}/retire", a.withRecentAuth(a.retireServiceAccount))
 	mux.HandleFunc("POST /api/v1/service/enrollment", a.reserveServiceEnrollment)
 	mux.HandleFunc("POST /api/v1/service/register", a.registerService)
 	mux.HandleFunc("POST /api/v1/service/auth/challenge", a.serviceChallenge)
@@ -134,14 +135,55 @@ func (a *API) revokeServiceDevice(w http.ResponseWriter, r *http.Request, princi
 		handleStorageError(w, err)
 		return
 	}
-	payload := map[string]string{"device_id": deviceID}
-	a.publishCommittedEvent(r.Context(), []string{record.ID}, realtime.Event{Version: "v1", Type: "device.revoked", ID: revoked.EventID, Payload: payload, CreatedAt: time.Now().UTC()})
-	a.publishDeviceListEvent(r, record.ID, revoked.DeviceList, devicelist.ChangeRemove)
-	a.publishRevocationsPending(r.Context(), record.ID, deviceID, revoked.MLSRevocations)
-	a.Hub.DisconnectDevice(record.ID, deviceID)
-	a.recordAuditEvent(r.Context(), &principal.AccountID, "device.revoked", map[string]string{"device_id": deviceID})
-	a.recordAuditEvent(r.Context(), &principal.AccountID, "service_account.revoked", map[string]string{"account_id": record.ID, "device_id": deviceID})
+	a.announceServiceDeviceRevoked(r, principal.AccountID, storage.AccountDeviceRevocation{
+		AccountID: record.ID, DeviceID: deviceID, EventID: revoked.EventID, MLSRevocations: revoked.MLSRevocations})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// retireServiceAccount ends a service account for good. The body holds the
+// list version its owner key signed (change 8): the server cannot make one,
+// and once a client has seen it that client approves no device of the bot
+// again, whatever the server serves. The bot's live devices are revoked with
+// it. Sending the same version again answers 204 too.
+func (a *API) retireServiceAccount(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
+	record, ok := a.serviceAccountManaged(w, r, principal)
+	if !ok {
+		return
+	}
+	var req struct {
+		DeviceList []byte `json:"device_list"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if len(req.DeviceList) == 0 {
+		writeError(w, http.StatusBadRequest, "device_list_required")
+		return
+	}
+	retired, err := a.Store.RetireServiceAccount(r.Context(), record.ID, req.DeviceList)
+	if err != nil {
+		handleStorageError(w, err)
+		return
+	}
+	for _, revoked := range retired.Revoked {
+		a.announceServiceDeviceRevoked(r, principal.AccountID, revoked)
+	}
+	a.publishDeviceListEvent(r, record.ID, retired.DeviceList, devicelist.ChangeRetire)
+	if retired.DeviceList != nil {
+		a.recordAuditEvent(r.Context(), &principal.AccountID, "service_account.retired", map[string]string{"account_id": record.ID})
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// announceServiceDeviceRevoked publishes a committed revocation of a service
+// account's device, closes its sockets and writes the audit rows.
+func (a *API) announceServiceDeviceRevoked(r *http.Request, actorAccountID string, revoked storage.AccountDeviceRevocation) {
+	a.publishCommittedEvent(r.Context(), []string{revoked.AccountID}, realtime.Event{Version: "v1", Type: "device.revoked", ID: revoked.EventID,
+		Payload: map[string]string{"device_id": revoked.DeviceID}, CreatedAt: time.Now().UTC()})
+	a.publishRevocationsPending(r.Context(), revoked.AccountID, revoked.DeviceID, revoked.MLSRevocations)
+	a.Hub.DisconnectDevice(revoked.AccountID, revoked.DeviceID)
+	a.recordAuditEvent(r.Context(), &actorAccountID, "device.revoked", map[string]string{"device_id": revoked.DeviceID})
+	a.recordAuditEvent(r.Context(), &actorAccountID, "service_account.revoked", map[string]string{"account_id": revoked.AccountID, "device_id": revoked.DeviceID})
 }
 
 // setServiceAccountStatus suspends ("suspended") or reactivates ("active")

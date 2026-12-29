@@ -296,15 +296,15 @@ func (a *API) deleteAccount(w http.ResponseWriter, r *http.Request, principal do
 		a.completeQueuedBlobDeletion(r.Context(), storageKey)
 	}
 	a.Hub.DisconnectAccount(principal.AccountID)
+	// Its own devices record no device.revoked event: nobody is left to read
+	// it. The groups they were in still have to remove them.
+	for _, revoked := range deletion.OwnRevocations {
+		a.publishRevocationsPending(r.Context(), revoked.AccountID, revoked.DeviceID, revoked.MLSRevocations)
+	}
 	// The bots the account owned were revoked and suspended in the same
 	// transaction (M6); announce those revocations as a device revocation
 	// does and close the bots' sockets.
-	for _, revoked := range deletion.ServiceRevocations {
-		a.publishCommittedEvent(r.Context(), []string{revoked.AccountID}, realtime.Event{Version: "v1", Type: "device.revoked", ID: revoked.EventID,
-			Payload: map[string]string{"device_id": revoked.DeviceID}, CreatedAt: time.Now().UTC()})
-		a.publishRevocationsPending(r.Context(), revoked.AccountID, revoked.DeviceID, revoked.MLSRevocations)
-		a.Hub.DisconnectDevice(revoked.AccountID, revoked.DeviceID)
-	}
+	a.AnnounceRevokedDevices(r.Context(), deletion.ServiceRevocations)
 	for _, serviceAccountID := range deletion.ServiceAccountIDs {
 		a.Hub.DisconnectAccount(serviceAccountID)
 	}

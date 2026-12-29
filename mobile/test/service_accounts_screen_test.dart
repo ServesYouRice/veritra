@@ -362,7 +362,9 @@ void main() {
     _Clipboard(tester);
     await open(tester, _BotsApi(), size: const Size(360, 568), scale: 1.3);
     await tester.enterText(name, 'alerts2');
+    await tester.pumpAndSettle();
     await tester.ensureVisible(create);
+    await tester.pumpAndSettle();
     await tester.tap(create);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('bot-code-copy')));
@@ -462,6 +464,24 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('says to make the owner key first and that Revoke is not Retire',
+      (tester) async {
+    for (final (locale, words) in <(Locale, List<String>)>[
+      (const Locale('en'), ['owner key', 'Revoke only', 'retiring']),
+      (const Locale('sr'), ['власнички кључ', 'Опозив само', 'повлачење']),
+      (
+        const Locale.fromSubtags(languageCode: 'sr', scriptCode: 'Latn'),
+        ['vlasnički ključ', 'Opoziv samo', 'povlačenje'],
+      ),
+    ]) {
+      await open(tester, _BotsApi(), locale: locale);
+      for (final word in words) {
+        expect(find.textContaining(word), findsOneWidget, reason: '$locale');
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
 
   testWidgets('each Revoke button is read with its bot', (tester) async {
     await open(tester, _BotsApi());

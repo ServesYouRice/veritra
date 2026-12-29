@@ -251,6 +251,8 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
               Text(l10n.botsIntro),
+              const SizedBox(height: BoneSpacing.sm),
+              Text(l10n.botsOwnerKeyFirst),
               const SizedBox(height: BoneSpacing.lg),
               TextField(
                 key: const Key('bot-name'),

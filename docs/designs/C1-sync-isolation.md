@@ -290,7 +290,9 @@ cursor for the one that is.
 
 - Server retention still applies: if the server prunes the conversation's
   events after `resume_after`, the replay gets 409
-  `conversation_recovery_required` and only leaving is offered.
+  `conversation_recovery_required`. Since 2026-12-29 it goes on after the last
+  pruned event, which the answer names (`pruned_through`); only when the
+  failed event itself is pruned is leaving all that is offered.
   The conservative prune pause stays (D92).
 - Hidden events skipped by the `scanned_through` cursor (D92) are not part of
   this slice: the stream is read from `resume_after`, so a hidden tail is

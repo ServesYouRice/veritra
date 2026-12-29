@@ -7,6 +7,10 @@ const String directCallsSetting = 'd134.direct_calls';
 /// The stored switch, read like `screen_guard_chats`.
 const String _chatPreviewsSetting = 'u12.chat_previews';
 
+/// The block list this device last knew: the account it belongs to and the
+/// blocked account ids. It never leaves the encrypted local store.
+const String blockedIdsSetting = 'b8.blocked_ids';
+
 /// Rows read per step while looking for a chat's preview at startup.
 const int _previewPage = 20;
 
@@ -102,5 +106,33 @@ extension ChatPreviews on AppState {
       _previewLoading.removeAll(wanted);
     }
     if (changed) notifyListeners();
+  }
+}
+
+extension _KnownBlocks on AppState {
+  Future<Set<String>?> _loadBlockedIds() async {
+    try {
+      final raw = await localStore.loadSetting(blockedIdsSetting);
+      if (raw == null) return null;
+      final saved = jsonDecode(raw) as Map<String, Object?>;
+      if (saved['account'] != session?.accountId) return null;
+      return (saved['blocked']! as List<Object?>).cast<String>().toSet();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Remembers [ids] for [owner], if it is still the signed-in account. A
+  /// failed write leaves the older list for the next start; the one in
+  /// memory is right.
+  Future<void> _keepBlockedIds(Session owner, Set<String> ids) async {
+    if (session?.accountId != owner.accountId) return;
+    _blockedIds = ids;
+    try {
+      await localStore.saveSetting(
+        blockedIdsSetting,
+        jsonEncode({'account': owner.accountId, 'blocked': ids.toList()}),
+      );
+    } catch (_) {}
   }
 }

@@ -320,15 +320,16 @@ func (s *Store) CreateMLSCommitBundle(ctx context.Context, input MLSCommitBundle
 		}
 		// The server cannot read the commit, so a Removed entry is taken only
 		// when the server itself wants the device gone: its account left the
-		// conversation (the pending-change remove set, ListMLSPendingChanges)
-		// or the device was revoked or deleted. Otherwise any group device
+		// conversation, even if it is back (the pending-change remove set,
+		// ListMLSPendingChanges), or the device was revoked or deleted. Otherwise any group device
 		// could evict any other from the roster, which then also locks the
 		// evicted device out of committing and claiming.
 		var removable bool
 		if err := tx.QueryRowContext(ctx, `SELECT
-			NOT EXISTS(SELECT 1 FROM memberships WHERE conversation_id = ? AND account_id = ?)
-			OR NOT EXISTS(SELECT 1 FROM devices WHERE id = ? AND revoked_at IS NULL)`,
-			input.ConversationID, accountID, removed.DeviceID).Scan(&removable); err != nil {
+			EXISTS(SELECT 1 FROM conversation_mls_devices r WHERE r.conversation_id = ?1 AND r.device_id = ?2
+				AND `+mlsLeafDeparted("r")+`)
+			OR NOT EXISTS(SELECT 1 FROM devices WHERE id = ?2 AND revoked_at IS NULL)`,
+			input.ConversationID, removed.DeviceID).Scan(&removable); err != nil {
 			return MLSCommitBundleResult{}, err
 		}
 		if !removable {
@@ -409,6 +410,16 @@ func (s *Store) CreateMLSCommitBundle(ctx context.Context, input MLSCommitBundle
 	}
 	welcomes := make([]domain.MLSMessage, 0, len(input.Added))
 	for _, added := range input.Added {
+		// A device added again keeps its last window: if it was offline for
+		// both commits it must apply its removal before this Welcome.
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO conversation_mls_past_devices(
+				conversation_id, device_id, joined_after_event_id, removed_after_event_id)
+			SELECT conversation_id, device_id, joined_after_event_id, removed_after_event_id
+			FROM conversation_mls_devices
+			WHERE conversation_id = ? AND device_id = ? AND removed_after_event_id IS NOT NULL`,
+			input.ConversationID, added.DeviceID); err != nil {
+			return MLSCommitBundleResult{}, err
+		}
 		// The join cursor is the commit: the new device sees everything after
 		// it, starting with its Welcome, and nothing before.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO conversation_mls_devices(
@@ -493,7 +504,7 @@ func (s *Store) checkMLSSelfUpdate(ctx context.Context, tx *sql.Tx, conversation
 		OR EXISTS(SELECT 1 FROM conversation_mls_devices r
 			JOIN devices d ON d.id = r.device_id AND d.revoked_at IS NULL
 			WHERE r.conversation_id = ?1 AND r.removed_after_event_id IS NULL
-			AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.conversation_id = r.conversation_id AND m.account_id = r.account_id))`,
+			AND `+mlsLeafDeparted("r")+`)`,
 		conversationID).Scan(&pending); err != nil {
 		return err
 	}
@@ -684,8 +695,10 @@ func (s *Store) MLSGroupEpoch(ctx context.Context, conversationID string) (int64
 
 // ListMLSPendingChanges returns, for groups the requester device belongs
 // to, the member devices that are not in the group yet and the group devices
-// whose account left the conversation. Revoked devices are handled by the
-// revocation flow instead.
+// whose account left the conversation. One whose account is back is listed
+// for removal first and, once that is committed, as an addition: its app may
+// have dropped the group. The requester's own leaf is left out: no device can
+// remove itself. Revoked devices are handled by the revocation flow instead.
 func (s *Store) ListMLSPendingChanges(ctx context.Context, accountID, deviceID string) ([]MLSPendingChange, error) {
 	changes, _, err := s.ListMLSPendingChangesRead(ctx, accountID, deviceID)
 	return changes, err
@@ -723,7 +736,7 @@ func (s *Store) ListMLSPendingChangesRead(ctx context.Context, accountID, device
 			JOIN memberships requester ON requester.conversation_id = g.conversation_id AND requester.account_id = ?2
 			JOIN conversation_mls_devices r ON r.conversation_id = g.conversation_id AND r.removed_after_event_id IS NULL
 			JOIN devices d ON d.id = r.device_id AND d.revoked_at IS NULL
-			WHERE NOT EXISTS (SELECT 1 FROM memberships m WHERE m.conversation_id = g.conversation_id AND m.account_id = r.account_id)
+			WHERE r.device_id <> ?1 AND ` + mlsLeafDeparted("r") + `
 		) WHERE position <= ?3
 		ORDER BY conversation_id, position
 		LIMIT ?4`
@@ -787,14 +800,9 @@ func (s *Store) ListMLSPendingChangesRead(ctx context.Context, accountID, device
 			// tell which, so every list says it may be incomplete.
 			item.Truncated = true
 		}
-		// The coordinator is the lowest live group device of a person: a
-		// service account's device never stages commits (M6), and a group
-		// with no person device left has none (empty).
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MIN(r.device_id), '') FROM conversation_mls_devices r
-			JOIN devices d ON d.id = r.device_id AND d.revoked_at IS NULL
-			JOIN accounts ca ON ca.id = d.account_id AND ca.kind = 'person'
-			JOIN memberships m ON m.conversation_id = r.conversation_id AND m.account_id = r.account_id
-			WHERE r.conversation_id = ? AND r.removed_after_event_id IS NULL`,
+		// The coordinator is the lowest live group device of a person
+		// (mlsGroupCoordinator); a group with none left has none (empty).
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(`+mlsGroupCoordinator("?1")+`, '')`,
 			item.ConversationID).Scan(&item.CoordinatorDeviceID); err != nil {
 			return nil, false, err
 		}
@@ -802,6 +810,27 @@ func (s *Store) ListMLSPendingChangesRead(ctx context.Context, accountID, device
 	}
 	sort.Slice(result, func(i, j int) bool { return result[i].ConversationID < result[j].ConversationID })
 	return result, overall, nil
+}
+
+// mlsLeafDeparted is true when roster row r (SQL text: a table alias) is a
+// leaf whose account left the conversation since the leaf joined, whether or
+// not it is a member again (migration 0102): the leaf is to be removed, and
+// its app may hold no group any more.
+func mlsLeafDeparted(r string) string {
+	return `(` + r + `.departed_join_event_id IS ` + r + `.joined_after_event_id
+		OR NOT EXISTS (SELECT 1 FROM memberships lm WHERE lm.conversation_id = ` + r + `.conversation_id AND lm.account_id = ` + r + `.account_id))`
+}
+
+// mlsGroupCoordinator is the device expected to commit the pending changes of
+// conversation (SQL text, never a value): the lowest live group device of a
+// person. A service account's device never stages commits (M6), and a
+// departed leaf (mlsLeafDeparted) is leaving itself. NULL without one.
+func mlsGroupCoordinator(conversation string) string {
+	return `(SELECT MIN(gr.device_id) FROM conversation_mls_devices gr
+		JOIN devices gd ON gd.id = gr.device_id AND gd.revoked_at IS NULL
+		JOIN accounts ga ON ga.id = gd.account_id AND ga.kind = 'person'
+		WHERE gr.conversation_id = ` + conversation + ` AND gr.removed_after_event_id IS NULL
+		  AND NOT ` + mlsLeafDeparted("gr") + `)`
 }
 
 // mlsPendingChangeLimit caps the rows read for each kind of change, across
@@ -956,6 +985,12 @@ func (s *Store) ClaimDeviceKeyPackages(ctx context.Context, conversationID, requ
 // later, because the device cannot decrypt it. A targeted C7 history_sync
 // goes only to the devices that joined at its epoch and to its sender
 // (c7SyncTargetFilter).
+//
+// A device that was added again also gets the MLS messages, and only those,
+// of its earlier windows (mlsPastWindow): without the commit that removed it,
+// it would still hold its old group and refuse the new Welcome. Everything
+// else from those windows stays withheld, as the account had left by the time
+// of the removal.
 func mlsJoinFilterEventFor(device string) string {
 	return `(
 	NOT EXISTS (SELECT 1 FROM conversation_mls_groups jg WHERE jg.conversation_id = se.conversation_id)
@@ -967,15 +1002,38 @@ func mlsJoinFilterEventFor(device string) string {
 			OR json_type(se.payload_json, '$.envelope.crypto_metadata.mls_epoch') IS NOT 'integer'
 			OR json_extract(se.payload_json, '$.envelope.crypto_metadata.mls_epoch') >= jd.joined_epoch)
 		AND ` + c7SyncTargetFilter + `)
+	OR (se.event_type = 'mls.message.created' AND ` + mlsPastWindow("se.conversation_id", "se.id", device) + `)
 )`
 }
 
+// mlsPastWindow is true when event (SQL text, like the others) lies in a
+// window device had in conversation's group before its current one.
+func mlsPastWindow(conversation, event, device string) string {
+	return `EXISTS (SELECT 1 FROM conversation_mls_past_devices pd
+		WHERE pd.conversation_id = ` + conversation + ` AND pd.device_id = ` + device + `
+		AND ` + event + ` > pd.joined_after_event_id AND ` + event + ` <= pd.removed_after_event_id)`
+}
+
+// mlsPastWindowExpired is true when retention pruned an event of one of
+// device's earlier windows that a cursor had not reached: the commit that
+// removed the device may be gone, so the device has to recover rather than
+// meet the new Welcome with its old group. k is the conversation's prune mark.
+func mlsPastWindowExpired(cursor, device string) string {
+	return `EXISTS (SELECT 1 FROM conversation_mls_past_devices pd
+		WHERE pd.conversation_id = k.conversation_id AND pd.device_id = ` + device + `
+		AND k.pruned_through > pd.joined_after_event_id AND pd.removed_after_event_id > ` + cursor + `)`
+}
+
 // mlsJoinFilterMessage is mlsJoinFilterEventFor for conversation_mls_messages
-// rows (alias mm), keyed by their sync event.
-const mlsJoinFilterMessage = `(
+// rows (alias mm), keyed by their sync event. Its one parameter, the device,
+// is numbered by the caller (device), because it is named twice.
+func mlsJoinFilterMessage(device string) string {
+	return `(
 	NOT EXISTS (SELECT 1 FROM conversation_mls_groups jg WHERE jg.conversation_id = mm.conversation_id)
 	OR EXISTS (SELECT 1 FROM conversation_mls_devices jd
-		WHERE jd.conversation_id = mm.conversation_id AND jd.device_id = ?
+		WHERE jd.conversation_id = mm.conversation_id AND jd.device_id = ` + device + `
 		AND mm.sync_event_id > jd.joined_after_event_id
 		AND (jd.removed_after_event_id IS NULL OR mm.sync_event_id <= jd.removed_after_event_id))
+	OR ` + mlsPastWindow("mm.conversation_id", "mm.sync_event_id", device) + `
 )`
+}

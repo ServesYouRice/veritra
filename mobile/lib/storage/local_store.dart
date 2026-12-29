@@ -833,11 +833,17 @@ abstract class LocalStore {
   Future<DeviceListPin?> loadDeviceListPin(String accountId);
 
   /// Writes [pin] only while the stored pin is at [expectedVersion] (null:
-  /// none) and not in conflict. Returns whether it was written.
+  /// none), not in conflict and not retired. Returns whether it was written.
   Future<bool> saveDeviceListPin(
     DeviceListPin pin, {
     required int? expectedVersion,
   });
+
+  /// Replaces whatever pin is stored for [pin.accountId], a conflicted or a
+  /// newer one included, with the retirement [pin] of the same list identity
+  /// ([DeviceListPin.retired]). Final: nothing replaces it. Returns whether
+  /// the stored pin is retired now.
+  Future<bool> retireDeviceListPin(DeviceListPin pin);
   Future<void> touchDeviceListPin(String accountId, int checkedAt);
   Future<void> saveDeviceListConflict({
     required String accountId,
@@ -903,7 +909,8 @@ abstract class LocalStore {
   Future<ConversationPause?> loadConversationPause(String conversationId);
 
   /// Records the failure of [conversationId] at [failedEventId]. A new pause
-  /// resumes after the event just below it. Throws
+  /// resumes after the event just below it, or after [resumeAfter] when that
+  /// is lower. Throws
   /// [ConversationPauseLimitReached] when [maxConversationPauses] are held.
   Future<ConversationPause> pauseConversation({
     required String conversationId,
@@ -911,6 +918,7 @@ abstract class LocalStore {
     required SyncFailureKind kind,
     String? failedEventType,
     String? failedRef,
+    int? resumeAfter,
     void Function()? checkCanCommit,
   });
 
@@ -976,6 +984,18 @@ abstract class LocalStore {
   Future<void> acquireSyncLease(LocalSyncLease lease);
   Future<void> releaseSyncLease(LocalSyncLease lease);
   Future<bool> hasProcessedMlsMessage(String messageId);
+
+  /// The sync event of the last MLS control message this device processed in
+  /// [conversationId], or 0. Any later one it has not seen was withheld.
+  Future<int> lastAppliedMlsEvent(String conversationId);
+
+  /// The last sync event with ciphertext (MLS control, message or call) this
+  /// device processed in [conversationId], or 0. Projections do not count: a
+  /// membership notice may lie above commits that were withheld.
+  Future<int> lastAppliedCryptoEvent(String conversationId);
+
+  /// Whether sync event [eventId] was processed on this device.
+  Future<bool> hasAppliedSyncEvent(int eventId);
 
   /// Whether the MLS control message with server ID [mlsMessageId] has been
   /// applied, whatever sync event carried it.
@@ -1273,7 +1293,9 @@ class MemoryLocalStore implements LocalStore {
   /// [_cryptoState] is.
   final Map<String, StoredCryptoRecord> _cryptoRecords =
       <String, StoredCryptoRecord>{};
-  final Set<String> _processedMlsMessages = <String>{};
+
+  /// Processed markers and the conversation of each.
+  final Map<String, String> _processedMlsMessages = <String, String>{};
   final Map<String, PendingMlsMessage> _mlsOutbox =
       <String, PendingMlsMessage>{};
   final Map<String, List<int>> _peerVerifications = <String, List<int>>{};
@@ -1401,6 +1423,7 @@ class MemoryLocalStore implements LocalStore {
     required SyncFailureKind kind,
     String? failedEventType,
     String? failedRef,
+    int? resumeAfter,
     void Function()? checkCanCommit,
   }) async {
     checkCanCommit?.call();
@@ -1419,7 +1442,7 @@ class MemoryLocalStore implements LocalStore {
       }
       next = ConversationPause(
         conversationId: conversationId,
-        resumeAfter: failedEventId - 1,
+        resumeAfter: pauseResumeAfter(failedEventId, resumeAfter),
         failedEventId: failedEventId,
         failedEventType: failedEventType,
         failedRef: failedRef,
@@ -1432,7 +1455,10 @@ class MemoryLocalStore implements LocalStore {
       }
       next = ConversationPause(
         conversationId: conversationId,
-        resumeAfter: existing.resumeAfter,
+        resumeAfter: max(
+          existing.resumeAfter,
+          pauseResumeAfter(failedEventId, resumeAfter ?? 0),
+        ),
         failedEventId: failedEventId,
         failedEventType: failedEventType,
         failedRef: failedRef,
@@ -1718,7 +1744,7 @@ class MemoryLocalStore implements LocalStore {
   @override
   Future<void> commitMlsTransition(MlsStateTransition transition) async {
     transition.checkCanCommit?.call();
-    if (_processedMlsMessages.contains(transition.messageId)) {
+    if (_processedMlsMessages.containsKey(transition.messageId)) {
       throw StateError('MLS message was already processed');
     }
     // An event behind the global cursor is a replay of a paused
@@ -1812,7 +1838,7 @@ class MemoryLocalStore implements LocalStore {
     _applyApprovalLeaves(transition.approvalLeaves);
     _applyGovernanceObservation(transition.governanceObservation);
     _setCryptoState(transition.state);
-    _processedMlsMessages.add(transition.messageId);
+    _processedMlsMessages[transition.messageId] = transition.conversationId;
     final resolved = transition.resolvedMlsOutboxKey;
     if (resolved != null) _mlsOutbox.remove(resolved);
     if (replay) {
@@ -2225,7 +2251,9 @@ class MemoryLocalStore implements LocalStore {
     final current = _deviceListPins[pin.accountId];
     if (current?.version != expectedVersion) return false;
     if (current != null &&
-        (current.conflict || pin.version < current.version)) {
+        (current.conflict ||
+            current.retired ||
+            pin.version < current.version)) {
       return false;
     }
     // Review M2: the first pin's time stays as the pin advances.
@@ -2234,6 +2262,23 @@ class MemoryLocalStore implements LocalStore {
           ? (pin.pinnedAt ?? pin.checkedAt)
           : (current.pinnedAt ?? current.checkedAt),
     );
+    return true;
+  }
+
+  @override
+  Future<bool> retireDeviceListPin(DeviceListPin pin) async {
+    final current = _deviceListPins[pin.accountId];
+    if (current == null ||
+        !pin.retired ||
+        !_sameDeviceListBytes(current.listId, pin.listId)) {
+      return false;
+    }
+    if (!current.retired) {
+      _deviceListPins[pin.accountId] = pin.copyWith(
+        conflict: false,
+        pinnedAt: current.pinnedAt ?? current.checkedAt,
+      );
+    }
     return true;
   }
 
@@ -2253,6 +2298,7 @@ class MemoryLocalStore implements LocalStore {
     required int recordedAt,
   }) async {
     final pin = _deviceListPins[accountId];
+    if (pin != null && pin.retired) return;
     if (pin != null) {
       _deviceListPins[accountId] = pin.copyWith(conflict: true);
     }
@@ -2376,7 +2422,7 @@ class MemoryLocalStore implements LocalStore {
   @override
   Future<void> commitSyncEvent(SyncEventCommit commit) async {
     commit.checkCanCommit?.call();
-    if (_processedMlsMessages.contains(commit.eventKey)) return;
+    if (_processedMlsMessages.containsKey(commit.eventKey)) return;
     if (commit.expectedCursor != _syncCursor) {
       throw StateError('stale sync event commit');
     }
@@ -2450,7 +2496,7 @@ class MemoryLocalStore implements LocalStore {
     _historyNamespace = nextNamespace;
     _applyC7Settings(commit.c7Settings);
     if (settledOwnPost != null) _sealedOwnPosts.remove(settledOwnPost);
-    _processedMlsMessages.add(commit.eventKey);
+    _processedMlsMessages[commit.eventKey] = commit.conversationId;
     if (replay) {
       _pauses[commit.conversationId] = replayed!.copyWith(
         resumeAfter: commit.cursor,
@@ -2467,11 +2513,36 @@ class MemoryLocalStore implements LocalStore {
 
   @override
   Future<bool> hasProcessedMlsMessage(String messageId) async =>
-      _processedMlsMessages.contains(messageId);
+      _processedMlsMessages.containsKey(messageId);
+
+  @override
+  Future<int> lastAppliedMlsEvent(String conversationId) async => [
+        0,
+        for (final entry in _processedMlsMessages.entries)
+          if (entry.value == conversationId && entry.key.startsWith('mls:'))
+            int.parse(entry.key.split(':')[1]),
+      ].reduce(max);
+
+  @override
+  Future<int> lastAppliedCryptoEvent(String conversationId) async => [
+        0,
+        for (final entry in _processedMlsMessages.entries)
+          if (entry.value == conversationId &&
+              syncEventMarkerKinds.any((k) => entry.key.startsWith('$k:')))
+            int.parse(entry.key.split(':')[1]),
+      ].reduce(max);
+
+  @override
+  Future<bool> hasAppliedSyncEvent(int eventId) async =>
+      _processedMlsMessages.keys.any(
+        (key) =>
+            key == 'sync:$eventId' ||
+            syncEventMarkerKinds.any((k) => key.startsWith('$k:$eventId:')),
+      );
 
   @override
   Future<bool> hasAppliedMlsControlMessage(String mlsMessageId) async =>
-      _processedMlsMessages.any(
+      _processedMlsMessages.keys.any(
         (marker) =>
             marker.startsWith('mls:') && marker.endsWith(':$mlsMessageId'),
       );
@@ -4015,6 +4086,7 @@ class SecureLocalStore implements LocalStore {
     required SyncFailureKind kind,
     String? failedEventType,
     String? failedRef,
+    int? resumeAfter,
     void Function()? checkCanCommit,
   }) async =>
       (await _database()).writeConversationPause(
@@ -4023,6 +4095,7 @@ class SecureLocalStore implements LocalStore {
         kind: kind,
         failedEventType: failedEventType,
         failedRef: failedRef,
+        resumeAfter: resumeAfter,
         leaseKey: _syncLeaseKey,
         checkCanCommit: checkCanCommit,
       );
@@ -4544,6 +4617,10 @@ class SecureLocalStore implements LocalStore {
       );
 
   @override
+  Future<bool> retireDeviceListPin(DeviceListPin pin) async =>
+      (await _database()).retireDeviceListPin(pin);
+
+  @override
   Future<void> touchDeviceListPin(String accountId, int checkedAt) async =>
       (await _database()).touchDeviceListPin(accountId, checkedAt);
 
@@ -4609,6 +4686,18 @@ class SecureLocalStore implements LocalStore {
       c7Settings: commit.c7Settings,
     );
   }
+
+  @override
+  Future<int> lastAppliedMlsEvent(String conversationId) async =>
+      (await _database()).lastAppliedMlsEvent(conversationId);
+
+  @override
+  Future<int> lastAppliedCryptoEvent(String conversationId) async =>
+      (await _database()).lastAppliedCryptoEvent(conversationId);
+
+  @override
+  Future<bool> hasAppliedSyncEvent(int eventId) async =>
+      (await _database()).hasAppliedSyncEvent(eventId);
 
   @override
   Future<bool> hasProcessedMlsMessage(String messageId) async =>

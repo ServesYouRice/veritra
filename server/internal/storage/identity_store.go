@@ -809,6 +809,7 @@ func queueMLSRevocations(ctx context.Context, tx *sql.Tx, accountID, deviceID, n
 	// leaf (mlsLegacyLeafEvidence), so a revocation never waits on a device
 	// with none; the coordinator falls back to the lowest device only when
 	// no device shows evidence, and mlsRevocationCoordinator re-checks it.
+	// A departed leaf (mlsLeafDeparted) neither coordinates nor confirms.
 	rows, err := tx.QueryContext(ctx, `
 		SELECT m.conversation_id,
 		       COALESCE(MIN(CASE WHEN `+mlsLegacyLeafEvidence("m.conversation_id", "d.id")+` AND `+personAccount("d.account_id")+` THEN d.id END),
@@ -821,7 +822,8 @@ func queueMLSRevocations(ctx context.Context, tx *sql.Tx, accountID, deviceID, n
 		  AND EXISTS (SELECT 1 FROM conversation_mls_messages lm WHERE lm.conversation_id = m.conversation_id)
 		GROUP BY m.conversation_id
 		UNION ALL
-		SELECT r.conversation_id, COALESCE(MIN(CASE WHEN `+personAccount("d.account_id")+` THEN r.device_id END), MIN(r.device_id))
+		SELECT r.conversation_id, COALESCE(MIN(CASE WHEN `+personAccount("d.account_id")+` AND NOT `+mlsLeafDeparted("r")+` THEN r.device_id END),
+			MIN(CASE WHEN `+personAccount("d.account_id")+` THEN r.device_id END), MIN(r.device_id))
 		FROM conversation_mls_devices target
 		JOIN conversation_mls_devices r ON r.conversation_id = target.conversation_id
 			AND r.removed_after_event_id IS NULL AND r.device_id <> target.device_id
@@ -873,7 +875,7 @@ func queueMLSRevocations(ctx context.Context, tx *sql.Tx, accountID, deviceID, n
 			  AND ((NOT EXISTS (SELECT 1 FROM conversation_mls_groups g WHERE g.conversation_id = m.conversation_id)
 			        AND `+mlsLegacyLeafEvidence("m.conversation_id", "d.id")+`)
 			       OR EXISTS (SELECT 1 FROM conversation_mls_devices r WHERE r.conversation_id = m.conversation_id
-			                  AND r.device_id = d.id AND r.removed_after_event_id IS NULL))`,
+			                  AND r.device_id = d.id AND r.removed_after_event_id IS NULL AND NOT `+mlsLeafDeparted("r")+`))`,
 			item.conversationID, deviceID, item.conversationID, deviceID); err != nil {
 			return nil, err
 		}

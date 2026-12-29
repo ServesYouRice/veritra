@@ -103,7 +103,9 @@ together with the commit it names.
   `veritra_sdk` crate (`sdk/core`: codecs, session, sync stop, outboxes,
   staged commits, sealed state); the server's service accounts, scoped
   challenge-signed tokens, per-principal limits and audit; and the
-  `veritra-notify` bot. The SDK gate (`unreviewed-demo`) stays closed in
+  `veritra-notify` bot; the bot's owner key and the final change 8, Retire, in
+  its device list (`docs/designs/L1-bot-retirement.md`, vector
+  `l1-owner-key-v1.json`). The SDK gate (`unreviewed-demo`) stays closed in
   every release build
 - the OpenMLS 0.9.0 → 0.9.2 upgrade, the `hpke-rs-libcrux` placeholder that
   retired the libcrux advisory exceptions, and the RUSTSEC-2026-0387 exception

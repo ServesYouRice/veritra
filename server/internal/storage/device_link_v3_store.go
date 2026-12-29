@@ -703,13 +703,13 @@ func retireDeviceLinksV3ForDevice(ctx context.Context, tx *sql.Tx, accountID, de
 // device is revoked like any other (event, sessions, MLS removal from its
 // groups, its link context) and its unclaimed key packages are deleted so
 // nothing can still add it.
-func cancelExpiredApprovedDeviceLinksV3(ctx context.Context, tx *sql.Tx, now time.Time) error {
+func cancelExpiredApprovedDeviceLinksV3(ctx context.Context, tx *sql.Tx, now time.Time) ([]AccountDeviceRevocation, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, account_id, recipient_device_id FROM device_links_v3
 		WHERE state = ? AND completed_at IS NULL AND revoked_at IS NULL AND recipient_device_id IS NOT NULL AND expires_at <= ?
 		ORDER BY expires_at, id LIMIT 100`, domain.DeviceLinkApproved, formatTime(now.UTC()))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	type expired struct{ linkID, accountID, deviceID string }
 	var found []expired
@@ -717,16 +717,17 @@ func cancelExpiredApprovedDeviceLinksV3(ctx context.Context, tx *sql.Tx, now tim
 		var e expired
 		if err := rows.Scan(&e.linkID, &e.accountID, &e.deviceID); err != nil {
 			rows.Close()
-			return err
+			return nil, err
 		}
 		found = append(found, e)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return err
+		return nil, err
 	}
 	rows.Close()
 	at := formatTime(now.UTC())
+	var revoked []AccountDeviceRevocation
 	for _, e := range found {
 		// Claim the link first, guarded by its state, as the legacy route
 		// does: a link completed or revoked meanwhile is left alone and its
@@ -735,26 +736,30 @@ func cancelExpiredApprovedDeviceLinksV3(ctx context.Context, tx *sql.Tx, now tim
 		result, err := tx.ExecContext(ctx, `UPDATE device_links_v3 SET state = 'revoked', revoked_at = ?
 			WHERE id = ? AND state = ? AND completed_at IS NULL AND revoked_at IS NULL`, at, e.linkID, domain.DeviceLinkApproved)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if n, err := result.RowsAffected(); err != nil {
-			return err
+			return nil, err
 		} else if n == 0 {
 			continue
 		}
 		var alreadyRevoked int
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM devices WHERE id = ? AND account_id = ? AND revoked_at IS NOT NULL`, e.deviceID, e.accountID).Scan(&alreadyRevoked); err != nil {
-			return err
+			return nil, err
 		}
 		if alreadyRevoked == 0 {
 			// Also retires the link (and any history transfer) of the device.
-			if _, err := revokeDeviceTx(ctx, tx, e.accountID, e.deviceID, "device.revoked", at); err != nil && !errors.Is(err, ErrNotFound) {
-				return err
+			eventID, queued, err := revokeDeviceQueuedTx(ctx, tx, e.accountID, e.deviceID, "device.revoked", at)
+			if err != nil && !errors.Is(err, ErrNotFound) {
+				return nil, err
+			}
+			if err == nil {
+				revoked = append(revoked, AccountDeviceRevocation{AccountID: e.accountID, DeviceID: e.deviceID, EventID: eventID, MLSRevocations: queued})
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM device_key_packages WHERE device_id = ? AND claimed_at IS NULL`, e.deviceID); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return revoked, nil
 }

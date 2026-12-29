@@ -2640,6 +2640,14 @@ class AppLocalizationsSr extends AppLocalizations {
       'Нико други у овом разговору не може поново да дода овај уређај, па је историја овде само за читање. Започните нови разговор да бисте слали поруке.';
 
   @override
+  String get chatWaitingForReadd =>
+      'Поново сте додати у овај разговор, али овај уређај још није у његовој групи за шифровање. Не може овде да чита ни да шаље нове поруке док га не дода апликација другог члана. То се дешава само од себе чим неко од њих буде на мрежи.';
+
+  @override
+  String get chatWaitingForReaddHeld =>
+      'Ваша порука чека дотле, а затим се шаље, ако апликација остане покренута; у супротном остаје у пољу за унос. Добиће је сви који тада буду у разговору, а чланови се дотле могу променити.';
+
+  @override
   String get chatNoPeerCheckFailed =>
       'Чланови овог разговора тренутно не могу да се провере. Покушајте поново за тренутак.';
 
@@ -3283,6 +3291,10 @@ class AppLocalizationsSr extends AppLocalizations {
   @override
   String get botsIntro =>
       'Бот објављује аутоматске поруке, на пример упозорења сервера, у групама у које је додат.';
+
+  @override
+  String get botsOwnerKeyFirst =>
+      'Прво направите власнички кључ бота (veritra-notify owner-key). Опозив само зауставља бота на овом серверу; за трајно повлачење бота потребан је тај кључ.';
 
   @override
   String get botsNew => 'Нови бот';
@@ -8610,6 +8622,14 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
       'Niko drugi u ovom razgovoru ne može ponovo da doda ovaj uređaj, pa je istorija ovde samo za čitanje. Započnite novi razgovor da biste slali poruke.';
 
   @override
+  String get chatWaitingForReadd =>
+      'Ponovo ste dodati u ovaj razgovor, ali ovaj uređaj još nije u njegovoj grupi za šifrovanje. Ne može ovde da čita ni da šalje nove poruke dok ga ne doda aplikacija drugog člana. To se dešava samo od sebe čim neko od njih bude na mreži.';
+
+  @override
+  String get chatWaitingForReaddHeld =>
+      'Vaša poruka čeka dotle, a zatim se šalje, ako aplikacija ostane pokrenuta; u suprotnom ostaje u polju za unos. Dobiće je svi koji tada budu u razgovoru, a članovi se dotle mogu promeniti.';
+
+  @override
   String get chatNoPeerCheckFailed =>
       'Članovi ovog razgovora trenutno ne mogu da se provere. Pokušajte ponovo za trenutak.';
 
@@ -9256,6 +9276,10 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   @override
   String get botsIntro =>
       'Bot objavljuje automatske poruke, na primer upozorenja servera, u grupama u koje je dodat.';
+
+  @override
+  String get botsOwnerKeyFirst =>
+      'Prvo napravite vlasnički ključ bota (veritra-notify owner-key). Opoziv samo zaustavlja bota na ovom serveru; za trajno povlačenje bota potreban je taj ključ.';
 
   @override
   String get botsNew => 'Novi bot';

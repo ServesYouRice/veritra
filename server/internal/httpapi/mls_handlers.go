@@ -136,6 +136,19 @@ func (a *API) publishRevocationsPending(ctx context.Context, accountID, revokedD
 	}
 }
 
+// AnnounceRevokedDevices announces live what a committed transaction revoked
+// away from the device route (a deleted owner's bots, or the retention sweep
+// ending a device link nobody finished) as that route does, and closes the
+// devices' sockets.
+func (a *API) AnnounceRevokedDevices(ctx context.Context, devices []storage.AccountDeviceRevocation) {
+	for _, revoked := range devices {
+		a.publishCommittedEvent(ctx, []string{revoked.AccountID}, realtime.Event{Version: "v1", Type: "device.revoked", ID: revoked.EventID,
+			Payload: map[string]string{"device_id": revoked.DeviceID}, CreatedAt: time.Now().UTC()})
+		a.publishRevocationsPending(ctx, revoked.AccountID, revoked.DeviceID, revoked.MLSRevocations)
+		a.Hub.DisconnectDevice(revoked.AccountID, revoked.DeviceID)
+	}
+}
+
 func (a *API) getMLSMessage(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
 	if principal.DeviceID == "" {
 		writeError(w, http.StatusBadRequest, "device_session_required")

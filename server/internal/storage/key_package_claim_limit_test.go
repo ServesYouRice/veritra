@@ -140,7 +140,7 @@ func TestDeviceKeyPackageClaimsSkipADeviceOverItsAllowance(t *testing.T) {
 	f := newPendingFixture(t, ctx)
 	f.store.limits.KeyPackageClaimsPerTarget = 2
 	f.guestDevices("target", 2, 0)
-	seedKeyPackages(t, ctx, f.store, "target_0000", 5)
+	seedKeyPackages(t, ctx, f.store, "target_0000", 8)
 	group := f.group()
 	claim := func() int {
 		t.Helper()
@@ -150,7 +150,7 @@ func TestDeviceKeyPackageClaimsSkipADeviceOverItsAllowance(t *testing.T) {
 		}
 		return len(packages)
 	}
-	// target_0001 has one package, target_0000 has six.
+	// target_0001 has one package, target_0000 has nine.
 	if got := claim(); got != 2 {
 		t.Fatalf("first claim returned %d packages, want one from each device", got)
 	}
@@ -160,8 +160,8 @@ func TestDeviceKeyPackageClaimsSkipADeviceOverItsAllowance(t *testing.T) {
 	if got := claim(); got != 0 {
 		t.Fatalf("third claim returned %d packages, want none: target_0000 is over its allowance", got)
 	}
-	if got := unclaimedKeyPackages(t, ctx, f.store, "target_0000"); got != 4 {
-		t.Fatalf("target_0000 has %d packages left, want 4", got)
+	if got := unclaimedKeyPackages(t, ctx, f.store, "target_0000"); got != 7 {
+		t.Fatalf("target_0000 has %d packages left, want 7", got)
 	}
 	if got := rejections(f.store, admission.KeyPackages); got < 1 {
 		t.Fatalf("key package rejections = %d, want the skipped claim counted", got)
@@ -203,14 +203,15 @@ func TestKeyPackageClaimTotalLeavesEveryAccountItsShare(t *testing.T) {
 	}
 }
 
-// With the 6 packages a new device really has, one account stops at the low
-// mark and a second one at its share, so there is one left for a third and
-// for the device's own account. Publishing more ends the low supply.
+// With the 11 packages a new device really has, one account stops at the low
+// mark and three more at their share, so even while the device is offline
+// there is one left for a fifth account and one for the device's own.
+// Publishing more ends the low supply.
 func TestALowKeyPackageSupplyIsSharedOut(t *testing.T) {
 	ctx := context.Background()
 	store := newLimitedStore(t, config.Limits{})
-	bob, others, claim := keyPackageClaimers(t, ctx, store, "carol", "dave", "erin")
-	seedKeyPackages(t, ctx, store, bob.Device.ID, 5)
+	bob, others, claim := keyPackageClaimers(t, ctx, store, "carol", "dave", "erin", "frank", "grace")
+	seedKeyPackages(t, ctx, store, bob.Device.ID, 10)
 	low := func(want bool) {
 		t.Helper()
 		if got, err := store.KeyPackageSupplyLow(ctx, bob.Device.ID); err != nil || got != want {
@@ -218,9 +219,9 @@ func TestALowKeyPackageSupplyIsSharedOut(t *testing.T) {
 		}
 	}
 	low(false)
-	for i, want := range []int{3, 1, 1} {
+	for i, want := range []int{6, 1, 1, 1, 1} {
 		taken := 0
-		for call := 0; call < 6; call++ {
+		for call := 0; call < 8; call++ {
 			taken += claim(others[i].Account.ID, others[i].Device.ID)
 		}
 		if taken != want {
@@ -243,6 +244,8 @@ func TestALowKeyPackageSupplyIsSharedOut(t *testing.T) {
 		{KeyPackage: []byte{4}, Ciphersuite: openMLSCiphersuite, ExpiresAt: time.Now().Add(time.Hour)},
 		{KeyPackage: []byte{5}, Ciphersuite: openMLSCiphersuite, ExpiresAt: time.Now().Add(time.Hour)},
 		{KeyPackage: []byte{6}, Ciphersuite: openMLSCiphersuite, ExpiresAt: time.Now().Add(time.Hour)},
+		{KeyPackage: []byte{7}, Ciphersuite: openMLSCiphersuite, ExpiresAt: time.Now().Add(time.Hour)},
+		{KeyPackage: []byte{8}, Ciphersuite: openMLSCiphersuite, ExpiresAt: time.Now().Add(time.Hour)},
 	}); err != nil {
 		t.Fatal(err)
 	}

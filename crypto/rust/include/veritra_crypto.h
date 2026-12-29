@@ -10,7 +10,7 @@
  * are refused. Every MLS signature key that crosses the ABI is ML-DSA-87,
  * 2592 bytes, and every signature made with it 4627 bytes (docs/crypto.md,
  * D145, for each changed format). */
-#define PM_CRYPTO_ABI_VERSION (29u)
+#define PM_CRYPTO_ABI_VERSION (30u)
 #define PM_CRYPTO_OK (0)
 #define PM_CRYPTO_INVALID_ARGUMENT (-2)
 #define PM_CRYPTO_ERROR (-3)
@@ -560,15 +560,19 @@ int32_t pm_crypto_c7_verify(PmByteSlice domain, PmByteSlice public_key,
  * formats 1 and 2 are malformed). Every integer is big endian and lp(x) a u16
  * length then x.
  *   body      = "VDL1" | u8 3 | lp(account_id) | u64 version | [32] prev_hash
- *               | u64 created_at_ms | u8 change | u8 count (1..16) | count x
+ *               | u64 created_at_ms | u8 change | u8 count (1..16; 0 only in
+ *               change 8) | count x
  *               (lp(device_id) | [2592] signing_key) sorted by id | u8
- *               has_recovery | [32] recovery_key (when 1) | u8 n | n x
+ *               key_kind (0 none, 1 recovery key, 3 owner key) | [32] that
+ *               key | u8 n | n x
  *               (lp(device_id) | [32] frank_key) sorted by id
- *   statement = body | u8 signer_kind (1 device, 2 recovery key) | lp(signer
- *               device id, empty for kind 2) | signature ([4627] ML-DSA-87
- *               for kind 1, [64] Ed25519 for kind 2)
+ *   statement = body | u8 signer_kind (1 device, 2 recovery key, 3 owner key)
+ *               | lp(signer device id, empty for kinds 2 and 3) | signature
+ *               ([4627] ML-DSA-87 for kind 1, [64] Ed25519 else)
  *   change    = 1 genesis, 2 add, 3 remove, 4 recovery, 5 recovery key,
- *               6 migration genesis
+ *               6 migration genesis, 7 franking key, 8 retire (ABI 30:
+ *               signed by the owner key a bot's genesis named; no entries,
+ *               final)
  * Both check calls take a required expected_account_id (1 to 128 bytes, the
  * account the caller asked about) and refuse a statement or chain of any other
  * account with PM_CRYPTO_L1_CHAIN, a genesis included: a valid chain of
@@ -581,7 +585,8 @@ int32_t pm_crypto_c7_verify(PmByteSlice domain, PmByteSlice public_key,
  * alone cannot know a device removed earlier. out_summary: u8 1 | u8 change
  * | u8 signer_kind | lp(signer id) | u64 version | [32] list_hash | [32]
  * prev_hash | u64 created_at_ms | lp(account_id) | u8 count | count x
- * (lp(device_id) | [32] key) | u8 has_recovery | [32] recovery_key (when 1).
+ * (lp(device_id) | [2592] key; count 0 when retired) | u8 key_kind | [32]
+ * recovery (1) or owner (2) key.
  * pm_crypto_l1_check_chain checks a whole chain from its genesis (u16 count
  * | count x (u16 len | statement), at most 256): out_result is the head's
  * summary, [32] list_id (list_hash of version 1), u16 n and n x (lp(device_id)

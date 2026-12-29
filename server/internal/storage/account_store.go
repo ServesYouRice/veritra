@@ -216,10 +216,13 @@ func (s *Store) DeleteAccountWithOwnedServices(ctx context.Context, accountID st
 	// so none of them coordinates or has to confirm another's removal, and
 	// the memberships are dropped only afterwards, since groups without a
 	// recorded roster are found through them.
+	var ownRevocations []AccountDeviceRevocation
 	for _, deviceID := range deviceIDs {
-		if _, err := queueMLSRevocations(ctx, tx, accountID, deviceID, now); err != nil {
+		queued, err := queueMLSRevocations(ctx, tx, accountID, deviceID, now)
+		if err != nil {
 			return AccountDeletion{}, err
 		}
+		ownRevocations = append(ownRevocations, AccountDeviceRevocation{AccountID: accountID, DeviceID: deviceID, MLSRevocations: queued})
 		// A device that will never confirm another device's revocation
 		// stops it waiting.
 		if err := releaseMLSRevocationConfirmations(ctx, tx, deviceID, parseTime(now)); err != nil {
@@ -295,7 +298,7 @@ func (s *Store) DeleteAccountWithOwnedServices(ctx context.Context, accountID st
 	if err := tx.Commit(); err != nil {
 		return AccountDeletion{}, err
 	}
-	deletion := AccountDeletion{StorageKeys: storageKeys, ServiceRevocations: serviceRevocations}
+	deletion := AccountDeletion{StorageKeys: storageKeys, OwnRevocations: ownRevocations, ServiceRevocations: serviceRevocations}
 	for _, account := range owned {
 		deletion.ServiceAccountIDs = append(deletion.ServiceAccountIDs, account.id)
 	}

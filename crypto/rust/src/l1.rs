@@ -10,13 +10,13 @@
 //! ```text
 //! lp(x) = u16 big-endian length | x          integers are big-endian
 //! body  = "VDL1" | u8 format=3 | lp(account_id) | u64 version | [32] prev_hash
-//!         | u64 created_at_ms | u8 change | u8 count (1..16)
+//!         | u64 created_at_ms | u8 change | u8 count (1..16; 0 only in change 8)
 //!         | count x ( lp(device_id) | [2592] signing_key )  sorted by id bytes
-//!         | u8 has_recovery | [32] recovery_key (only when has_recovery = 1)
+//!         | u8 key_kind (0 none, 1 recovery key, 3 owner key) | [32] that key
 //!         | u8 n (0..count) | n x ( lp(device_id) | [32] frank_key )
 //!                                               sorted by id, ids listed
-//! statement = body | u8 signer_kind | lp(signer device_id, empty for kind 2)
-//!             | signature   ([4627] ML-DSA-87 for kind 1, [64] Ed25519 for kind 2)
+//! statement = body | u8 signer_kind | lp(signer device_id, empty for kinds 2, 3)
+//!             | signature   ([4627] ML-DSA-87 for kind 1, [64] Ed25519 else)
 //! signed message = "veritra-l1-device-list-sig-v1" | SHA-256(body)
 //!                  | u8 signer_kind | lp(signer device_id)
 //! list_hash(v)   = SHA-256("veritra-l1-device-list-hash-v1" | body)
@@ -39,6 +39,17 @@
 //! from none to some and changes nothing else. A device added by change 2
 //! starts with none. A device without a listed key cannot send sealed
 //! (`docs/crypto.md`, "Franking a sealed message").
+//!
+//! **Owner key and retirement (ABI 30).** Only a bot's own device can sign its
+//! list, so without more nobody could take a stolen bot key off it. A genesis
+//! (change 1) may therefore name an *owner key*: an Ed25519 public key whose
+//! secret the bot's owner keeps and the bot never sees. It is fixed for the
+//! whole chain; such a list never has a recovery key. Its one use is change
+//! 8, a retirement: signer kind 3, no entries. Nothing can follow it, because
+//! every other change needs a listed device or a recovery key. The owner may
+//! retire on top of any version, so a holder of the stolen key cannot get in
+//! the way by signing versions of its own: a pinned chain gives way to a
+//! verified retirement of the same list ([`is_retirement`]).
 //!
 //! `created_at_ms` is the signer's clock: carried and shown, never trusted.
 //! Parsing is strict: one canonical spelling per statement. The signature
@@ -82,6 +93,7 @@ pub const MAX_CHAIN_STATEMENTS: usize = 256;
 
 pub const SIGNER_DEVICE: u8 = 1;
 pub const SIGNER_RECOVERY: u8 = 2;
+pub const SIGNER_OWNER: u8 = 3;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum L1Error {
@@ -119,6 +131,8 @@ pub enum Change {
     MigrationGenesis = 6,
     /// L2-3: a listed device sets its own franking key, from none to some.
     FrankKey = 7,
+    /// The owner key ends the list: no device is approved from here on.
+    Retire = 8,
 }
 
 impl Change {
@@ -131,6 +145,7 @@ impl Change {
             5 => Self::RecoveryKey,
             6 => Self::MigrationGenesis,
             7 => Self::FrankKey,
+            8 => Self::Retire,
             _ => return None,
         })
     }
@@ -151,6 +166,7 @@ pub struct Pair {
 pub enum Signer {
     Device(Vec<u8>),
     Recovery,
+    Owner,
 }
 
 impl Signer {
@@ -158,13 +174,14 @@ impl Signer {
         match self {
             Self::Device(_) => SIGNER_DEVICE,
             Self::Recovery => SIGNER_RECOVERY,
+            Self::Owner => SIGNER_OWNER,
         }
     }
 
     fn id(&self) -> &[u8] {
         match self {
             Self::Device(id) => id,
-            Self::Recovery => &[],
+            Self::Recovery | Self::Owner => &[],
         }
     }
 
@@ -172,7 +189,7 @@ impl Signer {
     pub fn signature_len(&self) -> usize {
         match self {
             Self::Device(_) => DEVICE_SIGNATURE_BYTES,
-            Self::Recovery => RECOVERY_SIGNATURE_BYTES,
+            Self::Recovery | Self::Owner => RECOVERY_SIGNATURE_BYTES,
         }
     }
 }
@@ -194,6 +211,8 @@ pub struct Body {
     pub change: Change,
     pub entries: Vec<Pair>,
     pub recovery_key: Option<[u8; KEY_BYTES]>,
+    /// The owner key of a bot's list (never together with a recovery key).
+    pub owner_key: Option<[u8; KEY_BYTES]>,
     /// Sorted by id; every id is listed in `entries`. May be empty.
     pub frank_keys: Vec<FrankKey>,
 }
@@ -242,6 +261,32 @@ fn put_lp(out: &mut Vec<u8>, value: &[u8]) -> Result<(), L1Error> {
     Ok(())
 }
 
+/// Whether a statement ends its list ([`Change::Retire`]). Meaningful only
+/// for a statement [`check_step`] or [`check_chain`] accepted.
+pub fn is_retirement(statement: &Statement) -> bool {
+    statement.body.change == Change::Retire
+}
+
+/// The key kind of an owner key. 2 was refused as malformed before ABI 30 and
+/// still is (the vectors say so).
+const KEY_KIND_OWNER: u8 = 3;
+
+fn put_list_key(out: &mut Vec<u8>, body: &Body) -> Result<(), L1Error> {
+    match (&body.recovery_key, &body.owner_key) {
+        (None, None) => out.push(0),
+        (Some(key), None) => {
+            out.push(1);
+            out.extend_from_slice(key);
+        }
+        (None, Some(key)) => {
+            out.push(KEY_KIND_OWNER);
+            out.extend_from_slice(key);
+        }
+        (Some(_), Some(_)) => return Err(L1Error::Malformed),
+    }
+    Ok(())
+}
+
 /// The canonical body bytes. Refuses what [`parse_body`] would refuse.
 pub fn encode_body(body: &Body) -> Result<Vec<u8>, L1Error> {
     let mut out = Vec::with_capacity(4096);
@@ -257,13 +302,7 @@ pub fn encode_body(body: &Body) -> Result<Vec<u8>, L1Error> {
         put_lp(&mut out, &pair.device_id)?;
         out.extend_from_slice(&pair.signing_key);
     }
-    match &body.recovery_key {
-        None => out.push(0),
-        Some(key) => {
-            out.push(1);
-            out.extend_from_slice(key);
-        }
-    }
+    put_list_key(&mut out, body)?;
     out.push(u8::try_from(body.frank_keys.len()).map_err(|_| L1Error::Malformed)?);
     for frank in &body.frank_keys {
         put_lp(&mut out, &frank.device_id)?;
@@ -335,7 +374,7 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The recovery key must be a canonical, valid, non-small-order Ed25519
+/// The recovery or owner key must be a canonical, valid, non-small-order Ed25519
 /// point: a key the strict verifier would refuse can never sign. (A device
 /// key is ML-DSA-87, whose every 2592-byte encoding is a key.)
 fn check_key(key: &[u8; KEY_BYTES]) -> Result<(), L1Error> {
@@ -363,7 +402,7 @@ fn parse_body_prefix(bytes: &[u8]) -> Result<(Body, usize), L1Error> {
     let created_at_ms = reader.u64()?;
     let change = Change::from_byte(reader.byte()?).ok_or(L1Error::Malformed)?;
     let count = usize::from(reader.byte()?);
-    if count == 0 || count > MAX_ENTRIES {
+    if (count == 0) != (change == Change::Retire) || count > MAX_ENTRIES {
         return Err(L1Error::Malformed);
     }
     let mut entries: Vec<Pair> = Vec::with_capacity(count);
@@ -385,14 +424,20 @@ fn parse_body_prefix(bytes: &[u8]) -> Result<(Body, usize), L1Error> {
             signing_key,
         });
     }
-    let recovery_key = match reader.byte()? {
+    let key_kind = reader.byte()?;
+    let list_key = match key_kind {
         0 => None,
-        1 => {
+        1 | KEY_KIND_OWNER => {
             let key: [u8; KEY_BYTES] = reader.array()?;
             check_key(&key)?;
             Some(key)
         }
         _ => return Err(L1Error::Malformed),
+    };
+    let (recovery_key, owner_key) = if key_kind == KEY_KIND_OWNER {
+        (None, list_key)
+    } else {
+        (list_key, None)
     };
     let mut frank_keys: Vec<FrankKey> = Vec::new();
     // At most one key per listed device.
@@ -431,6 +476,7 @@ fn parse_body_prefix(bytes: &[u8]) -> Result<(Body, usize), L1Error> {
         change,
         entries,
         recovery_key,
+        owner_key,
         frank_keys,
     };
     Ok((body, reader.offset))
@@ -462,6 +508,10 @@ pub fn parse_statement(bytes: &[u8]) -> Result<Statement, L1Error> {
         SIGNER_RECOVERY => {
             reader.lp(0, 0)?;
             Signer::Recovery
+        }
+        SIGNER_OWNER => {
+            reader.lp(0, 0)?;
+            Signer::Owner
         }
         _ => return Err(L1Error::Malformed),
     };
@@ -499,10 +549,11 @@ pub fn signed_message(body: &[u8], signer: &Signer) -> Result<Vec<u8>, L1Error> 
 }
 
 /// The key a step's rules name: a listed device's ML-DSA-87 key, or the
-/// previous version's Ed25519 recovery key.
+/// previous version's Ed25519 recovery or owner key.
 enum Verifier<'a> {
     Device(&'a [u8; SIGNING_KEY_BYTES]),
     Recovery([u8; KEY_BYTES]),
+    Owner([u8; KEY_BYTES]),
 }
 
 fn verify_signature(verifier: Verifier<'_>, statement: &Statement) -> Result<(), L1Error> {
@@ -513,7 +564,7 @@ fn verify_signature(verifier: Verifier<'_>, statement: &Statement) -> Result<(),
                 .then_some(())
                 .ok_or(L1Error::Signature)
         }
-        (Verifier::Recovery(key), Signer::Recovery) => {
+        (Verifier::Recovery(key), Signer::Recovery) | (Verifier::Owner(key), Signer::Owner) => {
             let key = VerifyingKey::from_bytes(&key).map_err(|_| L1Error::Signature)?;
             let signature: &[u8; RECOVERY_SIGNATURE_BYTES] = statement
                 .signature
@@ -583,6 +634,11 @@ pub fn check_step(
     ever.extend(before.iter().cloned());
     let unchanged = after == before;
     let same_recovery = body.recovery_key == prev.body.recovery_key;
+    // The owner key is fixed by the genesis: no change sets, replaces or
+    // drops it, a retirement included.
+    if body.owner_key != prev.body.owner_key {
+        return Err(L1Error::Rule);
+    }
     // A franking key is fixed: every device listed before and after keeps
     // exactly the key (or the absence of one) it had. Change 7 is the one
     // exception, for its signer only, and is checked in its arm.
@@ -657,6 +713,15 @@ pub fn check_step(
             }
             Verifier::Device(key)
         }
+        (Change::Retire, Signer::Owner) => {
+            // Only the owner key, and only on a list that still has devices
+            // (a retired list is final). The body has no entries (parsed).
+            let key = prev.body.owner_key.ok_or(L1Error::Rule)?;
+            if before.is_empty() {
+                return Err(L1Error::Rule);
+            }
+            Verifier::Owner(key)
+        }
         _ => return Err(L1Error::Rule),
     };
     verify_signature(verifier, next)
@@ -668,7 +733,8 @@ fn check_genesis(prev: Option<&Statement>, next: &Statement) -> Result<(), L1Err
     if prev.is_some() {
         return Err(L1Error::Chain);
     }
-    if body.recovery_key.is_some() {
+    // An owner key is a new account's own choice, never a migration's.
+    if body.recovery_key.is_some() || (body.owner_key.is_some() && body.change != Change::Genesis) {
         return Err(L1Error::Rule);
     }
     let Signer::Device(id) = &next.signer else {
@@ -768,8 +834,8 @@ pub fn check_chain(
 /// ```text
 /// u8 1 | u8 change | u8 signer_kind | lp(signer id) | u64 version
 ///   | [32] list_hash | [32] prev_hash | u64 created_at_ms | lp(account_id)
-///   | u8 count | count x (lp(device_id) | [2592] key) | u8 has_recovery
-///   | [32] recovery_key (when has_recovery = 1)
+///   | u8 count | count x (lp(device_id) | [2592] key)   (0 when retired)
+///   | u8 key_kind | [32] key (1 recovery key, 3 owner key; none when 0)
 ///   | u8 n | n x (lp(device_id) | [32] frank_key)       (n may be 0)
 /// ```
 pub fn encode_summary(statement: &Statement) -> Result<Vec<u8>, L1Error> {
@@ -786,13 +852,7 @@ pub fn encode_summary(statement: &Statement) -> Result<Vec<u8>, L1Error> {
         put_lp(&mut out, &pair.device_id)?;
         out.extend_from_slice(&pair.signing_key);
     }
-    match &body.recovery_key {
-        None => out.push(0),
-        Some(key) => {
-            out.push(1);
-            out.extend_from_slice(key);
-        }
-    }
+    put_list_key(&mut out, body)?;
     out.push(u8::try_from(body.frank_keys.len()).map_err(|_| L1Error::Malformed)?);
     for frank in &body.frank_keys {
         put_lp(&mut out, &frank.device_id)?;
@@ -895,6 +955,60 @@ pub fn encode_leaf_pairs(leaves: &[(Vec<u8>, Vec<u8>, Vec<u8>)]) -> Result<Vec<u
     Ok(out)
 }
 
+// ---- the owner's side ------------------------------------------------------
+
+/// Signs the retirement of the list `statements` (a whole chain, checked
+/// here) with the owner secret, an Ed25519 seed. [`L1Error::Rule`] when the
+/// list names another owner key, or none, or is retired already.
+///
+/// This is the owner's tool, not a device's: it is not in the C ABI.
+pub fn sign_retirement(
+    expected_account: &[u8],
+    statements: &[Statement],
+    owner_seed: &[u8; KEY_BYTES],
+    created_at_ms: u64,
+) -> Result<Vec<u8>, L1Error> {
+    use ed25519_dalek::Signer as _;
+    let head = check_chain(expected_account, statements)?.head;
+    let signing = ed25519_dalek::SigningKey::from_bytes(owner_seed);
+    if head.body.owner_key != Some(signing.verifying_key().to_bytes()) {
+        return Err(L1Error::Rule);
+    }
+    let body = encode_body(&Body {
+        account_id: head.body.account_id.clone(),
+        version: head.body.version.checked_add(1).ok_or(L1Error::Chain)?,
+        prev_hash: head.list_hash(),
+        created_at_ms,
+        change: Change::Retire,
+        entries: Vec::new(),
+        recovery_key: None,
+        owner_key: head.body.owner_key,
+        frank_keys: Vec::new(),
+    })?;
+    let signature = signing.sign(&signed_message(&body, &Signer::Owner)?);
+    let statement = assemble_statement(&body, &Signer::Owner, &signature.to_bytes())?;
+    check_step(
+        expected_account,
+        Some(&head),
+        &parse_statement(&statement)?,
+        &[],
+    )?;
+    Ok(statement)
+}
+
+/// The owner public key of `owner_seed`, as a genesis names it.
+pub fn owner_public(owner_seed: &[u8; KEY_BYTES]) -> [u8; KEY_BYTES] {
+    ed25519_dalek::SigningKey::from_bytes(owner_seed)
+        .verifying_key()
+        .to_bytes()
+}
+
+/// Whether `key` can be an owner key: a canonical Ed25519 point the strict
+/// verifier accepts.
+pub fn is_owner_public(key: &[u8; KEY_BYTES]) -> bool {
+    check_key(key).is_ok()
+}
+
 #[cfg(test)]
 #[path = "l1_tests.rs"]
 mod tests;
@@ -902,3 +1016,7 @@ mod tests;
 #[cfg(test)]
 #[path = "l1_frank_tests.rs"]
 mod frank_tests;
+
+#[cfg(test)]
+#[path = "l1_owner_tests.rs"]
+mod owner_tests;

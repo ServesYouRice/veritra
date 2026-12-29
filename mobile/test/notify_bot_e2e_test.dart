@@ -157,10 +157,21 @@ void main() {
       Future<List<ServiceAccount>> bots() =>
           owner.state.api!.listServiceAccounts(owner.state.session!.token);
       expect(await bots(), isEmpty, reason: 'listed only once it enrolled');
+      // The key that can end the bot: made offline, kept by the owner.
+      final keyMade = await Process.run(
+        bot!,
+        <String>['owner-key'],
+        environment: <String, String>{'VERITRA_NOTIFY_ACCEPT_UNREVIEWED': '1'},
+        includeParentEnvironment: false,
+      );
+      expect(keyMade.exitCode, 0, reason: '${keyMade.stderr}');
+      final ownerKey =
+          jsonDecode(keyMade.stdout as String) as Map<String, Object?>;
       final enrol = await runBot(
         <String>['enrol'],
         extra: <String, String>{
           'VERITRA_NOTIFY_ENROLLMENT_CODE_FILE': secretFile('code', code).path,
+          'VERITRA_NOTIFY_OWNER_KEY': ownerKey['owner_public']! as String,
         },
       );
       expect(enrol.exitCode, 0, reason: '${enrol.stderr}');
@@ -199,7 +210,7 @@ void main() {
       // the group on its first cycles.
       final healthPort = env.portBase + 41;
       final running = await Process.start(
-        bot!,
+        bot,
         <String>['run'],
         environment: <String, String>{
           ...environment,
@@ -326,6 +337,75 @@ void main() {
       // A restart cannot sign in again either.
       final again = await runBot(<String>['run', '--once']);
       expect(again.exitCode, 3, reason: '${again.stderr}');
+
+      // The app has no screen for the retirement, so these are plain calls.
+      Future<(int, Map<String, Object?>)> ownerCall(
+        String method,
+        String path, [
+        Map<String, Object?>? body,
+      ]) async {
+        final request = await http.openUrl(method, Uri.parse('$baseUrl$path'));
+        request.headers
+          ..set('Authorization', 'Bearer ${owner.state.session!.token}')
+          ..contentType = ContentType.json;
+        if (body != null) request.write(jsonEncode(body));
+        final response = await request.close();
+        final text = await response.transform(utf8.decoder).join();
+        return (
+          response.statusCode,
+          text.isEmpty
+              ? <String, Object?>{}
+              : jsonDecode(text) as Map<String, Object?>,
+        );
+      }
+
+      // The owner makes it final: signs the retirement offline and posts it.
+      // Until then the bot's own list still names its device.
+      expect(
+        (await owner.store.loadDeviceListPin(botAccount))?.retired,
+        isFalse,
+      );
+      final (listStatus, listBody) = await ownerCall(
+        'GET',
+        '/api/v1/accounts/$botAccount/device-list?after=0',
+      );
+      expect(listStatus, 200, reason: '$listBody');
+      final signing = await Process.start(
+        bot,
+        <String>['retire', botAccount],
+        environment: <String, String>{
+          'VERITRA_NOTIFY_ACCEPT_UNREVIEWED': '1',
+          'VERITRA_NOTIFY_OWNER_SECRET_FILE':
+              secretFile('owner', ownerKey['owner_secret']! as String).path,
+        },
+        includeParentEnvironment: false,
+      );
+      signing.stdin.write(jsonEncode(listBody));
+      await signing.stdin.close();
+      final signed = await signing.stdout.transform(utf8.decoder).join();
+      expect(
+        await signing.exitCode,
+        0,
+        reason: await signing.stderr.transform(utf8.decoder).join(),
+      );
+      expect(await owner.state.reauthenticate('owner-password-123'), isTrue);
+      final (retired, retiredBody) = await ownerCall(
+        'POST',
+        '/api/v1/service-accounts/$botAccount/retire',
+        jsonDecode(signed) as Map<String, Object?>,
+      );
+      expect(retired, 204, reason: '$retiredBody');
+      // The app learns it the next time it looks the bot up.
+      await owner.state.startConversation(
+        kind: 'group',
+        title: 'Alerts again',
+        memberAccountIds: <String>[botAccount],
+      );
+      await owner.waitUntil(
+        () async =>
+            (await owner.store.loadDeviceListPin(botAccount))?.retired ?? false,
+        timeout: const Duration(seconds: 120),
+      );
 
       // 7. The bot's logs hold no message text, token or code.
       final logText = logs.toString();

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	"private-messenger/server/internal/config"
+	"private-messenger/server/internal/httpapi"
+	"private-messenger/server/internal/realtime"
 	"private-messenger/server/internal/storage"
 	"private-messenger/server/internal/storage/storagetest"
 	"private-messenger/server/internal/uploads"
@@ -168,7 +171,7 @@ func (h *retentionHarness) sweep(ctx context.Context) {
 	a.drainExpiredContent(ctx, now)
 	a.reconcileBlobDeletions(ctx)
 	a.drainRetention(ctx, "call_sessions", func() (int64, error) { return a.Store.PruneCallSessions(ctx, time.Now().UTC()) })
-	a.drainRetention(ctx, "operational_rows", func() (int64, error) { return a.Store.PruneOperationalRows(ctx, time.Now().UTC()) })
+	a.drainRetention(ctx, "operational_rows", func() (int64, error) { return a.pruneOperationalRows(ctx, time.Now().UTC()) })
 	a.updateRetentionMetrics(ctx, time.Now().UTC())
 }
 
@@ -432,5 +435,52 @@ func TestRetentionSweeperStopsPromptlyOnCancellation(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("retention sweeper did not stop after cancellation")
+	}
+}
+
+// The sweep revokes the device of a link that was approved and never
+// finished. The groups that device was added to hear of it live, once.
+func TestRetentionSweepAnnouncesTheDevicesItRevokes(t *testing.T) {
+	h := newRetentionHarness(t)
+	h.app.Hub = realtime.NewHub()
+	h.app.api = &httpapi.API{Store: h.app.Store, Hub: h.app.Hub}
+	past := stamp(time.Now().Add(-time.Hour))
+	h.exec(t, `INSERT INTO devices(id, account_id, name, key_package, created_at) VALUES ('dev_unfinished', ?, 'tablet', x'02', ?)`, retentionTestAccount, past)
+	h.exec(t, `INSERT INTO memberships(id, account_id, conversation_id, role, created_at) VALUES ('mem_retention', ?, ?, 'owner', ?)`, retentionTestAccount, retentionTestConv, past)
+	h.exec(t, `INSERT INTO conversation_mls_groups(conversation_id, epoch, updated_at) VALUES (?, 1, ?)`, retentionTestConv, past)
+	for _, device := range []string{retentionTestDevice, "dev_unfinished"} {
+		h.exec(t, `INSERT INTO conversation_mls_devices(conversation_id, device_id, account_id, joined_after_event_id, joined_epoch) VALUES (?, ?, ?, 0, 0)`, retentionTestConv, device, retentionTestAccount)
+	}
+	h.exec(t, `INSERT INTO device_links(id, code, account_id, state, verification_code, approved_device_id, created_at, expires_at)
+		VALUES ('link_unfinished', 'code', ?, 'approved', '1', 'dev_unfinished', ?, ?)`, retentionTestAccount, past, past)
+	client, err := h.app.Hub.Register(retentionTestAccount, retentionTestDevice, "10.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+
+	h.sweep(context.Background())
+	h.sweep(context.Background())
+
+	heard := map[string]int{}
+	for drained := false; !drained; {
+		select {
+		case raw := <-client.Send():
+			var event struct {
+				Type    string            `json:"type"`
+				Payload map[string]string `json:"payload"`
+			}
+			if err := json.Unmarshal(raw, &event); err != nil {
+				t.Fatal(err)
+			}
+			if event.Payload["device_id"] == "dev_unfinished" {
+				heard[event.Type]++
+			}
+		default:
+			drained = true
+		}
+	}
+	if len(heard) != 2 || heard["device.revoked"] != 1 || heard["mls.revocation.pending"] != 1 {
+		t.Fatalf("live events = %v, want one device.revoked and one mls.revocation.pending", heard)
 	}
 }

@@ -183,9 +183,9 @@ func (s *Store) MLSMessage(ctx context.Context, id, accountID, deviceID string) 
 		       mm.recipient_device_id, mm.revocation_device_id, mm.kind, mm.payload, mm.idempotency_key,
 		       mm.sync_event_id, mm.created_at
 		FROM conversation_mls_messages mm
-		JOIN memberships m ON m.conversation_id = mm.conversation_id AND m.account_id = ?
-		WHERE mm.id = ? AND (mm.recipient_device_id = ? OR (mm.recipient_device_id IS NULL AND `+mlsJoinFilterMessage+`))`,
-		accountID, id, deviceID, deviceID))
+		JOIN memberships m ON m.conversation_id = mm.conversation_id AND m.account_id = ?1
+		WHERE mm.id = ?2 AND (mm.recipient_device_id = ?3 OR (mm.recipient_device_id IS NULL AND `+mlsJoinFilterMessage("?3")+`))`,
+		accountID, id, deviceID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.MLSMessage{}, ErrNotFound
 	}
@@ -214,9 +214,9 @@ func (s *Store) ListMLSMessagesPage(ctx context.Context, accountID, deviceID str
 		       mm.recipient_device_id, mm.revocation_device_id, mm.kind, mm.payload, mm.idempotency_key,
 		       mm.sync_event_id, mm.created_at
 		FROM conversation_mls_messages mm
-		JOIN memberships m ON m.conversation_id = mm.conversation_id AND m.account_id = ?
-		WHERE mm.sync_event_id > ? AND (mm.recipient_device_id = ? OR (mm.recipient_device_id IS NULL AND `+mlsJoinFilterMessage+`))
-		ORDER BY mm.sync_event_id LIMIT ?`, accountID, afterEventID, deviceID, deviceID, limit)
+		JOIN memberships m ON m.conversation_id = mm.conversation_id AND m.account_id = ?1
+		WHERE mm.sync_event_id > ?2 AND (mm.recipient_device_id = ?3 OR (mm.recipient_device_id IS NULL AND `+mlsJoinFilterMessage("?3")+`))
+		ORDER BY mm.sync_event_id LIMIT ?4`, accountID, afterEventID, deviceID, limit)
 	if err != nil {
 		return nil, false, err
 	}

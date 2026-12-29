@@ -4287,6 +4287,18 @@ abstract class AppLocalizations {
   /// **'No one else in this conversation can add this device back, so its history is read-only here. Start a new conversation to send messages.'**
   String get chatNoPeerReadOnly;
 
+  /// No description provided for @chatWaitingForReadd.
+  ///
+  /// In en, this message translates to:
+  /// **'You were added to this conversation again, but this device is not in its encryption group yet. It cannot read or send new messages here until another member\'s app adds it. That happens by itself once one of them is online.'**
+  String get chatWaitingForReadd;
+
+  /// No description provided for @chatWaitingForReaddHeld.
+  ///
+  /// In en, this message translates to:
+  /// **'Your message waits until then and is sent after that, as long as the app keeps running; otherwise it stays in the text field. It goes to everyone who is in the chat at that time, and members may have changed by then.'**
+  String get chatWaitingForReaddHeld;
+
   /// No description provided for @chatNoPeerCheckFailed.
   ///
   /// In en, this message translates to:
@@ -5288,6 +5300,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'A bot posts automatic messages, such as server alerts, in the groups it is added to.'**
   String get botsIntro;
+
+  /// No description provided for @botsOwnerKeyFirst.
+  ///
+  /// In en, this message translates to:
+  /// **'First make the bot\'s owner key (veritra-notify owner-key). Revoke only stops the bot on this server; retiring it for good takes that key.'**
+  String get botsOwnerKeyFirst;
 
   /// No description provided for @botsNew.
   ///

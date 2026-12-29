@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -70,6 +71,36 @@ func (s *Store) keyPackageSupplyLow(ctx context.Context, q queryRower, deviceID 
 // packages: Limits.KeyPackageSupplyLow or fewer are unclaimed and unexpired.
 func (s *Store) KeyPackageSupplyLow(ctx context.Context, deviceID string) (bool, error) {
 	return s.keyPackageSupplyLow(ctx, s.db, deviceID, time.Now().UTC())
+}
+
+// AccountsWithLowKeyPackages returns the accounts, each once, of those of
+// deviceIDs whose supply is low.
+func (s *Store) AccountsWithLowKeyPackages(ctx context.Context, deviceIDs []string) ([]string, error) {
+	if len(deviceIDs) == 0 {
+		return nil, nil
+	}
+	ids, err := json.Marshal(deviceIDs)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT d.account_id FROM devices d
+		WHERE d.id IN (SELECT value FROM json_each(?1)) AND d.revoked_at IS NULL
+		  AND (SELECT COUNT(*) FROM device_key_packages kp
+		    WHERE kp.device_id = d.id AND kp.claimed_at IS NULL AND kp.expires_at > ?2) <= ?3
+		ORDER BY d.account_id`, string(ids), formatTime(time.Now().UTC()), s.limits.KeyPackageSupplyLow)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var accounts []string
+	for rows.Next() {
+		var account string
+		if err := rows.Scan(&account); err != nil {
+			return nil, err
+		}
+		accounts = append(accounts, account)
+	}
+	return accounts, rows.Err()
 }
 
 // ErrKeyPackageNotListed means a key package's leaf signature key is not the

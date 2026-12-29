@@ -3989,6 +3989,25 @@ class NativeCryptoService
             );
             return;
           }
+          if (message.kind == 'commit' &&
+              !await _hasGroup(message.conversationId)) {
+            // Nothing here to apply it to: the user left on this device,
+            // which dropped the group, and rejoined before this device
+            // synced, so the server first sends the commits up to the
+            // removal (docs/crypto.md, "Rejoining a conversation"). No state
+            // is lost by moving on: a later join takes its state from its
+            // Welcome, and one that is missing a commit fails on the next.
+            await localStore.commitSyncEvent(
+              SyncEventCommit(
+                checkCanCommit: checkCanCommit,
+                eventKey: marker,
+                conversationId: message.conversationId,
+                expectedCursor: previousCursor,
+                cursor: message.syncEventId,
+              ),
+            );
+            return;
+          }
           final device = _requiredDevice();
           int? infoRemovalEpoch;
           GovernanceObservationChange? commitObservation;

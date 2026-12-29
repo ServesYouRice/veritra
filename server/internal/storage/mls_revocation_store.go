@@ -41,6 +41,14 @@ func mlsRevocationEligibleDevice(r, device string) string {
 		           AND ` + mlsLegacyLeafEvidence(r+`.conversation_id`, `ed.id`) + `)))`
 }
 
+// mlsRevocationDepartedDevice is true when device (SQL text: a column) is a
+// departed leaf (mlsLeafDeparted) of the group of revocation r (SQL text: a
+// table alias). Its app may hold no group, so it is never named coordinator.
+func mlsRevocationDepartedDevice(r, device string) string {
+	return `EXISTS (SELECT 1 FROM conversation_mls_devices dr WHERE dr.conversation_id = ` + r + `.conversation_id
+		AND dr.device_id = ` + device + ` AND dr.removed_after_event_id IS NULL AND ` + mlsLeafDeparted("dr") + `)`
+}
+
 // mlsRevocationTargetInGroup is true when revocation r (SQL text: a table
 // alias) still has a leaf to remove: its group is a legacy group without a
 // recorded roster (it has MLS messages, the test CreateMLSCommitBundle uses)
@@ -56,8 +64,8 @@ func mlsRevocationTargetInGroup(r string) string {
 // mlsRevocationCoordinator is the device expected to commit revocation r
 // (SQL text: a table alias). It is the coordinator recorded when the
 // revocation was queued while that device can still commit it. Once it
-// cannot (it was revoked, its account left the conversation or was deleted,
-// or it left the group), the lowest eligible device id takes over, so a
+// cannot (it was revoked, its account left the conversation, even if it is
+// back, or was deleted, or it left the group), the lowest eligible device id takes over, so a
 // revocation never waits for good on a device that will not act. It is NULL
 // when no device is eligible, and when the revoked device has no leaf in the
 // group (mlsRevocationTargetInGroup): a commit removing it could not be
@@ -66,11 +74,38 @@ func mlsRevocationTargetInGroup(r string) string {
 func mlsRevocationCoordinator(r string) string {
 	return `(CASE WHEN NOT ` + mlsRevocationTargetInGroup(r) + ` THEN NULL
 		WHEN ` + mlsRevocationEligibleDevice(r, r+`.coordinator_device_id`) + `
+		  AND NOT ` + mlsRevocationDepartedDevice(r, r+`.coordinator_device_id`) + `
 		THEN ` + r + `.coordinator_device_id
 		ELSE (SELECT MIN(cd.id) FROM devices cd
 			JOIN memberships cm ON cm.account_id = cd.account_id
 			WHERE cm.conversation_id = ` + r + `.conversation_id
-			  AND ` + mlsRevocationEligibleDevice(r, `cd.id`) + `) END)`
+			  AND ` + mlsRevocationEligibleDevice(r, `cd.id`) + `
+			  AND NOT ` + mlsRevocationDepartedDevice(r, `cd.id`) + `) END)`
+}
+
+// MLSRevocationFallback is how long a pending revocation waits for its
+// coordinator alone. After it any device that can commit the removal may, so
+// a coordinator that is offline does not keep a revoked device in the group.
+// It is the app's own wait before it commits an ordinary change in the
+// coordinator's place.
+const MLSRevocationFallback = 3 * time.Minute
+
+// mlsRevocationFallbackCutoff is the requested_at up to which a revocation
+// pending at now is open to every eligible device.
+func mlsRevocationFallbackCutoff(now time.Time) string {
+	return formatTime(now.Add(-MLSRevocationFallback))
+}
+
+// mlsRevocationCoordinatorFor is the coordinator of revocation r as device is
+// told and held to: the current one (mlsRevocationCoordinator), and device
+// itself once the revocation was requested before cutoff
+// (mlsRevocationFallbackCutoff) and device can commit it. Several devices may
+// then commit at once; the epoch check lets one of them land. device and
+// cutoff are SQL text (positional parameters).
+func mlsRevocationCoordinatorFor(r, device, cutoff string) string {
+	return `(CASE WHEN ` + r + `.requested_at <= ` + cutoff + ` AND ` + mlsRevocationTargetInGroup(r) + `
+		  AND ` + mlsRevocationEligibleDevice(r, device) + ` THEN ` + device + `
+		ELSE ` + mlsRevocationCoordinator(r) + ` END)`
 }
 
 // dropStaleMLSRevocations deletes the conversation's pending revocations
@@ -96,9 +131,24 @@ func dropStaleMLSRevocations(ctx context.Context, tx *sql.Tx, conversationID str
 // confirmed, and a revocation whose commit is in and has nothing else left
 // to wait for completes.
 func releaseMLSRevocationConfirmations(ctx context.Context, tx *sql.Tx, deviceID string, now time.Time) error {
-	rows, err := tx.QueryContext(ctx, `SELECT conversation_id, revoked_device_id
-		FROM mls_revocation_required_devices WHERE device_id = ? AND confirmed_at IS NULL
-		ORDER BY conversation_id, revoked_device_id`, deviceID)
+	return releaseMLSRevocationConfirmationsWhere(ctx, tx, now, `device_id = ?`, deviceID)
+}
+
+// releaseDepartedMLSRevocationConfirmations is the same for the devices of
+// an account that has just left conversationID, there only: the app drops
+// the group, so none of them will confirm. An account that joins again gets
+// a new leaf after the removal and has nothing to confirm either.
+func releaseDepartedMLSRevocationConfirmations(ctx context.Context, tx *sql.Tx, conversationID, accountID string, now time.Time) error {
+	return releaseMLSRevocationConfirmationsWhere(ctx, tx, now,
+		`conversation_id = ? AND device_id IN (SELECT id FROM devices WHERE account_id = ?)`, conversationID, accountID)
+}
+
+// releaseMLSRevocationConfirmationsWhere releases the required rows that
+// match where, which is fixed SQL text and never a value.
+func releaseMLSRevocationConfirmationsWhere(ctx context.Context, tx *sql.Tx, now time.Time, where string, args ...any) error {
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT conversation_id, revoked_device_id
+		FROM mls_revocation_required_devices WHERE `+where+` AND confirmed_at IS NULL
+		ORDER BY conversation_id, revoked_device_id`, args...)
 	if err != nil {
 		return err
 	}
@@ -123,7 +173,7 @@ func releaseMLSRevocationConfirmations(ctx context.Context, tx *sql.Tx, deviceID
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE mls_revocation_required_devices SET confirmed_at = ?
-		WHERE device_id = ? AND confirmed_at IS NULL`, formatTime(now), deviceID); err != nil {
+		WHERE `+where+` AND confirmed_at IS NULL`, append([]any{formatTime(now)}, args...)...); err != nil {
 		return err
 	}
 	for _, item := range released {
@@ -135,23 +185,23 @@ func releaseMLSRevocationConfirmations(ctx context.Context, tx *sql.Tx, deviceID
 }
 
 // mlsRevocationCommitAllowed reports whether device may submit the commit for
-// the pending revocation of revokedDeviceID: only its current coordinator
-// (mlsRevocationCoordinator) may.
+// the pending revocation of revokedDeviceID: its current coordinator may, and
+// after MLSRevocationFallback any device that can (mlsRevocationCoordinatorFor).
 func mlsRevocationCommitAllowed(ctx context.Context, q rowQuerier, conversationID, revokedDeviceID, deviceID string) (bool, error) {
 	var allowed bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM mls_revocations r WHERE r.conversation_id = ? AND r.revoked_device_id = ?
-		AND r.state = 'pending' AND `+mlsRevocationCoordinator("r")+` = ?)`,
-		conversationID, revokedDeviceID, deviceID).Scan(&allowed)
+		SELECT 1 FROM mls_revocations r WHERE r.conversation_id = ?1 AND r.revoked_device_id = ?2
+		AND r.state = 'pending' AND `+mlsRevocationCoordinatorFor("r", "?3", "?4")+` = ?3)`,
+		conversationID, revokedDeviceID, deviceID, mlsRevocationFallbackCutoff(time.Now().UTC())).Scan(&allowed)
 	return allowed, err
 }
 
 // ListMLSRevocations returns the revocations the device still has to act on:
 // those it must confirm, and a pending one it coordinates now, even when it
 // joined the group after the revocation was queued. coordinator_device_id is
-// the current coordinator (mlsRevocationCoordinator), which the client
-// compares with its own device id before it commits; it is empty for a
-// pending revocation no device can commit now.
+// the coordinator as this device is to see it (mlsRevocationCoordinatorFor),
+// which the client compares with its own device id before it commits; it is
+// empty for a pending revocation no device can commit now.
 func (s *Store) ListMLSRevocations(ctx context.Context, accountID, deviceID string) ([]domain.MLSRevocation, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT conversation_id, revoked_device_id, revoked_account_id,
@@ -161,7 +211,7 @@ func (s *Store) ListMLSRevocations(ctx context.Context, accountID, deviceID stri
 			SELECT r.conversation_id, r.revoked_device_id, r.revoked_account_id,
 			       r.coordinator_device_id, r.state, r.commit_message_id,
 			       r.requested_at, r.completed_at,
-			       CASE WHEN r.state = 'pending' THEN `+mlsRevocationCoordinator("r")+` END AS coordinator,
+			       CASE WHEN r.state = 'pending' THEN `+mlsRevocationCoordinatorFor("r", "?2", "?3")+` END AS coordinator,
 			       rd.device_id AS required_device_id, rd.confirmed_at AS confirmed_at
 			FROM mls_revocations r
 			JOIN memberships m ON m.conversation_id = r.conversation_id AND m.account_id = ?1
@@ -171,7 +221,7 @@ func (s *Store) ListMLSRevocations(ctx context.Context, accountID, deviceID stri
 		)
 		WHERE (required_device_id IS NOT NULL AND confirmed_at IS NULL)
 		   OR (state = 'pending' AND coordinator = ?2)
-		ORDER BY requested_at, conversation_id`, accountID, deviceID)
+		ORDER BY requested_at, conversation_id`, accountID, deviceID, mlsRevocationFallbackCutoff(time.Now().UTC()))
 	if err != nil {
 		return nil, err
 	}
