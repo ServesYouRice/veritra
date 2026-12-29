@@ -46,4 +46,22 @@ After the third review (2026-12-29):
 | The replay starts after the last MLS event, not after a later message | `app_state_catch_up_test.dart` "a commit withheld below a message read since..." | fails |
 | After pruning, the server names where its stream goes on and the app starts there | `app_state_catch_up_test.dart` "the replay goes on after the pruned event...", `scoped_sync_handlers_test.go` `TestScopedSyncConversationExpiryIsScoped` | the app test fails; the server test asks for the new field |
 
+A live test that failed once in CI (2026-12-29): `l1_restore_live_e2e_test.dart`.
+A trace showed that after the restore the owner's app signed in again, but
+judged its own device list by an answer from before the restore, up to a
+minute old, and then had no reason to look again. The fault is older than this
+change: the test hid it, because the contact used to need about a minute to
+see a removed device, and now often sees it at once.
+
+| Change | Test | Without the change |
+|---|---|---|
+| Signing in, and typing the password, ask the server for the account's own list anew | `l1_own_list_history_test.dart` "signing in asks the server again...", "typing the password asks..." | both fail |
+| The same for an account that removed a device before, by password, by passkey and at a device refresh, with a slow server too | the same file, "signing in sends what was lost with an earlier removal...", "so does..." | four of six fail (all three with a slow list read, and the refresh without one) |
+| A send refused a moment before, or a failed read of the devices, does not hold a sign-in back; nothing is sent after a sign-out or for another account | the same file, "signing in sends again what was refused...", "a sign-in whose device read fails...", "nothing is sent once..." | the first fails; the second fails without the cache reset; the last two guard the new call |
+| A check that fails after an older list was seen is repeated within seconds | `device_list_freshness_test.dart` "a failed check does not hold back..." | fails |
+| No version is signed on a list the newest check did not confirm | `l1_own_list_history_test.dart` "nothing is signed on a list the server has not confirmed" (sign-in, password and refresh, five speeds), "nor on a read that something else overtook...", "a person's change is not signed..." | three of the fifteen fail, and both others |
+| Those who read the own list at once share a read | the same file, "those who read the own list at the same time..." | with the sharing alone left out: 28 reads, not 12 |
+| A slow server is waited for after a failed check | `device_list_freshness_test.dart` "a slow server is waited for..." | fails |
+| Nothing is sent when the app signs out or changes account while the server answers | `l1_own_list_history_test.dart` "nothing is sent once..." (0 to 350 ms after the sign-in) | four of sixteen fail |
+
 - Not run: phones, Windows and macOS.

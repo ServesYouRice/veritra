@@ -188,6 +188,29 @@ void main() {
     expect(pins.isBehind(account), isFalse);
   });
 
+  test('a failed check does not hold back the next look at an older list',
+      () async {
+    server.chain = server.chain.sublist(0, 1);
+    await pins.refresh(account);
+    server.offline = true;
+    for (var i = 0; i < 2; i++) {
+      await pins.refresh(account, force: true);
+    }
+    server.offline = false;
+    // Not at once, but well before the minute is over.
+    final asked = server.fetches;
+    await pins.refresh(account);
+    expect(server.fetches, asked);
+    now = now.add(const Duration(seconds: 6));
+    await pins.refresh(account);
+    expect(pins.isBehind(account), isTrue);
+    // Answered: the one-minute limit holds again.
+    final settled = server.fetches;
+    now = now.add(const Duration(seconds: 6));
+    await pins.refresh(account);
+    expect(server.fetches, settled);
+  });
+
   test('a device removed while the list could not be read is never added',
       () async {
     server.offline = true;
@@ -202,6 +225,41 @@ void main() {
     expect(await pins.approvedKey(account, 'dev_2'), isNull);
     expect(await pins.approvedKey(account, 'dev_1'), _key(1));
     expect(await judge(2), LeafVerdict.removed);
+  });
+
+  test('a slow server is waited for after a failed check', () async {
+    final gate = _Gate(server);
+    pins = DeviceListPins(
+      store: store,
+      source: gate,
+      verifier: _Verifier(),
+      clock: () => now,
+    );
+    server.chain = server.chain.sublist(0, 1);
+    await pins.refresh(account);
+    expect(pins.isBehind(account), isTrue);
+    server.offline = true;
+    await pins.refresh(account, force: true);
+    server.offline = false;
+    // Each read takes 8 seconds, and something asks every 6.
+    gate.hold = true;
+    final due = <int>[];
+    var second = 0;
+    for (; second < 120 && !pins.isBehind(account); second++) {
+      if (second % 6 == 0) unawaited(pins.refresh(account));
+      await Future<void>.delayed(Duration.zero);
+      while (due.length < gate.holds.length) {
+        due.add(second + 8);
+      }
+      for (var i = 0; i < due.length; i++) {
+        if (due[i] == second) gate.holds[i].complete();
+      }
+      await Future<void>.delayed(Duration.zero);
+      now = now.add(const Duration(seconds: 1));
+    }
+    expect(pins.isBehind(account), isTrue);
+    expect(second, lessThan(30));
+    expect(gate.holds.length, lessThanOrEqualTo(4));
   });
 
   group('overlapping checks: only the newest one counts', () {

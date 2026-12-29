@@ -439,6 +439,9 @@ class AppState extends ChangeNotifier
   OwnDeviceListHistory? _ownListHistory;
   Future<void>? _ownListTending;
 
+  /// The read of this account's own list under way ([_readOwnList]).
+  ({Session owner, Future<DeviceListStatus> status})? _ownListRead;
+
   /// What the server last refused to take back, so the same is not sent
   /// again before something changes ([_sendLostListVersions]).
   ({String token, int server, int own})? _ownListRefused;
@@ -2660,6 +2663,10 @@ class AppState extends ChangeNotifier
       await _reloadStoredDrafts();
       await _mlsCrypto?.activateSession(signedIn);
       await _clearDeviceListAnchorJournal(signedIn);
+      // The server may have ended the old session because it went back to a
+      // backup: what it said about this account's list before is not reused,
+      // so the steps below find out.
+      _deviceListPins?.invalidate(signedIn.accountId ?? '');
       session = signedIn;
       // The same device signing in again keeps its cursor: it was committed
       // with the MLS state, and replaying from event 0 would meet commits
@@ -2671,6 +2678,9 @@ class AppState extends ChangeNotifier
       await _finishSignIn(() async {
         await _refreshConversations(notify: true);
         await _refreshDevices();
+        // Send what it lost. Asked for by the person, so also what the server
+        // refused a moment ago.
+        unawaited(_tendOwnDeviceList(asked: true));
         await _ensureKeyPackageSupply();
       });
     }

@@ -189,14 +189,23 @@ extension AppStateDeviceList on AppState {
   Future<void> _tendOwnDeviceList({bool asked = false}) async {
     while (_ownListTending != null) {
       await _ownListTending;
-      if (!asked) return;
+      // The one before saw it all, unless a read has begun or ended since.
+      if (!asked &&
+          _ownListRead == null &&
+          !(_deviceListPins?.isBehind(session?.accountId ?? '') ?? false)) {
+        return;
+      }
     }
     final run = _trackBackground(() async {
       final pins = _deviceListPins;
-      final account = session?.accountId;
-      if (pins == null || account == null) return;
+      final current = session;
+      final account = current?.accountId;
+      if (pins == null || current == null || account == null) return;
       try {
-        final status = await pins.refresh(account);
+        // While a read is under way the last answer says nothing.
+        final status = asked || _ownListRead != null
+            ? await _readOwnList(pins, current)
+            : await pins.refresh(account);
         final pin = status.pin;
         if (status.state != DeviceListState.ok || pin == null) return;
         if (status.fresh) {
@@ -249,7 +258,11 @@ extension AppStateDeviceList on AppState {
     for (var moved = 0; moved < _deviceListSignAttempts;) {
       final current = session;
       final client = api;
-      if (client == null || current?.accountId != account) return;
+      if (client == null ||
+          current?.accountId != account ||
+          current?.deviceId != device) {
+        return;
+      }
       final token = current!.token;
       if (!asked &&
           _ownListRefused ==
@@ -262,6 +275,11 @@ extension AppStateDeviceList on AppState {
       }
       _ownListSentAt = now;
       final lost = await history.lostVersions(pin);
+      if (!identical(session, current)) {
+        // Signed out, switched, or a new token while the server answered.
+        moved++;
+        continue;
+      }
       if (lost == null) break;
       // Every answer has to bring the server's list further.
       if (reached != null && lost.after <= reached) break;
@@ -285,17 +303,51 @@ extension AppStateDeviceList on AppState {
         break;
       }
     }
-    await pins.refresh(account, force: true);
+    final current = session;
+    if (current?.accountId != account) return;
+    // A read that began before the server took them does not count.
+    pins.invalidate(account);
+    await _readOwnList(pins, current!);
+  }
+
+  /// Reads this account's own list anew. One read at a time, shared by all
+  /// who ask meanwhile: two at once would overtake each other, and the
+  /// overtaken one learns nothing. A read something else overtook is made
+  /// again, a few times.
+  Future<DeviceListStatus> _readOwnList(DeviceListPins pins, Session current) {
+    if (_ownListRead case (:final owner, :final status)
+        when identical(owner, current)) {
+      return status;
+    }
+    Future<DeviceListStatus> read() async {
+      final account = current.accountId ?? '';
+      for (var left = _deviceListSignAttempts;; left--) {
+        final status = await pins.refresh(account, force: true);
+        if (!status.again || left <= 1 || !identical(session, current)) {
+          return status;
+        }
+      }
+    }
+
+    final status = read();
+    final mine = _ownListRead = (owner: current, status: status);
+    void done() {
+      if (identical(_ownListRead?.status, mine.status)) _ownListRead = null;
+    }
+
+    status.then((_) => done(), onError: (Object _) => done());
+    return status;
   }
 
   /// Refreshes this account's own pin (forced). Null when the account has no
   /// list (an account from before L1) or it is unavailable. For something a
   /// person [asked] for, a server that lost versions gets them back first.
+  /// The pin may be signed on only while [_ownHeadConfirmed].
   Future<DeviceListPin?> _ownPin(Session current, {bool asked = false}) async {
     final pins = _deviceListPins;
     if (pins == null) return null;
     final account = current.accountId ?? '';
-    var status = await pins.refresh(account, force: true);
+    var status = await _readOwnList(pins, current);
     if (asked && pins.isBehind(account)) {
       await _tendOwnDeviceList(asked: true);
       status = await pins.refresh(account);
@@ -305,6 +357,12 @@ extension AppStateDeviceList on AppState {
     }
     return status.state == DeviceListState.ok ? status.pin : null;
   }
+
+  /// Whether the newest check of this account's list confirmed the head it
+  /// pinned. Asked right before signing: a check that failed, or that another
+  /// one overtook, does not say what the server holds.
+  bool _ownHeadConfirmed(DeviceListPin head) =>
+      _deviceListPins?.isFresh(head.accountId) ?? false;
 
   /// The version after [head]. Every franking key the head lists for a
   /// device that stays is carried unchanged (L2-3: a listed key is fixed,
@@ -503,12 +561,16 @@ extension AppStateDeviceList on AppState {
         // made on this head, so nothing is signed.
         throw UserFacingException(l10n.errorOwnDeviceListBehind);
       }
+      if (body != null && !_ownHeadConfirmed(head!)) {
+        throw UserFacingException(l10n.errorUnreachable);
+      }
       final statement = body == null ? null : await crypto.signDeviceList(body);
       try {
         await send(statement);
       } on ApiException catch (err) {
         if (err.serverCode == 'device_list_conflict' &&
             attempt < _deviceListSignAttempts) {
+          _deviceListPins?.invalidate(current.accountId ?? '');
           continue;
         }
         rethrow;
@@ -633,8 +695,9 @@ extension AppStateDeviceList on AppState {
     if (revoked.isEmpty) return;
     final head = await _ownPin(current);
     if (head == null) return;
-    // A server with an older list takes no version made on this one.
-    if (_deviceListPins?.isBehind(head.accountId) ?? false) return;
+    // A server with an older list takes no version made on this one; it gets
+    // back what it lost ([_tendOwnDeviceList], which shares this read).
+    if (!_ownHeadConfirmed(head) || !identical(session, current)) return;
     final listed = _listedPairs(head);
     final rest = [
       for (final pair in listed)
@@ -705,7 +768,11 @@ extension AppStateDeviceList on AppState {
     try {
       var statement = await _storedRecoveryStatement(account, device);
       if (statement == null) {
-        final status = await pins.refresh(account, force: true);
+        // Read first what else goes in, so that the signature follows the
+        // check of the head at once.
+        final own = await crypto.currentSigningKey();
+        final frankKeys = await _ownFrankKeys(crypto, client, idBytes(device));
+        final status = await _readOwnList(pins, recovered);
         final head = status.pin;
         // Only on a head the server just showed: a seed spent on an older
         // one is refused. An unchecked list keeps the seed for the next
@@ -716,7 +783,6 @@ extension AppStateDeviceList on AppState {
           unawaited(_refreshOwnListState().catchError((Object _) {}));
           return;
         }
-        final own = await crypto.currentSigningKey();
         if (head.standing(idBytes(device), own) == PinStanding.approved) {
           return;
         }
@@ -726,12 +792,7 @@ extension AppStateDeviceList on AppState {
             head,
             DeviceListChange.recovery,
             [DeviceListPair(idBytes(device), own)],
-            ownFrankKey: (await _ownFrankKeys(
-              crypto,
-              client,
-              idBytes(device),
-            ))
-                .firstOrNull,
+            ownFrankKey: frankKeys.firstOrNull,
           ),
           history: [
             for (final key in head.keys)
@@ -1027,7 +1088,9 @@ extension AppStateDeviceList on AppState {
         throw UserFacingException(l10n.recoveryKeyUnreadable);
       }
       try {
-        final status = await pins.refresh(account, force: true);
+        final own = await crypto.currentSigningKey();
+        final frankKeys = await _ownFrankKeys(crypto, api, idBytes(device));
+        final status = await _readOwnList(pins, current);
         final head = status.pin;
         if (status.state == DeviceListState.conflict) {
           throw UserFacingException(l10n.errorDeviceListConflict);
@@ -1035,12 +1098,10 @@ extension AppStateDeviceList on AppState {
         if (status.state != DeviceListState.ok || head == null) {
           throw UserFacingException(l10n.errorRelinkRequired);
         }
-        final own = await crypto.currentSigningKey();
         if (head.standing(idBytes(device), own) == PinStanding.approved) {
           return; // Done already (another attempt landed).
         }
         if (!status.fresh) throw UserFacingException(l10n.errorUnreachable);
-        final frankKeys = await _ownFrankKeys(crypto, api, idBytes(device));
         final Uint8List statement;
         try {
           statement = await crypto.signRecoveryDeviceList(
