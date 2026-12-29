@@ -59,5 +59,9 @@ see a removed device, and now often sees it at once.
 | The same for an account that removed a device before, by password, by passkey and at a device refresh, with a slow server too | the same file, "signing in sends what was lost with an earlier removal...", "so does..." | four of six fail (all three with a slow list read, and the refresh without one) |
 | A send refused a moment before, or a failed read of the devices, does not hold a sign-in back; nothing is sent after a sign-out or for another account | the same file, "signing in sends again what was refused...", "a sign-in whose device read fails...", "nothing is sent once..." | the first fails; the second fails without the cache reset; the last two guard the new call |
 | A check that fails after an older list was seen is repeated within seconds | `device_list_freshness_test.dart` "a failed check does not hold back..." | fails |
+| No version is signed on a list the newest check did not confirm | `l1_own_list_history_test.dart` "nothing is signed on a list the server has not confirmed" (sign-in, password and refresh, five speeds), "nor on a read that something else overtook...", "a person's change is not signed..." | three of the fifteen fail, and both others |
+| Those who read the own list at once share a read | the same file, "those who read the own list at the same time..." | with the sharing alone left out: 28 reads, not 12 |
+| A slow server is waited for after a failed check | `device_list_freshness_test.dart` "a slow server is waited for..." | fails |
+| Nothing is sent when the app signs out or changes account while the server answers | `l1_own_list_history_test.dart` "nothing is sent once..." (0 to 350 ms after the sign-in) | four of sixteen fail |
 
 - Not run: phones, Windows and macOS.

@@ -439,6 +439,9 @@ class AppState extends ChangeNotifier
   OwnDeviceListHistory? _ownListHistory;
   Future<void>? _ownListTending;
 
+  /// The read of this account's own list under way ([_readOwnList]).
+  ({Session owner, Future<DeviceListStatus> status})? _ownListRead;
+
   /// What the server last refused to take back, so the same is not sent
   /// again before something changes ([_sendLostListVersions]).
   ({String token, int server, int own})? _ownListRefused;
@@ -2675,8 +2678,8 @@ class AppState extends ChangeNotifier
       await _finishSignIn(() async {
         await _refreshConversations(notify: true);
         await _refreshDevices();
-        // Send what it lost. Asked for by the person, with a read of its own:
-        // the checks the refresh started may still be waiting for theirs.
+        // Send what it lost. Asked for by the person, so also what the server
+        // refused a moment ago.
         unawaited(_tendOwnDeviceList(asked: true));
         await _ensureKeyPackageSupply();
       });

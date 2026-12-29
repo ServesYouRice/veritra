@@ -607,7 +607,7 @@ entry, a device compares the server's head with its pin. It sends the
 versions after that head only when all of this holds. A sign-in and a password
 entry read the head anew; the other two may use an answer up to a minute old.
 When a check found an older head and the next one fails, the one after that
-waits seconds, not a minute:
+waits seconds, not a minute, but never starts while one is under way:
 
 - the server's head is older than the pin;
 - the first version sent follows the server's head by `prev_hash`, and every
@@ -617,6 +617,13 @@ waits seconds, not a minute:
 If the two histories disagree, it sends nothing and the conflict stays as it
 is. It signs nothing here: a server that pretends to have lost its lists only
 gets back statements it served before.
+
+**Signing waits for an answer.** A device signs a version on an existing head
+only when its newest check of the list confirmed that head. A check that
+failed, or that another one overtook, does not count: the repair waits for the
+next device refresh, and a change a person asked for ends with an error. The
+sign-in, the repair and a person's change share one read of the list when they
+ask at the same time.
 
 **What the server takes.** `POST /account/device-list/history` with up to 64
 consecutive versions. It cannot tell an old version from one signed just now,

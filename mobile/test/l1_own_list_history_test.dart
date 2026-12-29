@@ -278,7 +278,7 @@ void main() {
   // An app that ever removed a device also looks for revoked ones still on
   // the list, with a read of its own. A slow read is still under way when the
   // other checks run.
-  for (final (listMs, otherMs) in [(0, 0), (200, 50)]) {
+  for (final (listMs, otherMs) in [(0, 0), (200, 50), (1000, 50)]) {
     /// Version 5: the tablet removed too, or this phone's franking key.
     Future<(_App, List<Uint8List>)> removedBefore({
       required bool removal,
@@ -378,18 +378,130 @@ void main() {
       ),
     ),
   ]) {
-    test('nothing is sent once the app is $name', () async {
-      final (phone, _) = await removalLost();
-      server.listDelay = const Duration(milliseconds: 200);
-      final signIn = phone.state.login(_origin, 'owner', 'password');
-      await _until(() => server.listReads > 0);
-      await signIn;
-      phone.state.session = next;
-      await Future<void>.delayed(const Duration(milliseconds: 900));
-      expect(server.uploads, 0);
-      expect(server.chain, hasLength(2));
-    }, skip: skip);
+    // Anywhere in the reads that come before the upload.
+    for (var afterMs = 0; afterMs <= 350; afterMs += 50) {
+      test('nothing is sent once the app is $name ($afterMs ms)', () async {
+        final (phone, _) = await removalLost();
+        server.listDelay = const Duration(milliseconds: 100);
+        await phone.state.login(_origin, 'owner', 'password');
+        await Future<void>.delayed(Duration(milliseconds: afterMs));
+        phone.state.session = next;
+        final before = server.uploads;
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        expect(server.uploads, before);
+      }, skip: skip);
+    }
   }
+
+  // The lost version is not the removal here: the server shows the tablet as
+  // removed, the pinned list still names it. The app would sign that removal,
+  // but not on a list the server does not hold.
+  for (final (listMs, otherMs) in [
+    (0, 0),
+    (20, 20),
+    (50, 50),
+    (200, 50),
+    (1000, 50),
+  ]) {
+    for (final (name, act) in <(String, Future<void> Function(AppState))>[
+      ('sign-in', (state) => state.login(_origin, 'owner', 'password')),
+      ('password', (state) => state.reauthenticate('password')),
+      (
+        'refresh',
+        (state) async {
+          unawaited(state.refreshDevices());
+          await state.refreshDevices();
+        }
+      ),
+    ]) {
+      test(
+          'nothing is signed on a list the server has not confirmed '
+          '($name, list $listMs ms, others $otherMs ms)', () async {
+        final (:phone, :tablet) = await twoDevices();
+        await phone.sees(2);
+        await frank(phone, [phone, tablet]);
+        await phone.sees(3);
+        final signed = phone.crypto.signed;
+        server
+          ..restoreTo(2)
+          ..devicesById[_tablet]!.revoked = true
+          ..listDelay = Duration(milliseconds: listMs)
+          ..otherDelay = Duration(milliseconds: otherMs);
+        await act(phone.state);
+        if (name == 'password') unawaited(phone.state.refreshDevices());
+        // The server refuses that version, as it names a removed device.
+        await _until(() => server.uploads > 0);
+        await phone.state.backgroundWorkIdle;
+        await Future<void>.delayed(Duration(milliseconds: 100 + 2 * listMs));
+        expect(phone.crypto.signed, signed);
+        expect(server.published, 0);
+        expect(server.chain, hasLength(2));
+      }, skip: skip);
+    }
+  }
+
+  test('those who read the own list at the same time share one read', () async {
+    final (:phone, :tablet) = await twoDevices();
+    await phone.sees(2);
+    await frank(phone, [phone, tablet]);
+    await phone.sees(3);
+    server
+      ..restoreTo(2)
+      ..devicesById[_tablet]!.revoked = true
+      ..recentAuth = true
+      ..listDelay = const Duration(milliseconds: 100);
+    final before = server.listReads;
+    // The repair of each refresh, and a person's change.
+    await Future.wait([
+      phone.state.refreshDevices(),
+      phone.state.refreshDevices(),
+      phone.state.revokeDevice(_tablet),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    // 12 when shared; 28 when each reads for itself and overtakes the others.
+    expect(server.listReads - before, lessThan(20));
+  }, skip: skip);
+
+  test('nor on a read that something else overtook each time', () async {
+    final (:phone, :tablet) = await twoDevices();
+    await phone.sees(2);
+    await frank(phone, [phone, tablet]);
+    await phone.sees(3);
+    final signed = phone.crypto.signed;
+    server
+      ..restoreTo(2)
+      ..devicesById[_tablet]!.revoked = true
+      ..recentAuth = true
+      ..listDelay = const Duration(milliseconds: 40);
+    // As an announced list change does.
+    final events = Timer.periodic(
+      const Duration(milliseconds: 15),
+      (_) => phone.pins.invalidate(_account),
+    );
+    await phone.state.refreshDevices();
+    await phone.state.revokeDevice(_tablet);
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    events.cancel();
+    expect(phone.crypto.signed, signed);
+    expect(server.published, 0);
+  }, skip: skip);
+
+  test('a person\'s change is not signed on a list that could not be read',
+      () async {
+    final (:phone, tablet: _) = await twoDevices();
+    await phone.sees(2);
+    final signed = phone.crypto.signed;
+    server
+      ..recentAuth = true
+      ..failLists = true;
+    await phone.state.revokeDevice(_tablet);
+    expect(phone.state.errorFor(Ops.devices) ?? phone.state.error, isNotNull);
+    expect(phone.crypto.signed, signed);
+    expect(server.devicesById[_tablet]!.revoked, isFalse);
+    server.failLists = false;
+    await phone.state.revokeDevice(_tablet);
+    expect(server.devicesById[_tablet]!.revoked, isTrue);
+  }, skip: skip);
 
   test('removing a lost device works again after a restore', () async {
     final (:phone, :tablet) = await twoDevices();
@@ -639,7 +751,7 @@ void main() {
   }, skip: skip);
 }
 
-Future<void> _until(bool Function() condition, {int ticks = 300}) async {
+Future<void> _until(bool Function() condition, {int ticks = 1000}) async {
   for (var i = 0; i < ticks && !condition(); i++) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
@@ -727,8 +839,11 @@ class _Server extends ApiClient with LegacySyncPageFake {
   Duration listDelay = Duration.zero;
   Duration otherDelay = Duration.zero;
 
-  /// Slow reads of the list so far.
+  /// Reads of the list so far.
   int listReads = 0;
+
+  /// The list route alone answers 503.
+  bool failLists = false;
   int? refuseHistory;
 
   /// Reads of the devices the server answers with 503.
@@ -949,9 +1064,10 @@ class _Server extends ApiClient with LegacySyncPageFake {
     String accountId, {
     required int after,
   }) async {
-    if (listDelay > Duration.zero) listReads++;
     await Future<void>.delayed(listDelay);
     if (offline) throw const SocketException('down');
+    listReads++;
+    if (failLists) throw ApiException(503, '');
     if (accountId != _account) return null;
     return DeviceListPage(
       headVersion: chain.length,

@@ -159,7 +159,12 @@ class DeviceListResetRefused implements Exception {
 }
 
 class DeviceListStatus {
-  const DeviceListStatus(this.state, this.pin, {this.fresh = false});
+  const DeviceListStatus(
+    this.state,
+    this.pin, {
+    this.fresh = false,
+    this.again = false,
+  });
   final DeviceListState state;
   final DeviceListPin? pin;
 
@@ -168,6 +173,11 @@ class DeviceListStatus {
   /// good one: the pin still judges what it already approved, but nothing new
   /// is added on it ([DeviceListPins.approvedKey]).
   final bool fresh;
+
+  /// This check says nothing about the server's newest version, though it did
+  /// not fail: a newer check or [DeviceListPins.invalidate] overtook it, or
+  /// more versions follow. Only the check itself sets it.
+  final bool again;
 }
 
 /// The longest chain fetched in one refresh, independent of the native
@@ -218,6 +228,11 @@ class DeviceListPins {
   /// Accounts found [isBehind], and not answered for since: a check that
   /// failed settles nothing, so the next one waits only [minForcedRefresh].
   final Set<String> _unsettled = <String>{};
+
+  /// The newest check of each account that is still under way. While there is
+  /// one, [_unsettled] starts no other: a slow server would never be waited
+  /// for.
+  final Map<String, int> _underWay = <String, int>{};
 
   /// Accounts whose newest check got the server's 404 for a pinned list.
   final Set<String> _notShown = <String>{};
@@ -274,7 +289,10 @@ class DeviceListPins {
     }
     final now = _clock();
     final last = _lastFetch[accountId];
-    final wait = _unsettled.contains(accountId) ? minForcedRefresh : minRefresh;
+    final wait =
+        _unsettled.contains(accountId) && !_underWay.containsKey(accountId)
+            ? minForcedRefresh
+            : minRefresh;
     if (!force && last != null && now.difference(last) < wait) {
       return DeviceListStatus(
         pin == null
@@ -286,6 +304,7 @@ class DeviceListPins {
     }
     _lastFetch[accountId] = now;
     final check = _nextCheck(accountId);
+    _underWay[accountId] = check;
     _fresh.remove(accountId);
     DeviceListStatus answer;
     try {
@@ -311,7 +330,7 @@ class DeviceListPins {
             ? _notShown.add(accountId)
             : _notShown.remove(accountId);
       }
-      return _afterCheck(accountId, answer);
+      return _afterCheck(accountId, check, answer);
     }
     if (_checks[accountId] == check) {
       answer.fresh ? _fresh.add(accountId) : _fresh.remove(accountId);
@@ -319,7 +338,7 @@ class DeviceListPins {
       _unsettled.remove(accountId);
       _notShown.remove(accountId);
     }
-    return _afterCheck(accountId, answer);
+    return _afterCheck(accountId, check, answer);
   }
 
   /// What a finished check returns: the pin stored now, not the one read
@@ -329,8 +348,10 @@ class DeviceListPins {
   /// the earlier copy.
   Future<DeviceListStatus> _afterCheck(
     String accountId,
+    int check,
     DeviceListStatus answer,
   ) async {
+    if (_underWay[accountId] == check) _underWay.remove(accountId);
     final pin = await store.loadDeviceListPin(accountId);
     final state = pin != null
         ? (pin.conflict ? DeviceListState.conflict : DeviceListState.ok)
@@ -338,10 +359,13 @@ class DeviceListPins {
             ? DeviceListState.empty
             : DeviceListState.unavailable;
     _lastState[accountId] = state;
+    final fresh = state == DeviceListState.ok && _fresh.contains(accountId);
     return DeviceListStatus(
       state,
       pin,
-      fresh: state == DeviceListState.ok && _fresh.contains(accountId),
+      fresh: fresh,
+      again: !fresh &&
+          (_checks[accountId] != check || answer.state == DeviceListState.ok),
     );
   }
 
