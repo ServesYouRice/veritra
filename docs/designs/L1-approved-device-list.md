@@ -625,6 +625,12 @@ next device refresh, and a change a person asked for ends with an error. The
 sign-in, the repair and a person's change share one read of the list when they
 ask at the same time.
 
+A change a person asked for makes a read that gave no answer once more before
+it shows an error. While it is under way only the account's own reads ask the
+server for this list. Anything else that wants it takes the answer of the read
+under way, or what is stored; a `device_list_alert` is kept and judged at once,
+and the list is read for it when the change is over.
+
 **What the server takes.** `POST /account/device-list/history` with up to 64
 consecutive versions. It cannot tell an old version from one signed just now,
 so it takes nothing here that another route asks more for:

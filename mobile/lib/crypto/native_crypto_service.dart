@@ -1466,18 +1466,43 @@ class NativeCryptoService
         ].join('\n');
         await localStore.saveSetting(alertHeadSetting(accountId), value);
       }
-      final pins = _deviceListPins;
-      if (pins != null) {
-        pins.invalidate(accountId);
-        await pins
-            .refresh(accountId, force: true)
-            .timeout(deviceListJudgeTimeout);
-      }
-      final change = await _judgeGroup(conversationId);
-      await _saveApprovalLeaves(change);
+      await _readAlertedList(conversationId, accountId);
     } on Object {
       // Best effort: the stored heads still apply at the next judgment.
     }
+  }
+
+  /// Reads the list of [accountId] past the rate limit and judges the group
+  /// again. While a person changes that list the read waits until they are
+  /// done, and the group is judged by what is known now. This runs inside
+  /// [_serial], which the change needs as well, so it never waits here.
+  Future<void> _readAlertedList(
+    String conversationId,
+    String accountId,
+  ) async {
+    final pins = _deviceListPins;
+    final change = pins?.changeOf(accountId);
+    if (change != null) {
+      final (account, device) = (_accountId, _deviceId);
+      unawaited(
+        change
+            .then(
+              (_) => _serial(() async {
+                // Not for another session.
+                if (_accountId != account || _deviceId != device) return;
+                await _readAlertedList(conversationId, accountId);
+              }),
+            )
+            // Best effort, as in [_applyDeviceListAlert].
+            .catchError((Object _) {}),
+      );
+    } else if (pins != null) {
+      pins.invalidate(accountId);
+      await pins
+          .refresh(accountId, force: true)
+          .timeout(deviceListJudgeTimeout);
+    }
+    await _saveApprovalLeaves(await _judgeGroup(conversationId));
   }
 
   /// L2-5 send: the alerts this device owes, one per conversation and own

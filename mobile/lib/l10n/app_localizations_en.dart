@@ -2961,6 +2961,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'Your devices can\'t be changed right now. This server has an older list of them, usually after a server restore. Check your connection and try again later. If a device is lost, change your password and remove the passkeys it could use. That signs out your other devices, and the lost one can\'t sign in again.';
 
   @override
+  String get errorOwnDeviceListUnsettled =>
+      'Your list of devices was just being checked. Try again.';
+
+  @override
   String get errorDeviceListConflict =>
       'Your account\'s approved-device list changed in a way that can\'t be verified. Compare safety numbers with a contact before changing devices.';
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -232,7 +233,36 @@ class DeviceListPins {
   /// The newest check of each account that is still under way. While there is
   /// one, [_unsettled] starts no other: a slow server would never be waited
   /// for.
-  final Map<String, int> _underWay = <String, int>{};
+  final Map<String, ({int check, Future<DeviceListStatus> answer})> _underWay =
+      <String, ({int check, Future<DeviceListStatus> answer})>{};
+
+  /// Accounts whose list a person is changing, with what completes when the
+  /// change is over ([duringChange]).
+  final Map<String, Completer<void>> _changing = <String, Completer<void>>{};
+
+  /// Runs [change], a change of [accountId]'s list a person asked for. Until
+  /// it ends only its own reads ([refresh] with `own`) start a check: any
+  /// other caller takes the answer of the one under way, or what is stored,
+  /// so nothing else can overtake the read the change is waiting for.
+  Future<T> duringChange<T>(
+    String accountId,
+    Future<T> Function() change,
+  ) async {
+    while (_changing.containsKey(accountId)) {
+      await changeOf(accountId);
+    }
+    final mine = _changing[accountId] = Completer<void>();
+    try {
+      return await change();
+    } finally {
+      _changing.remove(accountId);
+      mine.complete();
+    }
+  }
+
+  /// Completes when no person's change of [accountId]'s list is under way;
+  /// null when there is none now.
+  Future<void>? changeOf(String accountId) => _changing[accountId]?.future;
 
   /// Accounts whose newest check got the server's 404 for a pinned list.
   final Set<String> _notShown = <String>{};
@@ -275,9 +305,12 @@ class DeviceListPins {
   /// Refreshes [accountId]'s pin from the server, at most once per
   /// [minRefresh] unless [force]. Never throws for anything the server
   /// sends: an answer that does not verify is [DeviceListState.unavailable].
+  /// [own]: a read of this account's own list, which a person's change may
+  /// be waiting for ([duringChange]).
   Future<DeviceListStatus> refresh(
     String accountId, {
     bool force = false,
+    bool own = false,
   }) async {
     final pin = await store.loadDeviceListPin(accountId);
     if (pin != null && pin.conflict) {
@@ -286,6 +319,12 @@ class DeviceListPins {
     // A bot its owner retired: final, so there is nothing more to ask.
     if (pin != null && pin.retired) {
       return DeviceListStatus(DeviceListState.ok, pin, fresh: true);
+    }
+    if (!own && _changing.containsKey(accountId)) {
+      final running = _underWay[accountId];
+      return running != null && running.check == _checks[accountId]
+          ? running.answer
+          : _stored(accountId);
     }
     final now = _clock();
     final last = _lastFetch[accountId];
@@ -304,8 +343,17 @@ class DeviceListPins {
     }
     _lastFetch[accountId] = now;
     final check = _nextCheck(accountId);
-    _underWay[accountId] = check;
     _fresh.remove(accountId);
+    final answer = _check(accountId, pin, check);
+    _underWay[accountId] = (check: check, answer: answer);
+    return answer;
+  }
+
+  Future<DeviceListStatus> _check(
+    String accountId,
+    DeviceListPin? pin,
+    int check,
+  ) async {
     DeviceListStatus answer;
     try {
       answer = pin == null
@@ -351,7 +399,7 @@ class DeviceListPins {
     int check,
     DeviceListStatus answer,
   ) async {
-    if (_underWay[accountId] == check) _underWay.remove(accountId);
+    if (_underWay[accountId]?.check == check) _underWay.remove(accountId);
     final pin = await store.loadDeviceListPin(accountId);
     final state = pin != null
         ? (pin.conflict ? DeviceListState.conflict : DeviceListState.ok)
