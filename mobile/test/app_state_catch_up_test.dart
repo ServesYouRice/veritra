@@ -525,6 +525,78 @@ void main() {
       harness.dispose();
     });
 
+    test('a commit withheld below a message read since is still applied',
+        () async {
+      // Out of the chat, this device was not sent 5. It was back for 6, a
+      // message it could not read, and then met a commit that builds on 5.
+      final api = _ScriptedApi()
+        ..conversationRoute = true
+        ..withheld.add(5)
+        ..events = <SyncEvent>[
+          _mlsEvent(4, 'mls_join'),
+          _mlsEvent(5, 'mls_other_added'),
+          _envelopeEvent(6, 'msg_unread'),
+          _mlsEvent(7, 'mls_removal'),
+        ];
+      final store = MemoryLocalStore();
+      final harness = await _Harness.start(
+        api,
+        store: store,
+        configure: (state) => (state.cryptoService as _FakeMlsCrypto)
+            .needs['mls_removal'] = 'mls_other_added',
+      );
+      await harness.waitFor(
+        () => store.hasProcessedMlsMessage('mls:7:mls_removal'),
+      );
+      await harness.waitFor(
+        () => !harness.state.conversationSyncPaused('conv_1'),
+      );
+      expect(harness.crypto.order, [
+        'mls_join',
+        'msg_unread',
+        'mls_other_added',
+        'mls_removal',
+      ]);
+      harness.dispose();
+    });
+
+    test('the replay goes on after the pruned event the server names',
+        () async {
+      // The last message (5) and its read notice (6) are gone; the withheld
+      // removal (7) is not, and must not be jumped over.
+      final api = _ScriptedApi()
+        ..conversationRoute = true
+        ..namesPruned = true
+        ..prunedLater.addAll([5, 6])
+        ..withheld.addAll([6, 7])
+        ..events = <SyncEvent>[
+          _mlsEvent(4, 'mls_join'),
+          _envelopeEvent(5, 'msg_gone'),
+          _mlsEvent(7, 'mls_removal'),
+          _mlsEvent(8, 'mls_again'),
+        ];
+      final store = MemoryLocalStore();
+      final harness = await _Harness.start(
+        api,
+        store: store,
+        configure: (state) => (state.cryptoService as _FakeMlsCrypto)
+            .needs['mls_again'] = 'mls_removal',
+      );
+      await harness.waitFor(
+        () => store.hasProcessedMlsMessage('mls:8:mls_again'),
+      );
+      await harness.waitFor(
+        () => !harness.state.conversationSyncPaused('conv_1'),
+      );
+      expect(harness.crypto.order, [
+        'mls_join',
+        'msg_gone',
+        'mls_removal',
+        'mls_again',
+      ]);
+      harness.dispose();
+    });
+
     test('a pruned event below the failure leaves the retry on offer',
         () async {
       // A withheld event was pruned too: the commit cannot apply, but the
@@ -1376,6 +1448,10 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
   /// conversation stream refuses a cursor below one.
   final Set<int> prunedLater = <int>{};
 
+  /// Whether that refusal names the last pruned event; an older server's
+  /// does not.
+  bool namesPruned = false;
+
   /// When set, a replay is answered with this status.
   int? failReplaysWith;
   int replaysFailed = 0;
@@ -1409,7 +1485,12 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
       throw ApiException(failure, '{"error":"internal"}');
     }
     if (prunedLater.any((id) => id > after)) {
-      throw ApiException(409, '{"error":"conversation_recovery_required"}');
+      final named =
+          namesPruned ? ',"pruned_through":${prunedLater.reduce(max)}' : '';
+      throw ApiException(
+        409,
+        '{"error":"conversation_recovery_required"$named}',
+      );
     }
     final cap = min(limit, conversationPageCap ?? limit);
     final budget = conversationScanBudget;

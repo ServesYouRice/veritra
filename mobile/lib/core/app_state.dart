@@ -8523,13 +8523,13 @@ class AppState extends ChangeNotifier
     try {
       // Commits this device was not sent while its account was out of the
       // conversation lie below the cursor; the server serves them once the
-      // account is back. The replay starts after the last event applied
+      // account is back. The replay starts after the last MLS event applied
       // here, so they are applied first. Each is still checked by the group
-      // itself. An event that was applied may be pruned by now, so the start
-      // is never below one.
+      // itself. A message above it proves nothing: one that could not be
+      // read for want of such a commit is marked as processed too.
       final applied = failure.kind == SyncFailureKind.mlsState &&
               served.type == 'mls.message.created'
-          ? await localStore.lastAppliedCryptoEvent(conversationId)
+          ? await localStore.lastAppliedMlsEvent(conversationId)
           : 0;
       pause = await localStore.pauseConversation(
         resumeAfter: applied > 0 ? applied : null,
@@ -8781,9 +8781,14 @@ class AppState extends ChangeNotifier
           if (err.statusCode == 409 &&
               err.serverCode == 'conversation_recovery_required') {
             // Something below the event that failed is no longer kept. The
-            // event itself may be, and it is what the pause is about.
-            if (after < pause!.failedEventId - 1) {
-              after = pause.failedEventId - 1;
+            // event itself may be, and it is what the pause is about. The
+            // server names the last pruned event; for one that does not,
+            // the last event processed here is tried before the failed one.
+            final last = pause!.failedEventId - 1;
+            final next = err.intField('pruned_through') ??
+                await localStore.lastAppliedCryptoEvent(conversationId);
+            if (after < last) {
+              after = next > after && next < last ? next : last;
               pause = await _recordPauseAgain(pause, resumeAfter: after);
               continue;
             }

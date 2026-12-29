@@ -39,4 +39,11 @@ After the second review:
 | A device let back in looks for changes that are still open in the chat | `app_state_session_test.dart` "a Welcome has the changes still open...", the same live test | both fail |
 | The revocation fallback stays closed to devices that cannot commit; a list is read after a background pass | `mls_departed_leaf_test.go`, `l1_app_state_lists_test.dart` | both fail |
 
+After the third review (2026-12-29):
+
+| Change | Test | Without the change |
+|---|---|---|
+| The replay starts after the last MLS event, not after a later message | `app_state_catch_up_test.dart` "a commit withheld below a message read since..." | fails |
+| After pruning, the server names where its stream goes on and the app starts there | `app_state_catch_up_test.dart` "the replay goes on after the pruned event...", `scoped_sync_handlers_test.go` `TestScopedSyncConversationExpiryIsScoped` | the app test fails; the server test asks for the new field |
+
 - Not run: phones, Windows and macOS.

@@ -700,7 +700,7 @@
   "chatRemovalHoldNotice": "Vaša poruka čeka da se završi ažuriranje šifrovanja posle uklanjanja člana, a zatim se šalje.",
   "chatNoPeerReadOnly": "Niko drugi u ovom razgovoru ne može ponovo da doda ovaj uređaj, pa je istorija ovde samo za čitanje. Započnite novi razgovor da biste slali poruke.",
   "chatWaitingForReadd": "Ponovo ste dodati u ovaj razgovor, ali ovaj uređaj još nije u njegovoj grupi za šifrovanje. Ne može ovde da čita ni da šalje nove poruke dok ga ne doda aplikacija drugog člana. To se dešava samo od sebe čim neko od njih bude na mreži.",
-  "chatWaitingForReaddHeld": "Vaša poruka čeka dotle, a zatim se šalje, ako aplikacija ostane pokrenuta. U suprotnom ostaje u polju za unos.",
+  "chatWaitingForReaddHeld": "Vaša poruka čeka dotle, a zatim se šalje, ako aplikacija ostane pokrenuta; u suprotnom ostaje u polju za unos. Dobiće je svi koji tada budu u razgovoru, a članovi se dotle mogu promeniti.",
   "chatNoPeerCheckFailed": "Članovi ovog razgovora trenutno ne mogu da se provere. Pokušajte ponovo za trenutak.",
   "chatAttachment": "Prilog",
   "chatAttachmentOne": "Prilog: {name}",

@@ -2645,7 +2645,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get chatWaitingForReaddHeld =>
-      'Ваша порука чека дотле, а затим се шаље, ако апликација остане покренута. У супротном остаје у пољу за унос.';
+      'Ваша порука чека дотле, а затим се шаље, ако апликација остане покренута; у супротном остаје у пољу за унос. Добиће је сви који тада буду у разговору, а чланови се дотле могу променити.';
 
   @override
   String get chatNoPeerCheckFailed =>
@@ -8627,7 +8627,7 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get chatWaitingForReaddHeld =>
-      'Vaša poruka čeka dotle, a zatim se šalje, ako aplikacija ostane pokrenuta. U suprotnom ostaje u polju za unos.';
+      'Vaša poruka čeka dotle, a zatim se šalje, ako aplikacija ostane pokrenuta; u suprotnom ostaje u polju za unos. Dobiće je svi koji tada budu u razgovoru, a članovi se dotle mogu promeniti.';
 
   @override
   String get chatNoPeerCheckFailed =>

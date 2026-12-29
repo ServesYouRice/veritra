@@ -36,6 +36,11 @@ type SyncPage struct {
 	Events         []domain.SyncEvent
 	ScannedThrough int64
 	Truncated      bool
+	// PrunedThrough comes with ErrSyncCursorExpired on a conversation
+	// stream: the last pruned event the cursor had not reached. The stream
+	// is served again from there. 0 when it is not known (a cursor from
+	// before the prune marks).
+	PrunedThrough int64
 }
 
 // scopedSyncScanBudget caps the candidate rows one conversation request
@@ -62,7 +67,7 @@ func (s *Store) ListAccountSyncPage(ctx context.Context, accountID, deviceID str
 		return SyncPage{}, err
 	}
 	if afterID > 0 {
-		expired, err := s.scopedSyncCursorExpired(ctx, accountID, deviceID, "", afterID)
+		expired, _, err := s.scopedSyncCursorExpired(ctx, accountID, deviceID, "", afterID)
 		if err != nil {
 			return SyncPage{}, err
 		}
@@ -157,12 +162,12 @@ func (s *Store) ListConversationSyncPageWith(ctx context.Context, accountID, dev
 	}
 	rows.Close()
 	if afterID > 0 {
-		expired, err := s.scopedSyncCursorExpired(ctx, accountID, deviceID, conversationID, afterID)
+		expired, prunedThrough, err := s.scopedSyncCursorExpired(ctx, accountID, deviceID, conversationID, afterID)
 		if err != nil {
 			return SyncPage{}, err
 		}
 		if expired {
-			return SyncPage{}, ErrSyncCursorExpired
+			return SyncPage{PrunedThrough: prunedThrough}, ErrSyncCursorExpired
 		}
 	}
 	if err := s.attachSyncBodies(ctx, s.db, events); err != nil {
@@ -191,22 +196,23 @@ func scanSyncEventRows(rows *sql.Rows) ([]domain.SyncEvent, error) {
 // do not say which conversation a pruned Welcome belonged to (conservative:
 // it can pause a conversation, never skip a gap). A cursor below the legacy
 // watermark, from before the marks existed, uses the legacy global test.
-func (s *Store) scopedSyncCursorExpired(ctx context.Context, accountID, deviceID, conversationID string, afterID int64) (bool, error) {
+// The second result is the highest mark that made it expired, or 0.
+func (s *Store) scopedSyncCursorExpired(ctx context.Context, accountID, deviceID, conversationID string, afterID int64) (bool, int64, error) {
 	var legacyThrough, prunedThrough int64
 	err := s.db.QueryRowContext(ctx, `SELECT legacy_through, pruned_through FROM sync_prune_state WHERE id = 1`).Scan(&legacyThrough, &prunedThrough)
 	known := err == nil
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, err
+		return false, 0, err
 	}
 	if known && afterID >= prunedThrough {
-		return false, nil
+		return false, 0, nil
 	}
-	var expired bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
-		  SELECT 1 FROM sync_prune_account_marks
+	var marked int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(pruned_through), 0) FROM (
+		  SELECT pruned_through FROM sync_prune_account_marks
 		  WHERE account_id = ?1 AND device_id IN ('', ?3) AND pruned_through > ?2
-		) OR EXISTS (
-		  SELECT 1 FROM sync_prune_conversation_marks k
+		  UNION ALL
+		  SELECT k.pruned_through FROM sync_prune_conversation_marks k
 		  WHERE ?4 <> '' AND k.conversation_id = ?4 AND k.pruned_through > ?2
 		    AND (k.roster_filtered = 0
 		      OR NOT EXISTS (SELECT 1 FROM conversation_mls_groups jg WHERE jg.conversation_id = k.conversation_id)
@@ -216,11 +222,11 @@ func (s *Store) scopedSyncCursorExpired(ctx context.Context, accountID, deviceID
 		          AND (jd.removed_after_event_id IS NULL
 		            OR (jd.removed_after_event_id > ?2 AND jd.removed_after_event_id > jd.joined_after_event_id)))
 		      OR `+mlsPastWindowExpired("?2", "?3")+`)
-		)`, accountID, afterID, deviceID, conversationID).Scan(&expired); err != nil {
-		return false, err
+		)`, accountID, afterID, deviceID, conversationID).Scan(&marked); err != nil {
+		return false, 0, err
 	}
-	if expired || (known && afterID >= legacyThrough) {
-		return expired, nil
+	if marked > 0 || (known && afterID >= legacyThrough) {
+		return marked > 0, marked, nil
 	}
 	// A cursor that names a row of this scope is not behind a pruned
 	// prefix, whether or not the device may see that row: this is how the
@@ -238,13 +244,14 @@ func (s *Store) scopedSyncCursorExpired(ctx context.Context, accountID, deviceID
 			afterID, accountID, conversationID, deviceID).Scan(&inScope)
 	}
 	if err != nil {
-		return false, err
+		return false, 0, err
 	}
 	if inScope {
-		return false, nil
+		return false, 0, nil
 	}
+	var expired bool
 	if err := s.db.QueryRowContext(ctx, legacySyncCursorExpiredQuery, accountID, afterID).Scan(&expired); err != nil {
-		return false, err
+		return false, 0, err
 	}
-	return expired, nil
+	return expired, 0, nil
 }

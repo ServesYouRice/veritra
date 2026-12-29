@@ -2628,7 +2628,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get chatWaitingForReaddHeld =>
-      'Your message waits until then and is sent after that, as long as the app keeps running. Otherwise it stays in the text field.';
+      'Your message waits until then and is sent after that, as long as the app keeps running; otherwise it stays in the text field. It goes to everyone who is in the chat at that time, and members may have changed by then.';
 
   @override
   String get chatNoPeerCheckFailed =>

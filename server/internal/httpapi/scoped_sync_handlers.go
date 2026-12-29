@@ -77,6 +77,11 @@ func (a *API) writeScopedSync(w http.ResponseWriter, r *http.Request, principal 
 		body["error"] = "device_recovery_required"
 		if scope == syncScopeConversation {
 			body["error"] = "conversation_recovery_required"
+			// Where this stream is served again: nothing up to here is kept.
+			// An older app does not read it.
+			if page.PrunedThrough > 0 {
+				body["pruned_through"] = page.PrunedThrough
+			}
 		}
 		writeJSON(w, http.StatusConflict, body)
 		return

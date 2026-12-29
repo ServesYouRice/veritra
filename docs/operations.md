@@ -1355,7 +1355,8 @@ them off; they then answer 404 and the app falls back to stopping the device
 when one conversation fails. The app reads the conversation route only to
 pause one failing conversation (C1-P1). When a conversation stream falls
 behind retention it answers 409 `conversation_recovery_required` and only that
-conversation pauses. The routes are read-only, member-checked, and expose
+conversation pauses; `pruned_through` in that answer is the last pruned event
+the cursor had not reached, from where the stream is served again. The routes are read-only, member-checked, and expose
 nothing the legacy stream does not.
 
 **Community shared-group layout (C0, on by default).**

@@ -332,10 +332,11 @@ conversation, so the cursor of a connected device passes the removal commit
 before the account is back. The new Welcome then meets the old, active group
 and is refused, as above, and the conversation pauses (C1 P1). The app does
 not drop the group on the Welcome's word. It starts the replay of that pause
-after the last event with ciphertext it applied there, and reads the
-conversation's own stream (`GET /conversations/{id}/sync-events`), which now
-serves the rest of the old window. The old group applies those commits, the removal last, and
-only that ends it; then the Welcome joins and the later events follow. Events
+after the last MLS event it applied there, and reads the conversation's own
+stream (`GET /conversations/{id}/sync-events`), which now serves the rest of
+the old window. A message processed later proves nothing: one that cannot be
+read for want of a withheld commit is marked as processed too. The old group
+applies those commits, the removal last, and only that ends it; then the Welcome joins and the later events follow. Events
 already applied are skipped by their markers. This happens once by itself; if
 it fails again the pause stays and the user chooses. An error the server gives
 for one conversation's stream is counted as that one attempt, one that says
@@ -344,7 +345,10 @@ other conversations from syncing. Neither the server nor a
 member gains by it: each replayed commit is authenticated by the group and
 must fit its epoch, so a false, repeated, missing or reordered one leaves the
 group as it was. If retention pruned something below the event that failed,
-the replay starts at that event instead. If the removal commit was among what
+the server's 409 names the last pruned event (`pruned_through`) and the replay
+goes on after it. An older server does not name it: the app then tries after
+the last event it processed, and then the failed event itself, which can pass
+over a commit the server still has. If the removal commit was among what
 was pruned, the event cannot apply: the pause stays, with Retry and Leave.
 
 **Added back before the removal was committed.** A leaf whose account left is
