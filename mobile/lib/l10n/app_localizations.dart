@@ -4797,6 +4797,12 @@ abstract class AppLocalizations {
   /// **'Your devices can\'t be changed right now. This server has an older list of them, usually after a server restore. Check your connection and try again later. If a device is lost, change your password and remove the passkeys it could use. That signs out your other devices, and the lost one can\'t sign in again.'**
   String get errorOwnDeviceListBehind;
 
+  /// No description provided for @errorOwnDeviceListUnsettled.
+  ///
+  /// In en, this message translates to:
+  /// **'Your list of devices was just being checked. Try again.'**
+  String get errorOwnDeviceListUnsettled;
+
   /// No description provided for @errorDeviceListConflict.
   ///
   /// In en, this message translates to:
