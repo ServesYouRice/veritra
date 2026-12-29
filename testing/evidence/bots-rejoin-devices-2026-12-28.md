@@ -73,5 +73,7 @@ Removing a device, made more reliable after that (2026-12-29), all in
 | A removal goes through while list alerts arrive; the read for an alert follows the removal | "and with alerts one after the other" (five speeds), "the read for an alert waits..." | four of five fail, three of five with only the second read; the other fails too |
 | The same with one alert, at each of eight stages and at each time the pin is read | "a removal goes through while a list alert arrives", "and whichever step it lands on" | pass as well: they guard the new waiting |
 | A read that was only overtaken asks to try again | "a read overtaken each time asks to try again" | fails |
+| Messages that arrive while a removal waits for the list are kept and do not wait for it (2 and 12 seconds) | "messages are kept while a removal waits..." | both fail; at 12 seconds a message is missing |
+| A removal signs nothing once the app is signed out or on another account | "a removal signs nothing once..." | both fail |
 
 - Not run: phones, Windows and macOS.

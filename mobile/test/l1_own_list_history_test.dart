@@ -580,13 +580,13 @@ void main() {
     expect(server.devicesById[_tablet]!.revoked, isFalse);
   }, skip: skip);
 
-  /// A chat of both devices, and [count] alerts the tablet sent to it.
-  Future<List<Future<void> Function()>> alerts(
+  /// A chat of both devices, and what the tablet sent to it, each to be
+  /// received when it is called.
+  Future<List<Future<void> Function()>> fromTablet(
     _App phone,
     _App tablet,
-    int count, {
-    required int head,
-  }) async {
+    List<(AppPayloadType, Map<String, Object?>)> payloads,
+  ) async {
     await tablet.crypto.initializeConversation('conv_1', [
       DeviceKeyPackage(
         id: 'kp_phone',
@@ -617,20 +617,12 @@ void main() {
         recipientDeviceId: _phone,
       ),
     );
-    final list = [
-      for (final byte in (await phone.pin())!.listId)
-        byte.toRadixString(16).padLeft(2, '0'),
-    ].join();
     final out = <Future<void> Function()>[];
-    for (var i = 0; i < count; i++) {
+    for (final (i, (type, body)) in payloads.indexed) {
       final sent = await tablet.crypto.encryptPayload(
         'conv_1',
-        AppPayloadType.deviceListAlert,
-        <String, Object?>{
-          'account_id': _account,
-          'head_version': head,
-          'list_id': list,
-        },
+        type,
+        body,
       );
       await tablet.store.removePendingEnvelope(sent.idempotencyKey);
       out.add(
@@ -651,6 +643,115 @@ void main() {
       );
     }
     return out;
+  }
+
+  Future<(AppPayloadType, Map<String, Object?>)> alertOf(
+    _App phone,
+    int head,
+  ) async =>
+      (
+        AppPayloadType.deviceListAlert,
+        <String, Object?>{
+          'account_id': _account,
+          'head_version': head,
+          'list_id': [
+            for (final byte in (await phone.pin())!.listId)
+              byte.toRadixString(16).padLeft(2, '0'),
+          ].join(),
+        },
+      );
+
+  /// [count] alerts of the tablet.
+  Future<List<Future<void> Function()>> alerts(
+    _App phone,
+    _App tablet,
+    int count, {
+    required int head,
+  }) async =>
+      fromTablet(
+        phone,
+        tablet,
+        List.filled(count, await alertOf(phone, head)),
+      );
+
+  // Longer than one judgment waits for the server (10 seconds), and shorter.
+  for (final seconds in [2, 12]) {
+    test(
+        'messages are kept while a removal waits for the list '
+        '($seconds s)', () async {
+      final (:phone, :tablet) = await twoDevices();
+      await phone.sees(2);
+      await tablet.sees(2);
+      final sent = await fromTablet(phone, tablet, [
+        (AppPayloadType.text, {'text': 'one'}),
+        await alertOf(phone, 2),
+        (AppPayloadType.text, {'text': 'two'}),
+      ]);
+      await phone.settled();
+      server
+        ..recentAuth = true
+        ..listDelay = Duration(seconds: seconds);
+      final starts = server.listStarts;
+      final removal = phone.state.revokeDevice(_tablet);
+      await _until(() => server.listStarts > starts);
+      final reads = server.listReads;
+      for (final receive in sent) {
+        await receive();
+      }
+      final after = server.listReads;
+      server.listDelay = Duration.zero;
+      await removal;
+      expect(phone.state.error, isNull);
+      expect(server.devicesById[_tablet]!.revoked, isTrue);
+      expect(
+        [
+          for (final row in await phone.store.loadMessages('conv_1'))
+            if (row.body != null) row.body,
+        ],
+        ['one', 'two'],
+      );
+      expect(
+        (await phone.store.loadMessages('conv_1'))
+            .where((row) => row.key.startsWith('unapproved:')),
+        isEmpty,
+      );
+      final kept = await phone.store
+          .loadSetting(NativeCryptoService.alertHeadSetting(_account));
+      expect(kept, isNotNull, reason: 'the alert counted');
+      expect(after, reads, reason: 'none waited for the read');
+      await phone.settled();
+    }, skip: skip, timeout: const Timeout(Duration(minutes: 1)));
+  }
+
+  for (final (name, next) in <(String, Session?)>[
+    ('signed out', null),
+    (
+      'on another account',
+      const Session(
+        baseUrl: _origin,
+        token: 'tok_other',
+        accountId: 'acct_other',
+        deviceId: 'dev_other',
+        deviceSecret: 'secret',
+      ),
+    ),
+  ]) {
+    test('a removal signs nothing once the app is $name', () async {
+      final (:phone, tablet: _) = await twoDevices();
+      await phone.sees(2);
+      final signed = phone.crypto.signed;
+      server
+        ..recentAuth = true
+        ..listDelay = const Duration(milliseconds: 100);
+      final starts = server.listStarts;
+      final removal = phone.state.revokeDevice(_tablet);
+      await _until(() => server.listStarts > starts);
+      phone.state.session = next;
+      await removal;
+      expect(phone.crypto.signed, signed);
+      expect(server.chain, hasLength(2));
+      expect(server.devicesById[_tablet]!.revoked, isFalse);
+    }, skip: skip);
   }
 
   // The list the alert names is the pinned one, or one not seen yet.

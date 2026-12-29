@@ -242,8 +242,8 @@ class DeviceListPins {
 
   /// Runs [change], a change of [accountId]'s list a person asked for. Until
   /// it ends only its own reads ([refresh] with `own`) start a check: any
-  /// other caller takes the answer of the one under way, or what is stored,
-  /// so nothing else can overtake the read the change is waiting for.
+  /// other caller takes what is stored, or, when it forces a check or no pin
+  /// is stored, the answer of the one under way. So nothing else can overtake the read the change is waiting for.
   Future<T> duringChange<T>(
     String accountId,
     Future<T> Function() change,
@@ -321,8 +321,12 @@ class DeviceListPins {
       return DeviceListStatus(DeviceListState.ok, pin, fresh: true);
     }
     if (!own && _changing.containsKey(accountId)) {
+      // Only a caller that would have started a check waits for this one: a
+      // message is judged by the stored pin, however slow the read is.
       final running = _underWay[accountId];
-      return running != null && running.check == _checks[accountId]
+      return (force || pin == null) &&
+              running != null &&
+              running.check == _checks[accountId]
           ? running.answer
           : _stored(accountId);
     }

@@ -599,6 +599,11 @@ extension AppStateDeviceList on AppState {
           failed ? l10n.errorUnreachable : l10n.errorOwnDeviceListUnsettled,
         );
       }
+      if (body != null && !identical(session, current)) {
+        // Signed out, switched, or a new token while the server answered:
+        // this engine may be another device's by now.
+        throw UserFacingException(l10n.errorOwnDeviceListUnsettled);
+      }
       final statement = body == null ? null : await crypto.signDeviceList(body);
       try {
         await send(statement);
