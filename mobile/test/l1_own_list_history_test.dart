@@ -9,11 +9,14 @@ import 'package:private_messenger/core/api_client.dart';
 import 'package:private_messenger/core/app_state.dart';
 import 'package:private_messenger/core/device_lists.dart';
 import 'package:private_messenger/core/models.dart';
+import 'package:private_messenger/core/passkeys.dart';
+import 'package:private_messenger/crypto/mls_commit_bundle.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:private_messenger/crypto/native_crypto_service.dart';
 import 'package:private_messenger/storage/local_store.dart';
 import 'package:private_messenger/sync/sync_service.dart';
 
+import 'b7_passkey_fakes.dart' show FakePasskeys;
 import 'native_test_env.dart';
 
 /// A server restored from an older backup holds an older list of this
@@ -44,6 +47,8 @@ void main() {
       cryptoService: crypto,
       localStore: crypto.localStore,
       syncServiceFactory: (_, __) => _QuietSync(),
+      passkeyClient: FakePasskeys(),
+      passkeyPlatform: PasskeyPlatform.windows,
     )
       ..api = server
       ..session = session
@@ -234,6 +239,24 @@ void main() {
     expect(server.chain, signed);
   }, skip: skip);
 
+  /// Signed in and just answered at version 3, a removal, which is lost.
+  Future<(_App, List<Uint8List>)> removalLost() async {
+    final (:phone, :tablet) = await twoDevices();
+    await phone.sees(2);
+    await publish(phone, DeviceListChange.remove, [phone]);
+    server.devicesById[_tablet]!.revoked = true;
+    await phone.sees(3);
+    await phone.state.refreshDevices();
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await phone.state.backgroundWorkIdle;
+    expect(phone.pins.isFresh(_account), isTrue);
+    final signed = List.of(server.chain);
+    server
+      ..restoreTo(2)
+      ..devicesById[_tablet]!.revoked = false;
+    return (phone, signed);
+  }
+
   for (final (name, act) in <(String, Future<void> Function(AppState))>[
     ('signing in', (state) => state.login(_origin, 'owner', 'password')),
     (
@@ -243,26 +266,128 @@ void main() {
   ]) {
     test('$name asks the server again, however recent its last answer',
         () async {
-      final (:phone, :tablet) = await twoDevices();
-      await phone.sees(2);
-      await publish(phone, DeviceListChange.remove, [phone]);
-      server.devicesById[_tablet]!.revoked = true;
-      await phone.sees(3);
-      final signed = List.of(server.chain);
-      // Read again just before the restore: that answer is still remembered.
-      await phone.state.refreshDevices();
-      await Future<void>.delayed(const Duration(milliseconds: 60));
-      await phone.state.backgroundWorkIdle;
-      expect(phone.pins.isFresh(_account), isTrue);
-
-      server
-        ..restoreTo(2)
-        ..devicesById[_tablet]!.revoked = false;
+      final (phone, signed) = await removalLost();
       await act(phone.state);
       expect(phone.state.error, isNull);
       await _until(() => server.chain.length == 3);
       expect(server.chain, signed);
       expect(server.devicesById[_tablet]!.revoked, isTrue);
+    }, skip: skip);
+  }
+
+  // An app that ever removed a device also looks for revoked ones still on
+  // the list, with a read of its own. A slow read is still under way when the
+  // other checks run.
+  for (final (listMs, otherMs) in [(0, 0), (200, 50)]) {
+    /// Version 5: the tablet removed too, or this phone's franking key.
+    Future<(_App, List<Uint8List>)> removedBefore({
+      required bool removal,
+    }) async {
+      final phone = await app(_phone);
+      final old = await app('dev_old');
+      final tablet = await app(_tablet);
+      await publish(phone, DeviceListChange.genesis, [phone]);
+      await publish(phone, DeviceListChange.add, [phone, old]);
+      await publish(phone, DeviceListChange.remove, [phone]);
+      await publish(phone, DeviceListChange.add, [phone, tablet]);
+      server.devicesById['dev_old']!.revoked = true;
+      await phone.sees(4);
+      if (removal) {
+        await publish(phone, DeviceListChange.remove, [phone]);
+        server.devicesById[_tablet]!.revoked = true;
+      } else {
+        await frank(phone, [phone, tablet]);
+      }
+      await phone.sees(5);
+      final signed = List.of(server.chain);
+      final devices = Map.of(server.devicesById);
+      server
+        ..restoreTo(4)
+        ..devicesById.addAll(devices)
+        ..devicesById[_tablet]!.revoked = false
+        ..listDelay = Duration(milliseconds: listMs)
+        ..otherDelay = Duration(milliseconds: otherMs);
+      return (phone, signed);
+    }
+
+    test(
+        'signing in sends what was lost with an earlier removal on the list '
+        '(list $listMs ms, others $otherMs ms)', () async {
+      final (phone, signed) = await removedBefore(removal: true);
+      await phone.state.login(_origin, 'owner', 'password');
+      expect(phone.state.error, isNull);
+      await _until(() => server.chain.length == 5);
+      expect(server.chain, signed);
+      expect(server.devicesById[_tablet]!.revoked, isTrue);
+      expect(server.published, 0);
+      await phone.state.backgroundWorkIdle;
+      expect(server.uploads, 1);
+    }, skip: skip);
+
+    test('so does signing in with a passkey (list $listMs ms)', () async {
+      // It gives no recent password, so a lost removal would wait for one.
+      final (phone, signed) = await removedBefore(removal: false);
+      await phone.state.signInWithPasskey(_origin);
+      expect(phone.state.error, isNull);
+      await _until(() => server.chain.length == 5);
+      expect(server.chain, signed);
+    }, skip: skip);
+
+    test('so does a device refresh (list $listMs ms)', () async {
+      final (phone, signed) = await removedBefore(removal: false);
+      await phone.state.refreshDevices();
+      await _until(() => server.chain.length == 5);
+      expect(server.chain, signed);
+      await phone.state.backgroundWorkIdle;
+      expect(server.uploads, 1);
+    }, skip: skip);
+  }
+
+  test('signing in sends again what was refused a moment before', () async {
+    final (phone, signed) = await removalLost();
+    phone.state.ownListRestoreInterval = const Duration(minutes: 1);
+    phone.pins.invalidate(_account);
+    await phone.state.refreshDevices();
+    await _until(() => server.uploads == 1);
+    await phone.state.backgroundWorkIdle;
+    expect(server.chain, hasLength(2), reason: 'it needs the password');
+    await phone.state.login(_origin, 'owner', 'password');
+    await _until(() => server.chain.length == 3);
+    expect(server.chain, signed);
+  }, skip: skip);
+
+  test('a sign-in whose device read fails still finds out', () async {
+    final (phone, signed) = await removalLost();
+    server.failDevices = 1;
+    await phone.state.login(_origin, 'owner', 'password');
+    await _until(() => server.chain.length == 3);
+    expect(server.failDevices, 0);
+    expect(server.chain, signed);
+  }, skip: skip);
+
+  for (final (name, next) in <(String, Session?)>[
+    ('signed out', null),
+    (
+      'on another account',
+      const Session(
+        baseUrl: _origin,
+        token: 'tok_other',
+        accountId: 'acct_other',
+        deviceId: 'dev_other',
+        deviceSecret: 'secret',
+      ),
+    ),
+  ]) {
+    test('nothing is sent once the app is $name', () async {
+      final (phone, _) = await removalLost();
+      server.listDelay = const Duration(milliseconds: 200);
+      final signIn = phone.state.login(_origin, 'owner', 'password');
+      await _until(() => server.listReads > 0);
+      await signIn;
+      phone.state.session = next;
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      expect(server.uploads, 0);
+      expect(server.chain, hasLength(2));
     }, skip: skip);
   }
 
@@ -597,7 +722,17 @@ class _Server extends ApiClient with LegacySyncPageFake {
 
   bool recentAuth = false;
   bool offline = false;
+
+  /// How long a read of the list, and the other reads of a sign-in, take.
+  Duration listDelay = Duration.zero;
+  Duration otherDelay = Duration.zero;
+
+  /// Slow reads of the list so far.
+  int listReads = 0;
   int? refuseHistory;
+
+  /// Reads of the devices the server answers with 503.
+  int failDevices = 0;
 
   /// Uploads the server answers with 503, having stored nothing.
   int failUploads = 0;
@@ -814,6 +949,8 @@ class _Server extends ApiClient with LegacySyncPageFake {
     String accountId, {
     required int after,
   }) async {
+    if (listDelay > Duration.zero) listReads++;
+    await Future<void>.delayed(listDelay);
     if (offline) throw const SocketException('down');
     if (accountId != _account) return null;
     return DeviceListPage(
@@ -827,25 +964,77 @@ class _Server extends ApiClient with LegacySyncPageFake {
   }
 
   @override
-  Future<List<Device>> devices(String token) async => <Device>[
-        for (final entry in devicesById.entries)
-          Device(
-            id: entry.key,
-            accountId: _account,
-            name: entry.key,
-            createdAt: DateTime.utc(2026),
-            revokedAt: entry.value.revoked ? DateTime.utc(2026, 2) : null,
-            signingKey: entry.value.key,
-          ),
-      ];
+  Future<List<Device>> devices(String token) async {
+    await Future<void>.delayed(otherDelay);
+    if (failDevices > 0) {
+      failDevices--;
+      throw ApiException(503, '');
+    }
+    return <Device>[
+      for (final entry in devicesById.entries)
+        Device(
+          id: entry.key,
+          accountId: _account,
+          name: entry.key,
+          createdAt: DateTime.utc(2026),
+          revokedAt: entry.value.revoked ? DateTime.utc(2026, 2) : null,
+          signingKey: entry.value.key,
+        ),
+    ];
+  }
 
   @override
-  Future<Map<String, Object?>> setupStatus() async =>
-      const <String, Object?>{'sealed_sender': false};
+  Future<Map<String, Object?>> setupStatus() async => const <String, Object?>{
+        'sealed_sender': false,
+        'passkeys': {'rp_id': 'localhost', 'android': true, 'apple': true},
+      };
 
   @override
-  Future<List<Conversation>> conversations(String token) async =>
-      const <Conversation>[];
+  Future<PasskeyCeremony> passkeyLoginOptions({
+    required String deviceId,
+    required String deviceSecret,
+  }) async =>
+      const PasskeyCeremony(id: 'cer', publicKey: {
+        'rpId': 'localhost',
+        'challenge': 'AAAA',
+        'userVerification': 'required',
+      });
+
+  @override
+  Future<Session> passkeyLogin({
+    required String ceremonyId,
+    required String deviceId,
+    required String deviceSecret,
+    required Map<String, Object?> credential,
+    String? fallbackUsername,
+  }) async =>
+      Session(
+        baseUrl: _origin,
+        token: 'tok_$deviceId',
+        accountId: _account,
+        deviceId: deviceId,
+        deviceSecret: deviceSecret,
+      );
+
+  // Answered, because a route that fails starts retries that look at the
+  // list again and hide a check that missed it.
+  @override
+  Future<List<MlsRevocation>> mlsRevocations(String token) async {
+    await Future<void>.delayed(otherDelay);
+    return const <MlsRevocation>[];
+  }
+
+  @override
+  Future<List<MlsPendingChange>> mlsPendingChanges(String token) async {
+    await Future<void>.delayed(otherDelay);
+    return const <MlsPendingChange>[];
+  }
+
+  @override
+  Future<List<Conversation>> conversations(String token) async {
+    await Future<void>.delayed(otherDelay);
+    return const <Conversation>[];
+  }
 
   @override
   Future<List<SyncEvent>> syncEvents(

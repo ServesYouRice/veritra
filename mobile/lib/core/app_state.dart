@@ -2662,7 +2662,7 @@ class AppState extends ChangeNotifier
       await _clearDeviceListAnchorJournal(signedIn);
       // The server may have ended the old session because it went back to a
       // backup: what it said about this account's list before is not reused,
-      // so the steps below find out and send what it lost.
+      // so the steps below find out.
       _deviceListPins?.invalidate(signedIn.accountId ?? '');
       session = signedIn;
       // The same device signing in again keeps its cursor: it was committed
@@ -2675,6 +2675,9 @@ class AppState extends ChangeNotifier
       await _finishSignIn(() async {
         await _refreshConversations(notify: true);
         await _refreshDevices();
+        // Send what it lost. Asked for by the person, with a read of its own:
+        // the checks the refresh started may still be waiting for theirs.
+        unawaited(_tendOwnDeviceList(asked: true));
         await _ensureKeyPackageSupply();
       });
     }

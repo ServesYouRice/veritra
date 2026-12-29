@@ -56,5 +56,8 @@ see a removed device, and now often sees it at once.
 | Change | Test | Without the change |
 |---|---|---|
 | Signing in, and typing the password, ask the server for the account's own list anew | `l1_own_list_history_test.dart` "signing in asks the server again...", "typing the password asks..." | both fail |
+| The same for an account that removed a device before, by password, by passkey and at a device refresh, with a slow server too | the same file, "signing in sends what was lost with an earlier removal...", "so does..." | four of six fail (all three with a slow list read, and the refresh without one) |
+| A send refused a moment before, or a failed read of the devices, does not hold a sign-in back; nothing is sent after a sign-out or for another account | the same file, "signing in sends again what was refused...", "a sign-in whose device read fails...", "nothing is sent once..." | the first fails; the second fails without the cache reset; the last two guard the new call |
+| A check that fails after an older list was seen is repeated within seconds | `device_list_freshness_test.dart` "a failed check does not hold back..." | fails |
 
 - Not run: phones, Windows and macOS.

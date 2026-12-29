@@ -215,6 +215,10 @@ class DeviceListPins {
   /// The server's newest version then, while [isBehind]; null otherwise.
   int? behindVersion(String accountId) => _behind[accountId];
 
+  /// Accounts found [isBehind], and not answered for since: a check that
+  /// failed settles nothing, so the next one waits only [minForcedRefresh].
+  final Set<String> _unsettled = <String>{};
+
   /// Accounts whose newest check got the server's 404 for a pinned list.
   final Set<String> _notShown = <String>{};
 
@@ -270,7 +274,8 @@ class DeviceListPins {
     }
     final now = _clock();
     final last = _lastFetch[accountId];
-    if (!force && last != null && now.difference(last) < minRefresh) {
+    final wait = _unsettled.contains(accountId) ? minForcedRefresh : minRefresh;
+    if (!force && last != null && now.difference(last) < wait) {
       return DeviceListStatus(
         pin == null
             ? (_lastState[accountId] ?? DeviceListState.unavailable)
@@ -294,6 +299,11 @@ class DeviceListPins {
       answer = const DeviceListStatus(DeviceListState.unavailable, null);
       if (_checks[accountId] == check) {
         _fresh.remove(accountId);
+        if (err is _DeviceListBehind || err is _DeviceListNotShown) {
+          _unsettled.remove(accountId);
+        } else if (_behind.containsKey(accountId)) {
+          _unsettled.add(accountId);
+        }
         err is _DeviceListBehind
             ? _behind[accountId] = err.headVersion
             : _behind.remove(accountId);
@@ -306,6 +316,7 @@ class DeviceListPins {
     if (_checks[accountId] == check) {
       answer.fresh ? _fresh.add(accountId) : _fresh.remove(accountId);
       _behind.remove(accountId);
+      _unsettled.remove(accountId);
       _notShown.remove(accountId);
     }
     return _afterCheck(accountId, answer);

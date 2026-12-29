@@ -605,7 +605,9 @@ is verified against the pin before it is kept.
 **When it sends.** At each foreground sync pass, device refresh and password
 entry, a device compares the server's head with its pin. It sends the
 versions after that head only when all of this holds. A sign-in and a password
-entry read the head anew; the other two may use an answer up to a minute old:
+entry read the head anew; the other two may use an answer up to a minute old.
+When a check found an older head and the next one fails, the one after that
+waits seconds, not a minute:
 
 - the server's head is older than the pin;
 - the first version sent follows the server's head by `prev_hash`, and every

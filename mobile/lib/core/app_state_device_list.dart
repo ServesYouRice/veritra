@@ -633,8 +633,13 @@ extension AppStateDeviceList on AppState {
     if (revoked.isEmpty) return;
     final head = await _ownPin(current);
     if (head == null) return;
-    // A server with an older list takes no version made on this one.
-    if (_deviceListPins?.isBehind(head.accountId) ?? false) return;
+    // A server with an older list takes no version made on this one; it gets
+    // back what it lost. A check that ran next to this one's read has not
+    // seen its answer.
+    if (_deviceListPins?.isBehind(head.accountId) ?? false) {
+      await _tendOwnDeviceList();
+      return;
+    }
     final listed = _listedPairs(head);
     final rest = [
       for (final pair in listed)

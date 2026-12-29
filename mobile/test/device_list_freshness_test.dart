@@ -188,6 +188,29 @@ void main() {
     expect(pins.isBehind(account), isFalse);
   });
 
+  test('a failed check does not hold back the next look at an older list',
+      () async {
+    server.chain = server.chain.sublist(0, 1);
+    await pins.refresh(account);
+    server.offline = true;
+    for (var i = 0; i < 2; i++) {
+      await pins.refresh(account, force: true);
+    }
+    server.offline = false;
+    // Not at once, but well before the minute is over.
+    final asked = server.fetches;
+    await pins.refresh(account);
+    expect(server.fetches, asked);
+    now = now.add(const Duration(seconds: 6));
+    await pins.refresh(account);
+    expect(pins.isBehind(account), isTrue);
+    // Answered: the one-minute limit holds again.
+    final settled = server.fetches;
+    now = now.add(const Duration(seconds: 6));
+    await pins.refresh(account);
+    expect(server.fetches, settled);
+  });
+
   test('a device removed while the list could not be read is never added',
       () async {
     server.offline = true;
