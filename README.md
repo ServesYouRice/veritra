@@ -5,15 +5,16 @@
 
 Veritra is an open-source, self-hostable, privacy-first messaging app. The first product shape is closer to WhatsApp or Signal than Discord: direct messages, private group chats, lightweight communities, optional channels, simple roles, and end-to-end encrypted message envelopes.
 
-This repository is an alpha with fail-closed boundaries around unfinished production features. See [`STATE.md`](STATE.md) for the current state and the open work, and [`docs/overview.md`](docs/overview.md) for an architecture walkthrough.
+This repository is an alpha. The apps work as local demos with real end-to-end encryption that nobody independent has reviewed yet, and release builds keep messaging switched off until that review. See [`STATE.md`](STATE.md) for the current state and the open work, and [`docs/overview.md`](docs/overview.md) for an architecture walkthrough.
 
 ## Current Status
 
 - License: AGPL-3.0-or-later.
 - Server: Go modular monolith, single binary target, SQLite-first.
-- Mobile: Flutter client for Android and iOS.
-- Crypto: server-side ciphertext-only model plus MLS/OpenMLS integration boundary. Production message crypto is not complete.
-- Hosting: single binary; Docker Compose with Caddy, systemd, and a single-node Kubernetes (k3s) base with backups to S3-compatible storage. See [`docs/operations.md`](docs/operations.md).
+- Apps: one Flutter client for Android, iOS, Windows, macOS and Linux. All five build in CI; only the Linux app has been run by hand.
+- Crypto: MLS through OpenMLS with one post-quantum suite (ML-KEM-1024 and ML-DSA-87), in a Rust core. The server holds ciphertext only. Built and tested, **not independently reviewed**, and off in release builds.
+- Client SDK: a first Rust slice (`sdk/`) and a one-way alert bot built on it. Unreviewed and unreleased.
+- Hosting: single binary; Docker Compose with Caddy, or systemd, with optional backups to S3-compatible storage. [`docs/operations.md`](docs/operations.md) also lists what a single-node Kubernetes (k3s) setup needs; no Kubernetes manifests live here.
 
 ## Roadmap
 
@@ -31,6 +32,9 @@ release builds stay fail-closed until it has.
 The roadmap and what is left are in [`STATE.md`](STATE.md#roadmap).
 
 ## Quickstart
+
+To try the apps, run the local demo: [`docs/demo.md`](docs/demo.md) starts a
+server on your own machine and connects the demo builds to it.
 
 Local Go, Flutter, and Rust toolchains are optional. The preferred path is Dockerized checks:
 
@@ -73,13 +77,13 @@ Then open:
 http://localhost:8080/setup
 ```
 
-The browser page is a setup notice only until production client crypto is wired. Owner setup must come from a client that can generate a real device key package. Remote first-owner setup also requires a high-entropy `PRIVATE_MESSENGER_SETUP_TOKEN`; generate one with `messenger-server generate-setup-token`. Tokenless setup is loopback-only.
+The browser page is a setup notice only. Owner setup must come from a client that can generate a real device key package. Remote first-owner setup also requires a high-entropy `PRIVATE_MESSENGER_SETUP_TOKEN`; generate one with `messenger-server generate-setup-token`. Tokenless setup is loopback-only.
 
-The mobile app starts with an empty server field and requires an HTTPS origin;
-`http://localhost:8080` is browser-only. For a public deployment, use the
+Release builds of the app start with an empty server field and require an HTTPS
+origin; only demo builds accept `http://localhost:8080`. For a public deployment, use the
 Compose+Caddy profile or another trusted TLS reverse proxy. For a LAN-only
 deployment, use Caddy's internal TLS and install its CA certificate on the
-device; the mobile app does not bypass certificate validation.
+device; the app does not bypass certificate validation.
 
 Default data lives under `./data` unless `PRIVATE_MESSENGER_DATA_DIR` is set.
 
@@ -98,10 +102,13 @@ Default data lives under `./data` unless `PRIVATE_MESSENGER_DATA_DIR` is set.
 
 ```text
 server/     Go server, migrations, setup notice
-mobile/     Flutter client for Android and iOS
-crypto/     Rust crypto boundary
-deploy/     Docker Compose, Caddy, systemd
-scripts/    Dockerized development commands
+mobile/     Flutter client for Android, iOS, Windows, macOS and Linux
+crypto/     Rust crypto core (OpenMLS) and its C ABI
+sdk/        Rust client SDK (first slice) and the alert bot
+deploy/     Docker Compose, Caddy, systemd, monitoring rules, LiveKit example
+scripts/    Checks, demo, build and release commands
+testing/    Recorded evidence and shared test vectors
+release/    Release policy
 docs/       Authoritative project documentation (see below)
 ```
 
@@ -115,7 +122,11 @@ Authoritative project documentation lives in [`docs/`](docs/):
 | [`crypto.md`](docs/crypto.md) | The MLS/OpenMLS boundary, its C ABI and change log |
 | [`security-review.md`](docs/security-review.md) | Independent review brief, signed-device matrix, findings log |
 | [`demo.md`](docs/demo.md) | Running the local demos |
-| [`sdk.md`](docs/sdk.md) | Phase 3 outline: the client SDK |
+| [`https-second-pc.md`](docs/https-second-pc.md) | HTTPS for a second computer on your network |
+| [`release-engineering.md`](docs/release-engineering.md) | How releases are built and checked |
+| [`sdk.md`](docs/sdk.md) | The client SDK: what is built and what is still an outline |
+| [`notify-bot.md`](docs/notify-bot.md) | The one-way alert bot |
+| [`designs/`](docs/designs/) | Design notes per feature |
 | [`branding/`](docs/branding/) | Marks, wordmarks, icons |
 
 Superseded audits, plans, task contracts, testing reports, and brand
@@ -128,6 +139,6 @@ Two documents are authoritative and should be read before changing anything:
 
 ## Important Caveat
 
-The MVP foundation is compatible with E2EE everywhere, but full production cryptography is not complete. Any feature that would require plaintext on the server is rejected or documented as future work.
+Do not use Veritra for real secrets yet. The encryption is built and used by the demo builds, but no independent reviewer has checked it. Any feature that would require plaintext on the server is rejected or documented as future work.
 
 See [`STATE.md`](STATE.md) for release gates, decisions, and open work.

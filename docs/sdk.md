@@ -1,20 +1,33 @@
-# Client SDK (Phase 3 outline)
+# Client SDK (Phase 3)
 
-Status: **outline, 2026-09-25; first slice under way (D139, 2026-12-05).**
-M0 and M1 are built (`sdk/core`, root Cargo workspace per D140, shared vectors
-in `sdk/vectors/`), with the M6 service sign-in signer in the core. M3, M6 and
-the M7 alert bot (`veritra-notify`) follow; nothing is released (D05/D20). Decision D19 fixed the
-direction: embedded conversations stay end-to-end encrypted, so phase 3 ships a
-client SDK from this repository, never a server-plaintext widget. Everything
-below marked **Proposal** is a design choice for the team to confirm; every
-other statement describes code as it is today. The expanded design (current
-ABI, L1 duties, key storage, threats, owner questions) is in
+Status: **a first slice is built (D139, 2026-12-05); the rest is an outline.
+Unreviewed, and nothing is released (D05/D20).** Decision D19 fixed the
+direction: embedded conversations stay end-to-end encrypted, so phase 3 is a
+client SDK from this repository, never a server-plaintext widget.
+
+| Part | State |
+|---|---|
+| `sdk/core` (`veritra_sdk`) | Built: the gate, codecs (M1), one blocking session per device with sign-up, resume, sync and text messages (M3) |
+| `sdk/notify` (`veritra-notify`) | Built: a one-way alert bot ([`notify-bot.md`](notify-bot.md), M7) |
+| `sdk/testclient`, `sdk/vectors/` | Built: a test client, and vectors shared with the Flutter app |
+| Server service accounts (M6) | Built: migration 0097 ([`operations.md`](operations.md#service-accounts-bots-m6)) |
+| SQLite store, other message types, attachments, Kotlin and Swift packages (M2, M4, M5), moving the app onto the SDK (M8) | Not built |
+
+What the built session does and leaves out is in the header of
+`sdk/core/src/session.rs`: text only, it applies membership changes but starts
+none, and it refuses to send while a group holds a device that its account's
+signed device list does not approve.
+
+Everything below marked **Proposal** is a design choice that is still open
+unless the text says it was built. The larger design, written on 2026-11-07
+before the first slice, is in
 [`designs/phase3-client-sdk.md`](designs/phase3-client-sdk.md).
 
 Prerequisites, from [`STATE.md`](../STATE.md):
 
-- Phase 3 work starts after phases 1 and 2 reach working demos (D10). G24 and
-  G25 wait until all three phases are done (D20).
+- Phase 3 starts after phases 1 and 2 reach working demos (D10). D139 made an
+  exception for the alert bot's slice only. G24 and G25 wait until all three
+  phases are done (D20).
 - The SDK never changes the release gate: `mobile/lib/main.dart` keeps
   `UnavailableCryptoService()`, `crypto/rust/src/lib.rs` keeps
   `pm_crypto_available()` returning `PM_CRYPTO_UNAVAILABLE`, and
@@ -47,11 +60,11 @@ Non-goals:
 
 | Layer | Where | Notes |
 |---|---|---|
-| MLS core | `crypto/rust/src/mls.rs`, `mls/state.rs` | `MlsDevice`: key packages, enrollment credential, group create/join/stage/merge/process, encrypt/decrypt, safety number, `seal_state`/`restore_state` with a rollback counter. `pub mod mls` is already a Rust API. |
+| MLS core | `crypto/rust/src/mls.rs`, `mls/state.rs` | `MlsDevice`: key packages, enrollment credential, group create/join/stage/merge/process, encrypt/decrypt, safety number, sealed state per group with a rollback counter (D70). `pub mod mls` is already a Rust API. |
 | Attachment chunks | `crypto/rust/src/attachment.rs` | AES-256-GCM chunk encrypt/decrypt. |
-| C ABI v6 | `crypto/rust/src/ffi.rs`, `include/veritra_crypto.h` | Opaque `PmCryptoHandle` (a `Mutex<MlsDevice>`), zero-on-free `PmOwnedBuffer`, `catch_unwind` on every call. |
-| Dart binding | `mobile/lib/crypto/native_crypto_bindings.dart` | Requires ABI 6 exactly; also encodes the ABI 6 membership-change byte format. |
-| MLS orchestration | `mobile/lib/crypto/native_crypto_service.dart` | Serialises every operation (`_serial`), seals the whole state after each mutation (`_sealNext`), commits it with the cursor (`commitMlsTransition`), reloads on counter drift (`_requiredState`), handles own commits, Welcome, sender mismatch tombstones. |
+| C ABI | `crypto/rust/src/ffi.rs`, `include/veritra_crypto.h` | Opaque `PmCryptoHandle` (a `Mutex<MlsDevice>`), zero-on-free `PmOwnedBuffer`, `catch_unwind` on every call. |
+| Dart binding | `mobile/lib/crypto/native_crypto_bindings.dart` | Requires one exact ABI version; also encodes the membership-change byte format. |
+| MLS orchestration | `mobile/lib/crypto/native_crypto_service.dart` | Serialises every operation (`_serial`), seals what changed after each mutation (`_sealNext`), commits it with the cursor (`commitMlsTransition`), reloads on counter drift (`_requiredState`), handles own commits, Welcome, sender mismatch tombstones. |
 | Payload codec | `mobile/lib/crypto/app_payload.dart` | `AppPayloadCodec`: `VAP1` magic, JSON, padding by the shared rule (`testing/vectors/vap-padding-v1.json`), 64 KiB max, context check of conversation, sender device, action ID. |
 | Commit bundles | `mobile/lib/crypto/mls_commit_bundle.dart` | D28 bundle (commit, Welcome, roster change, epoch). |
 | Attachment files | `mobile/lib/crypto/attachment_crypto.dart` | 1 MiB chunks, 48 MiB cap, manifest; calls the native chunk functions. |
@@ -59,16 +72,20 @@ Non-goals:
 | Local store | `mobile/lib/storage/local_store.dart` | `LocalStore` interface; Drift/SQLite3MC implementation; database key in `flutter_secure_storage`. |
 | API client | `mobile/lib/core/api_client.dart` | Every route the app uses. |
 
+The table names the parts the SDK needs. The app has grown since (communities,
+device lists, recovery, calls), and `sdk/core` now holds a second copy of the
+codecs and of the text-only session.
+
 The protocol-critical logic that must be identical on every endpoint (D22 edit
 and delete authority, D25 sender binding, D28 staged commits and epoch order,
-I33 stop-don't-skip sync, I34 ordered MLS outbox) lives today in Dart, and a
+I33 stop-don't-skip sync, I34 ordered MLS outbox) lives in Dart for the app, and a
 large part of it inside `AppState`, a `ChangeNotifier` that also owns UI state.
 
 ### Where each part goes
 
 | Part | Decision |
 |---|---|
-| `crypto/rust` core and ABI v6 | Reused as is. The SDK adds no function to it. |
+| `crypto/rust` core and its C ABI | Reused. The SDK links the core as a Rust library and adds nothing to the C ABI; the service sign-in signer (`service_auth.rs`) is Rust-only. |
 | MLS orchestration (`NativeCryptoService` logic) | Moves to the shared layer. |
 | Sync catch-up, recovery stop, revocations, membership reconcile | Moves to the shared layer, out of `AppState`. |
 | Message and MLS outboxes | Moves to the shared layer. |
@@ -87,7 +104,7 @@ ABI, as Dart does now.
   needing its own review. That is the fork D06 rejects for desktop,
   moved one layer up.
 
-### Option B: one Rust orchestration crate (**Proposal: recommended**)
+### Option B: one Rust orchestration crate (**chosen; first slice built**)
 
 A new crate above the core owns the session, store, sync, outbox and codecs.
 Bindings are thin, generated wrappers.
@@ -98,26 +115,33 @@ Bindings are thin, generated wrappers.
 - Against: the Dart logic is rewritten once in Rust, and until the Flutter app
   moves onto it there are two copies. Closing that gap is an open question (§8).
 
-Proposed layout:
+Layout. `sdk/core` exists; `sdk/ffi`, `sdk/kotlin` and `sdk/swift` are still a
+**Proposal**:
 
 ```
-crypto/rust/          private_messenger_crypto  unchanged: OpenMLS core, C ABI v6
+crypto/rust/          private_messenger_crypto  OpenMLS core, C ABI for the app
 sdk/core/             veritra_sdk               rlib: session, store, sync, outbox, codecs
 sdk/ffi/              veritra_sdk_ffi           cdylib/staticlib: UniFFI scaffolding only
 sdk/kotlin/           generated Kotlin package, Android AAR, sample
 sdk/swift/            generated Swift package, XCFramework, sample
+sdk/notify/           veritra_notify            the alert bot
+sdk/testclient/       test client for the end-to-end run
 sdk/vectors/          shared payload/bundle vectors used by Rust and Dart tests
 ```
 
-**Proposal:** make the repository root a Cargo workspace holding
-`crypto/rust` and both SDK crates, with one `Cargo.lock`, so the core cannot
-drift between the app and the SDK. `scripts/audit-rust.sh`,
-`scripts/cargo-license-metadata.py` and `crypto/rust/audit-policy.json` then
-need to follow the lockfile.
+Built (D140): the repository root is a Cargo workspace that holds the SDK
+crates. `crypto/rust` stays outside it with its own `Cargo.lock`, because release
+records name that file's hash. `scripts/check-sdk-lock.py` fails when the two
+lock files disagree on a crate the core uses, so the core cannot drift between
+the app and the SDK.
 
 ## 3. Public API sketch (**Proposal**)
 
 Shown as Rust; UniFFI maps it to Kotlin and Swift. All names are provisional.
+The built slice is smaller and differs (D141): `Sdk::open()` takes no config,
+and `Session` is blocking, with `register_person`, `register_service`,
+`resume`, `sync`, `send_text` and `safety_number`. Its state is one sealed file
+per directory instead of a database.
 
 ### Host-supplied hooks
 
@@ -146,7 +170,7 @@ struct SdkConfig {
 ```
 
 **Proposal:** the SDK owns an encrypted SQLite database in `data_dir` with the
-same schema meaning as the Flutter store (v8), and keeps only its 256-bit
+same schema meaning as the Flutter store, and keeps only its 256-bit
 database key in `SecretStore`. The D26 rule carries over: never generate a new
 key while the database file exists.
 
@@ -239,7 +263,8 @@ history row and sync continues (D25).
 
 The core is already safe to call from one thread at a time
 (`Mutex<MlsDevice>`); the Dart service adds `_serial` so a whole transition
-(decrypt, seal, commit) is atomic. **Proposal:** each `Session` is an actor: one
+(decrypt, seal, commit) is atomic. The built session is blocking and has one
+owner. **Proposal:** each `Session` is an actor: one
 task owns the `MlsDevice`, the store connection and the sync loop, and every
 public call is a message to it. Public calls are `async` (UniFFI async maps to
 Kotlin coroutines and Swift `async`). `EventSink` is called from the SDK's
@@ -266,10 +291,10 @@ Versioning and compatibility:
 
 | Surface | Rule |
 |---|---|
-| C ABI (`PM_CRYPTO_ABI_VERSION` 9) | Untouched by SDK work. The SDK links the core as an rlib, so it never calls it through the C ABI. Any later ABI change follows the existing rule: bump the version, log it in `crypto.md`, and the Dart binding keeps requiring an exact match. |
+| C ABI (`PM_CRYPTO_ABI_VERSION`) | Not used by the SDK. The SDK links the core as an rlib, so it never calls it through the C ABI. Any later ABI change follows the existing rule: bump the version, log it in `crypto.md`, and the Dart binding keeps requiring an exact match. |
 | SDK API | Semantic versioning, starting at 0.x while unreviewed. |
 | Generated bindings | Built from the same commit as the native library; a binding refuses to load a library from a different build (UniFFI checksum). |
-| Wire and payload | `mls10-openmls-v1`, `VAP1` version 1, sealed-state envelope version 2. Changing any of them is a crypto change for the `crypto.md` change log, not an SDK release detail. |
+| Wire and payload | `mls10-openmls-v1`, `VAP1` version 1, the sealed-state format. Changing any of them is a crypto change for the `crypto.md` change log, not an SDK release detail. |
 | Local database | Same migration discipline as the Flutter store; never auto-delete on a failed key check. |
 
 Packaging reuses the pinned native build path of `scripts/build-mobile-crypto.sh`
@@ -282,8 +307,8 @@ Today every authenticated route goes through `withAuth` in
 `server/internal/httpapi/api.go`, which resolves a bearer token to a
 `domain.Principal` (account, device, role, recent-auth time). Tokens come from
 `POST /api/v1/auth/login` with username, password and device secret, or from
-registration. Rate limits are per client IP hash (`newRateLimiter(clientIdentities,
-240, 10, 5)` in `server/internal/app/app.go`). Before M6 there was no
+registration. Rate limits are per client address and per
+account (operations.md, "Credential abuse controls"). Before M6 there was no
 service account, bot token or machine credential. **All of the following is
 a proposal**, except what the next paragraph marks built.
 
@@ -363,12 +388,12 @@ Key storage per host:
 | Windows, Linux desktop | DPAPI, Secret Service (D26). |
 | Server bot | OS secret store or a file readable only by the service user; documented, not hidden. |
 
-Gate. **Proposal:** the SDK has its own fail-closed gate equivalent to D11:
+Gate (built). The SDK has its own fail-closed gate equivalent to D11:
 `Sdk::open` returns `Unavailable` unless the crate is built with an explicit
 `unreviewed-demo` feature, and that build labels itself unreviewed. Release
-builds of the SDK stay blocked on the same G25 evidence as the app;
-`scripts/release-readiness.sh` gains a check for the SDK gate and keeps its
-existing checks unchanged.
+builds of the SDK stay blocked on the same G25 evidence as the app.
+**Proposal:** `scripts/release-readiness.sh` gains a check for the SDK gate and
+keeps its existing checks unchanged; today only `scripts/check-sdk.sh` tests it.
 
 What G25 must cover in addition to the current review surface:
 
@@ -387,7 +412,9 @@ What G25 must cover in addition to the current review surface:
 
 ## 7. Milestones
 
-Each is small, ordered and has its own check. None ships.
+Each is small, ordered and has its own check. None ships. Built so far: M0, M1,
+M3 (text only), M6 and M7 (as a Rust alert bot that only sends). Open: M2, M4,
+M5 and M8.
 
 | # | Milestone | Check |
 |---|---|---|
@@ -412,11 +439,12 @@ Each is small, ordered and has its own check. None ships.
    (SQLite with a cipher, TLS, an async runtime) that need license and audit
    review. Host-provided storage is lighter but makes every host's store part
    of the review.
-3. **Service identity and consent.** Who may add a bot to a conversation, how
-   members are told, whether bots may be in DMs, and whether a provisioning
-   backend is acceptable at all under the product's privacy claims.
-4. **State size.** Every transition re-seals the whole provider state
-   (`_sealNext`, up to 32 MiB by `MAX_STATE_BYTES`). Fine for a phone; a bot in
-   hundreds of groups may need per-group sealing, which is a crypto change.
+3. **Provisioning backend.** Is one acceptable at all under the product's
+   privacy claims? The rest of this question is answered (D142): only a
+   conversation admin adds a bot, never to a DM, and members see it labelled
+   as a service.
+4. **State size.** Answered for the app by per-group sealed state (D70). The
+   built SDK session still seals everything into one file at each step, so a
+   bot in hundreds of groups needs that change too.
 5. **Push for embedded apps.** Each app has its own FCM/APNs credentials; the
    server's provider configuration is per instance today.

@@ -45,7 +45,8 @@ the cost your existing hashes use. Measurements:
 
 Sessions end after `PRIVATE_MESSENGER_SESSION_IDLE_DAYS` (default 14) without
 use, or `PRIVATE_MESSENGER_SESSION_ABSOLUTE_DAYS` (default 30) after the last
-password and device-secret check, whichever comes first. Reauthenticating
+password or passkey sign-in (each with the device secret), whichever comes
+first. Reauthenticating
 rotates the session token; the old token works for two more minutes so
 requests in flight finish, without recent-auth rights. Sign-out, password
 change, sign-out of other devices and device removal revoke both tokens.
@@ -374,11 +375,8 @@ steady rise means a table is under pressure (an address flood or very many
 networks). Monitor `veritra_rate_limit_buckets`,
 `veritra_rate_limit_evictions_total`, `veritra_login_backoff_entries` and
 `veritra_login_backoff_evictions_total` as aggregate pressure signals.
-Sessions enforce a 30-day idle limit and a 30-day absolute lifetime using
-server-side last-use state, counted from the last password **or passkey**
-sign-in (each with the device secret). Token rotation is deferred until the client/server
-refresh exchange is idempotent; logout, device revocation, password change and
-offline owner reset still revoke sessions immediately.
+Session lifetimes and token rotation are described under "First setup and
+secret rotation".
 
 ## Service accounts (bots, M6)
 
