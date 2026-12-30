@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/models.dart';
 import 'package:private_messenger/core/roles/governance.dart';
@@ -204,6 +206,79 @@ void main() {
     },
     skip: skip,
   );
+
+  // Only the sender of a message is judged by the stored list after the wait
+  // (2026-12-29). A change of the group is asked for again later instead.
+  test('a role change and a removal wait for a list that is slow', () async {
+    final [alice, bob, carol] = await clients(['alice', 'bob', 'carol']);
+    await alice.service.initializeConversation('conv_1', [
+      await bob.keyPackage(),
+      await carol.keyPackage(),
+    ]);
+    await _deliver(alice, joiners: [bob, carol]);
+    Future<GovernanceState> record() async =>
+        (await carol.service.governanceView('conv_1'))!.record;
+
+    Future<void> waits(_Client from, ({String key, List<int> commit}) c) async {
+      final before = await record();
+      carol.lists.onFetch = () => Completer<void>().future;
+      await withShortListWait(
+        () => expectLater(
+          carol.applyCommit(from, c),
+          throwsA(isA<TimeoutException>()),
+        ),
+      );
+      expect(await record(), before);
+      carol.lists.onFetch = null;
+      await carol.applyCommit(from, c);
+      expect(await record(), isNot(before));
+    }
+
+    await alice.service.stageRoleChange(
+      'conv_1',
+      (c, _, __) => c.setRole(bob.account, BuiltInRole.admin),
+    );
+    await waits(alice, await _complete(alice));
+    expect((await record()).admins, contains(bob.account));
+
+    // Bob's own list removed his phone, which proves the removal.
+    alice.lists.markRemoved(bob.account, bob.device);
+    carol.lists.markRemoved(bob.account, bob.device);
+    await alice.service.stageMembershipChange(
+      'conv_1',
+      removes: [(accountId: bob.account, deviceId: bob.device)],
+    );
+    await waits(alice, await _complete(alice));
+    expect((await record()).admins, isNot(contains(bob.account)));
+  }, skip: skip);
+
+  test('after the wait only the sender is judged by the stored list', () async {
+    final [alice, bob, carol] = await clients(['alice', 'bob', 'carol']);
+    await alice.service.initializeConversation('conv_1', [
+      await bob.keyPackage(),
+      await carol.keyPackage(),
+    ]);
+    await _deliver(alice, joiners: [bob, carol]);
+    final sent = await bob.service.encryptPayload(
+      'conv_1',
+      AppPayloadType.text,
+      const {'text': 'words'},
+    );
+    carol.lists.onFetch = () => Completer<void>().future;
+    await withShortListWait(() => carol.receive(bob, sent));
+    expect((await carol.store.loadMessages('conv_1')).single.body, 'words');
+    expect(
+      {
+        for (final leaf in await carol.store.loadApprovalLeaves('conv_1'))
+          String.fromCharCodes(leaf.accountId): leaf.verdict,
+      },
+      {
+        alice.account: LeafVerdict.checking,
+        bob.account: LeafVerdict.approved,
+        carol.account: LeafVerdict.approved,
+      },
+    );
+  }, skip: skip);
 
   test('the leave-notice mark carries only a member_leave', () async {
     final [alice, bob] = await clients(['alice', 'bob']);

@@ -177,6 +177,33 @@ void main() {
     expect(h.controller.notice?.kind, CallNoticeKind.busy);
   });
 
+  test('an offer read after the call expired does not ring', () async {
+    final h = _h();
+    for (final (id, left, phase) in [
+      ('call_old', const Duration(seconds: -1), CallPhase.idle),
+      ('call_new', const Duration(minutes: 1), CallPhase.ringingIn),
+    ]) {
+      h.incoming.add(
+        IncomingCallSignal(
+          CallSession(
+            id: id,
+            conversationId: 'conv_1',
+            createdBy: 'acc_caller',
+            invitedAccountId: 'acc_callee',
+            state: 'ringing',
+            version: 1,
+            metadata: const <String, Object?>{},
+            createdAt: DateTime.now(),
+            expiresAt: DateTime.now().add(left),
+          ),
+          _offer,
+        ),
+      );
+      await pumpEventQueue();
+      expect(h.controller.phase, phase, reason: id);
+    }
+  });
+
   test('own offers are never shown as incoming', () async {
     final h = _h();
     final base = callSession();

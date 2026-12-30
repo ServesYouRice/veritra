@@ -76,4 +76,16 @@ Removing a device, made more reliable after that (2026-12-29), all in
 | Messages that arrive while a removal waits for the list are kept and do not wait for it (2 and 12 seconds) | "messages are kept while a removal waits..." | both fail; at 12 seconds a message is missing |
 | A removal signs nothing once the app is signed out or on another account | "a removal signs nothing once..." | both fail |
 
+A sender whose list takes longer than 10 seconds to read (2026-12-29, the
+owner's decision), in `l1_slow_list_test.dart` unless another file is named:
+
+| Change | Test | Without the change |
+|---|---|---|
+| Such a sender is judged by the stored list, as when the read fails: a text, a sealed text, an edit, a reaction, a list alert and a call signal, each with a sender that is listed, removed, listed with an open alert, not listed, or without a stored list | "a slow read ends like a failed one" (30 cases), "with the real wait of 10 seconds" | the listed, removed and unlisted cases fail; the other two guard what stays |
+| An open alert still counts | the same 30 cases | with the alert check left out, all six with an open alert fail |
+| The stored list is read after the wait | "a conflict found during the wait counts" | fails |
+| The member and direct-chat checks still apply | "the member and direct-chat checks still apply" | guards what stays |
+| Only the sender is judged this way: sending, role changes, removals and adds to a private channel still wait | "sending still waits for the list", `c4_held_commits_native_test.dart` "after the wait only the sender...", "a role change and a removal wait...", `c3_private_membership_native_test.dart` "an add to a private channel waits..." | each fails when that judgment falls back as well |
+| An offer read after its call expired does not ring | `b5_call_controller_test.dart` "an offer read after the call expired..." | passes as well: it was so before |
+
 - Not run: phones, Windows and macOS.

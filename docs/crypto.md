@@ -2757,7 +2757,9 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     commit in the same transaction as the group state. A Welcome's roster is
     also checked against the conversation's participants. Judging waits at
     most 10 s per leaf and 15 s per group for the server, then reads only the
-    stored pins.
+    stored pins. (Correction, 2026-12-29: after the 15 s it did, but a leaf
+    whose own 10 s ran out was "checking". It still is, except for the sender
+    of a message; see "Message verdicts".)
   - **The approval hold.** While any leaf is not `approved`, the conversation
     encrypts nothing (messages, call signals, self-updates:
     `ConversationApprovalHeldException`); a removal commit is still allowed.
@@ -2768,7 +2770,19 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     `removed` is replaced by an `unapproved:` placeholder; its text is not
     stored. This includes a sender still "checking" after a fresh judgment
     (owner left it to the implementer, 2026-11-08: fail closed rather than
-    keep text from a device no list approves). A `removed` leaf's messages are shown (not yet marked).
+    keep text from a device no list approves). A `removed` leaf's messages are
+    shown (not yet marked). Changed 2026-12-29 (owner: "Yes, show them"): when
+    the sender's list takes longer than 10 s to read, the sender is judged by
+    the stored list, exactly as when the read fails. The alert, participant
+    and direct-chat checks still apply. Before, a slow read gave "checking"
+    where a failed one gave the stored verdict, and the message was lost. The
+    same holds for call signals: an offer read after the call expired does
+    not ring, but one whose caller hung up during the wait can ring until the
+    hang-up, the next event, is read. When the read a list alert asks for
+    takes too long, the group is judged again too, as after a failed one. No
+    other leaf of the group is judged by this rule. A sender with no stored
+    list, or one an alert holds, is still "checking". The approval hold,
+    commits, governance and removal proofs judge as before.
   - **Signing.** Genesis at setup and registration; change 2 at K2 link
     approval, built from the transcript the native K2 state verified (claim
     tag and typed code) and only after the approval request exists, so never
@@ -2819,10 +2833,13 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     fixed by the 2026-11-10 current-list integration above. A conflict is sticky with
     no clear path, and a made-up genesis from the server alone triggers it;
     text from a `checking` sender is dropped, not kept hidden (owner
-    question); judging a commit can wait about 25 s for the server inside
-    the crypto queue, more than a 20 s background wake. The first-sight
-    256-version limit is replaced by bounded native-step composition in the
-    2026-11-11 entry above.
+    question; answered in part 2026-12-29: a slow read no longer makes a
+    sender with a stored list `checking`, see "Message verdicts"; without a
+    stored list the text is still dropped, and so is that of a newly linked
+    device while the list that names it cannot be read); judging a commit can
+    wait about 25 s for the server inside the crypto queue, more than a 20 s
+    background wake. The first-sight 256-version limit is replaced by bounded
+    native-step composition in the 2026-11-11 entry above.
 
 - **L1-1, approved-device list, crypto layer, ABI 14 (2026-11-07, D94):**
   design [`L1-approved-device-list.md`](designs/L1-approved-device-list.md).

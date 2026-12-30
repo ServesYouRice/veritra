@@ -396,6 +396,10 @@ recorded at entry:
 
 So a ghost never speaks as the account.
 
+The app waits at most 10 seconds for the sender's list. After that it judges
+by the list it has stored, as it does when the read fails (owner, 2026-12-29).
+Before, a slow read left the sender "checking" and the message was not kept.
+
 ### The approval hold
 
 The approval hold is a new kind of hold, beside D68's removal hold. It holds
@@ -629,8 +633,8 @@ A change a person asked for makes a read that gave no answer once more before
 it shows an error. While it is under way only the account's own reads ask the
 server for this list. Anything else that wants it takes what is stored, so a
 message that arrives is not held up; only a caller that forces a read, or has no
-stored list, waits for the one under way. A `device_list_alert` is kept and judged at once,
-and the list is read for it when the change is over.
+stored list, waits for the one under way. A `device_list_alert` is kept and
+judged at once, and the list is read for it when the change is over.
 
 **What the server takes.** `POST /account/device-list/history` with up to 64
 consecutive versions. It cannot tell an old version from one signed just now,

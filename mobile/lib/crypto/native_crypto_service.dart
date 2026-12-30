@@ -1295,15 +1295,23 @@ class NativeCryptoService
         }
       });
 
-  /// How long one leaf judgment may wait for the server before it is
-  /// recorded as "checking" (the commit is applied either way, D94).
+  /// How long one leaf judgment may wait for the server. After that the
+  /// sender of a message is judged by the stored list, as when the read fails
+  /// (owner, 2026-12-29); any other judgment is "checking" (a commit is
+  /// applied either way, D94).
   static const Duration deviceListJudgeTimeout = Duration(seconds: 10);
 
   /// The most one group judgment spends waiting for the server; leaves
   /// judged after that read only the stored pins.
   static const Duration deviceListGroupBudget = Duration(seconds: 15);
 
-  Future<LeafVerdict> _judgeLeaf(LeafPair leaf, {bool network = true}) async {
+  /// [storedAfterWait]: a read that takes too long ends like one that fails,
+  /// in what the stored list says, instead of "checking".
+  Future<LeafVerdict> _judgeLeaf(
+    LeafPair leaf, {
+    bool network = true,
+    bool storedAfterWait = false,
+  }) async {
     final accountId = _accountId;
     final deviceId = _deviceId;
     if (accountId != null &&
@@ -1319,15 +1327,22 @@ class NativeCryptoService
     }
     final pins = _deviceListPins;
     if (pins == null) return LeafVerdict.checking;
+    Future<LeafVerdict> judge({required bool refreshFirst}) => pins.judge(
+          leaf.accountId,
+          leaf.deviceId,
+          leaf.signingKey,
+          refreshFirst: refreshFirst,
+        );
     try {
-      final verdict = await pins
-          .judge(
-            leaf.accountId,
-            leaf.deviceId,
-            leaf.signingKey,
-            refreshFirst: network,
-          )
-          .timeout(deviceListJudgeTimeout);
+      LeafVerdict verdict;
+      try {
+        verdict =
+            await judge(refreshFirst: network).timeout(deviceListJudgeTimeout);
+      } on TimeoutException {
+        if (!storedAfterWait) rethrow;
+        // Read now, not before the wait: it may have changed meanwhile.
+        verdict = await judge(refreshFirst: false);
+      }
       if (verdict == LeafVerdict.approved &&
           await _alertedPastPin(leaf.accountId)) {
         return LeafVerdict.checking;
@@ -1498,9 +1513,13 @@ class NativeCryptoService
       );
     } else if (pins != null) {
       pins.invalidate(accountId);
-      await pins
-          .refresh(accountId, force: true)
-          .timeout(deviceListJudgeTimeout);
+      try {
+        await pins
+            .refresh(accountId, force: true)
+            .timeout(deviceListJudgeTimeout);
+      } on TimeoutException {
+        // As after a failed read: the alert just kept is still judged below.
+      }
     }
     await _saveApprovalLeaves(await _judgeGroup(conversationId));
   }
@@ -1561,9 +1580,13 @@ class NativeCryptoService
   /// check to become approved, so a re-judge by list alone can never undo
   /// the Welcome's roster check. A leaf new to the group after a commit is
   /// judged by its list only (the design's rule for commits).
+  ///
+  /// [sender]: the leaf whose message is being read. If its list takes too
+  /// long, it is judged as stored ([_judgeLeaf]); no other leaf is.
   Future<ApprovalLeafChange> _judgeGroup(
     String conversationId, {
     bool welcome = false,
+    MlsDeviceRef? sender,
   }) async {
     final leaves = _requiredDevice().groupMembers(conversationId);
     final previous = await localStore.loadApprovalLeaves(conversationId);
@@ -1580,6 +1603,9 @@ class NativeCryptoService
       var verdict = await _judgeLeaf(
         leaf,
         network: budget.elapsed < deviceListGroupBudget,
+        storedAfterWait: sender != null &&
+            _sameBytes(leaf.accountId, idBytes(sender.accountId)) &&
+            _sameBytes(leaf.deviceId, idBytes(sender.deviceId)),
       );
       if (participants != null &&
           (welcome || wasHeld) &&
@@ -2360,13 +2386,18 @@ class NativeCryptoService
 
   /// What the sender leaf of a received message was judged (D94). A group
   /// is judged again even when the sender was approved previously: the
-  /// latest pin may remove it or be in conflict.
+  /// latest pin may remove it or be in conflict. A list that takes too long
+  /// to read is judged as stored, as one that cannot be read is: the message
+  /// is decrypted only once, so "checking" would lose it.
   Future<LeafVerdict> _senderVerdict(
     String conversationId,
     String accountId,
     String deviceId,
   ) async {
-    final change = await _judgeGroup(conversationId);
+    final change = await _judgeGroup(
+      conversationId,
+      sender: (accountId: accountId, deviceId: deviceId),
+    );
     await _saveApprovalLeaves(change);
     final row = change.leaves
         .where((row) => row.sameLeaf(idBytes(accountId), idBytes(deviceId)))

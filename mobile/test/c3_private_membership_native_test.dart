@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/models.dart';
 import 'package:private_messenger/core/roles/governance.dart';
@@ -248,6 +250,32 @@ void main() {
     },
     skip: skip,
   );
+
+  test('an add to a private channel waits for a list that is slow', () async {
+    final alice = await client('alice');
+    final carol = await client('carol');
+    final dave = await client('dave');
+    await community(alice, members: [carol, dave], readers: [carol]);
+    await alice.pick(dave);
+    await alice.service.stageMembershipChange(
+      _private,
+      adds: [await dave.keyPackage()],
+    );
+    final add = await _complete(alice, _private);
+    final before = await carol.epoch(_private);
+    sharedTestDeviceLists.onFetch = () => Completer<void>().future;
+    addTearDown(() => sharedTestDeviceLists.onFetch = null);
+    await withShortListWait(
+      () => expectLater(
+        carol.applyCommit(alice, _private, add.commit, add.key),
+        throwsA(isA<TimeoutException>()),
+      ),
+    );
+    expect(await carol.epoch(_private), before);
+    sharedTestDeviceLists.onFetch = null;
+    await carol.applyCommit(alice, _private, add.commit, add.key);
+    expect(await carol.epoch(_private), isNot(before));
+  }, skip: skip);
 
   test(
     'a server label switched off later does not switch the rule off',
