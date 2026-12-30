@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -123,6 +124,21 @@ class _NoVerifier implements DeviceListVerifier {
   }) =>
       throw UnsupportedError('TestDeviceLists verifies nothing');
 }
+
+/// Runs [body] with the 10 seconds a judgment waits for a device list cut to
+/// a moment, for tests of a list that takes too long.
+Future<T> withShortListWait<T>(Future<T> Function() body) => runZoned(
+      body,
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, run) => parent.createTimer(
+          zone,
+          duration == NativeCryptoService.deviceListJudgeTimeout
+              ? const Duration(milliseconds: 20)
+              : duration,
+          run,
+        ),
+      ),
+    );
 
 /// One list for tests that are not about L1: every device a
 /// [TestNativeCryptoService] enrolled in this test process is approved with

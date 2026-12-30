@@ -243,7 +243,8 @@ class DeviceListPins {
   /// Runs [change], a change of [accountId]'s list a person asked for. Until
   /// it ends only its own reads ([refresh] with `own`) start a check: any
   /// other caller takes what is stored, or, when it forces a check or no pin
-  /// is stored, the answer of the one under way. So nothing else can overtake the read the change is waiting for.
+  /// is stored, the answer of the one under way. So nothing else can overtake
+  /// the read the change is waiting for.
   Future<T> duringChange<T>(
     String accountId,
     Future<T> Function() change,
