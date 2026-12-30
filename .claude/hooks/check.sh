@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs every check for this repo. On success it records the exact code that
 # passed, which unlocks `git push` and pull requests (see require-checks.sh).
-# Shared template from ServesYouRice/handbook (templates/claude-cloud).
+# Shared file.
 # Only the run_checks function is repo-specific.
 set -uo pipefail
 cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
@@ -16,7 +16,8 @@ run_checks() {
   #   dl.google.com, which this environment's network does not allow).
   export PATH="/opt/flutter-3.44.0/bin:$HOME/.cargo/bin:$PATH"
   # Chained with && because errexit does not apply inside `if ! run_checks`.
-  sh scripts/test.sh &&
+  python3 -B .claude/hooks/test_require_checks.py &&
+    sh scripts/test.sh &&
     sh scripts/lint.sh &&
     # Race tests, coverage floors, dependency policy, licenses, Rust audit,
     # release-policy fixtures and live API contracts.
