@@ -145,7 +145,10 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
    - `POST /api/v1/service-accounts` with `{"username": "alerts"}`;
    - the owner signs in within the last 5 minutes first;
    - the code is returned once, lasts 24 hours by default (`expires_in_seconds`
-     sets 60 seconds to 7 days), and is stored only as a hash.
+     sets 60 seconds to 7 days), and is stored only as a hash;
+   - a code that went to the wrong place is cancelled on the same screen, or
+     with `DELETE /api/v1/service-accounts/enrollment-codes/{id}`; the `id` is
+     in `GET /api/v1/service-accounts`.
 
    The service account is owned by the owner's account. It has no password
    and can never sign in with one.

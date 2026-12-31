@@ -25,6 +25,7 @@ import (
 func (a *API) registerServiceAccountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/service-accounts", a.withRecentAuth(a.createServiceAccount))
 	mux.HandleFunc("GET /api/v1/service-accounts", a.withAuth(a.listServiceAccounts))
+	mux.HandleFunc("DELETE /api/v1/service-accounts/enrollment-codes/{code_id}", a.withRecentAuth(a.cancelServiceEnrollment))
 	mux.HandleFunc("PATCH /api/v1/service-accounts/{id}/status", a.withRecentAuth(a.setServiceAccountStatus))
 	mux.HandleFunc("DELETE /api/v1/service-accounts/{id}/devices/{device_id}", a.withRecentAuth(a.revokeServiceDevice))
 	mux.HandleFunc("POST /api/v1/service-accounts/{id}/retire", a.withRecentAuth(a.retireServiceAccount))
@@ -83,13 +84,28 @@ func (a *API) listServiceAccounts(w http.ResponseWriter, r *http.Request, princi
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	accounts, err := a.Store.ListServiceAccounts(r.Context(), principal.AccountID, domain.CanManageInvites(principal.Role))
+	list, err := a.Store.ListServiceAccounts(r.Context(), principal.AccountID, domain.CanManageInvites(principal.Role))
 	if err != nil {
 		handleStorageError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]interface{}{"service_accounts": accounts})
+	writeJSON(w, http.StatusOK, list)
+}
+
+// cancelServiceEnrollment ends an enrollment code nobody used yet, for its
+// creator or an instance owner or admin. Anyone else gets the same 404 as
+// for an id that is no open code.
+func (a *API) cancelServiceEnrollment(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
+	if principal.Kind != domain.AccountKindPerson {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if err := a.Store.CancelServiceEnrollmentCode(r.Context(), principal.AccountID, domain.CanManageInvites(principal.Role), r.PathValue("code_id")); err != nil {
+		handleStorageError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // serviceAccountManaged loads the service account in the path and checks
@@ -119,7 +135,8 @@ func (a *API) serviceAccountManaged(w http.ResponseWriter, r *http.Request, prin
 // revokeServiceDevice revokes one device of a service account the way
 // DELETE /api/v1/devices/{id} revokes the caller's own: the device is
 // marked revoked, its sessions and challenges go, its MLS removals are
-// queued, and its sockets close.
+// queued, and its sockets close. Revoking it again answers 204 too and
+// announces and logs nothing.
 func (a *API) revokeServiceDevice(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
 	record, ok := a.serviceAccountManaged(w, r, principal)
 	if !ok {
@@ -130,13 +147,14 @@ func (a *API) revokeServiceDevice(w http.ResponseWriter, r *http.Request, princi
 		writeError(w, http.StatusBadRequest, "invalid_device_id")
 		return
 	}
-	revoked, err := a.Store.RevokeDeviceWithDeviceList(r.Context(), record.ID, "", deviceID, nil)
+	revoked, already, err := a.Store.RevokeServiceDevice(r.Context(), record.ID, deviceID)
 	if err != nil {
 		handleStorageError(w, err)
 		return
 	}
-	a.announceServiceDeviceRevoked(r, principal.AccountID, storage.AccountDeviceRevocation{
-		AccountID: record.ID, DeviceID: deviceID, EventID: revoked.EventID, MLSRevocations: revoked.MLSRevocations})
+	if !already {
+		a.announceServiceDeviceRevoked(r, principal.AccountID, revoked)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

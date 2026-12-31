@@ -3311,7 +3311,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get botsNameTaken =>
-      'Ово име је заузето или га чува неискоришћен код за подешавање. Изаберите друго име.';
+      'Ово име је заузето или га чува неискоришћен код за подешавање. Изаберите друго име или откажите код испод.';
 
   @override
   String botsCodeTitle(String name) {
@@ -3329,7 +3329,7 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String botsCreateUnsure(String name) {
-    return 'Од сервера није стигао употребљив одговор. Ако је код за подешавање направљен, изгубљен је и чува име @$name 24 сата. Можете безбедно поново да пробате исто име: ако је заузето, изаберите друго.';
+    return 'Од сервера није стигао употребљив одговор. Ако је код за подешавање направљен, изгубљен је и налази се на списку испод: тамо га откажите. Можете безбедно поново да пробате име @$name.';
   }
 
   @override
@@ -3382,6 +3382,39 @@ class AppLocalizationsSr extends AppLocalizations {
 
   @override
   String get botsStoppedPill => 'Суспендован';
+
+  @override
+  String get botsOwnerStoppedPill => 'Власник суспендован';
+
+  @override
+  String get botsOpenCodes => 'Неискоришћени кодови за подешавање';
+
+  @override
+  String get botsCancelCode => 'Откажи код';
+
+  @override
+  String get botsKeepCode => 'Задржи код';
+
+  @override
+  String botsCancelCodeNamed(String name) {
+    return 'Откажи код за подешавање бота @$name';
+  }
+
+  @override
+  String get botsCancelCodeTitle => 'Отказати овај код за подешавање?';
+
+  @override
+  String botsCancelCodeMessage(String name) {
+    return 'Код за бота @$name ће одмах престати да важи, и за програм који га управо користи. Име је затим поново слободно.';
+  }
+
+  @override
+  String get botsCodeGone =>
+      'Овај код је већ искоришћен, отказан или истекао. Ако је искоришћен, његов бот је на списку: опозовите га ако га не препознајете.';
+
+  @override
+  String get botsListCut =>
+      'На овом серверу има више ботова или кодова него што овај списак приказује. Прво су ботови који још могу да се пријаве.';
 
   @override
   String get adminAccountsTab => 'Налози';
@@ -9300,7 +9333,7 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get botsNameTaken =>
-      'Ovo ime je zauzeto ili ga čuva neiskorišćen kod za podešavanje. Izaberite drugo ime.';
+      'Ovo ime je zauzeto ili ga čuva neiskorišćen kod za podešavanje. Izaberite drugo ime ili otkažite kod ispod.';
 
   @override
   String botsCodeTitle(String name) {
@@ -9318,7 +9351,7 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String botsCreateUnsure(String name) {
-    return 'Od servera nije stigao upotrebljiv odgovor. Ako je kod za podešavanje napravljen, izgubljen je i čuva ime @$name 24 sata. Možete bezbedno ponovo da probate isto ime: ako je zauzeto, izaberite drugo.';
+    return 'Od servera nije stigao upotrebljiv odgovor. Ako je kod za podešavanje napravljen, izgubljen je i nalazi se na spisku ispod: tamo ga otkažite. Možete bezbedno ponovo da probate ime @$name.';
   }
 
   @override
@@ -9371,6 +9404,39 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
 
   @override
   String get botsStoppedPill => 'Suspendovan';
+
+  @override
+  String get botsOwnerStoppedPill => 'Vlasnik suspendovan';
+
+  @override
+  String get botsOpenCodes => 'Neiskorišćeni kodovi za podešavanje';
+
+  @override
+  String get botsCancelCode => 'Otkaži kod';
+
+  @override
+  String get botsKeepCode => 'Zadrži kod';
+
+  @override
+  String botsCancelCodeNamed(String name) {
+    return 'Otkaži kod za podešavanje bota @$name';
+  }
+
+  @override
+  String get botsCancelCodeTitle => 'Otkazati ovaj kod za podešavanje?';
+
+  @override
+  String botsCancelCodeMessage(String name) {
+    return 'Kod za bota @$name će odmah prestati da važi, i za program koji ga upravo koristi. Ime je zatim ponovo slobodno.';
+  }
+
+  @override
+  String get botsCodeGone =>
+      'Ovaj kod je već iskorišćen, otkazan ili istekao. Ako je iskorišćen, njegov bot je na spisku: opozovite ga ako ga ne prepoznajete.';
+
+  @override
+  String get botsListCut =>
+      'Na ovom serveru ima više botova ili kodova nego što ovaj spisak prikazuje. Prvo su botovi koji još mogu da se prijave.';
 
   @override
   String get adminAccountsTab => 'Nalozi';

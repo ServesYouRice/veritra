@@ -89,6 +89,29 @@ type ServiceAccount struct {
 	Status         string                 `json:"status"`
 	CreatedAt      time.Time              `json:"created_at"`
 	Devices        []ServiceAccountDevice `json:"devices"`
+	// OwnerSuspended says the bot cannot sign in because its owner is not
+	// active; Status is the bot's own and stays as it was.
+	OwnerSuspended bool `json:"owner_suspended,omitempty"`
+}
+
+// ServiceEnrollmentCodeInfo is an open enrollment code as the managers see
+// it: who made it, for which name and until when. The code itself is shown
+// once, when it is made; only its hash is stored, and neither is ever here.
+type ServiceEnrollmentCodeInfo struct {
+	ID             string    `json:"id"`
+	Username       string    `json:"username"`
+	OwnerAccountID string    `json:"owner_account_id"`
+	CreatedAt      time.Time `json:"created_at"`
+	ExpiresAt      time.Time `json:"expires_at"`
+}
+
+// ServiceAccountList is one answer to "which bots are there": the service
+// accounts and the open enrollment codes. Truncated says that more of
+// either exist than are listed.
+type ServiceAccountList struct {
+	ServiceAccounts []ServiceAccount            `json:"service_accounts"`
+	EnrollmentCodes []ServiceEnrollmentCodeInfo `json:"enrollment_codes"`
+	Truncated       bool                        `json:"truncated"`
 }
 
 // ServiceAccountDevice is one device of a service account.

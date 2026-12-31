@@ -154,9 +154,22 @@ void main() {
           .createServiceAccount(owner.state.session!.token, 'alerts');
       expect(made.expiresAt.isAfter(DateTime.now()), isTrue);
       final code = made.code;
-      Future<List<ServiceAccount>> bots() =>
+      Future<ServiceAccountList> listing() =>
           owner.state.api!.listServiceAccounts(owner.state.session!.token);
+      Future<List<ServiceAccount>> bots() async => (await listing()).bots;
       expect(await bots(), isEmpty, reason: 'listed only once it enrolled');
+      expect((await listing()).openCodes.single.username, 'alerts');
+      // A code made by mistake goes again.
+      await owner.state.api!
+          .createServiceAccount(owner.state.session!.token, 'mistake');
+      await owner.state.api!.cancelServiceCode(
+        owner.state.session!.token,
+        (await listing())
+            .openCodes
+            .singleWhere((open) => open.username == 'mistake')
+            .id,
+      );
+      expect((await listing()).openCodes.single.username, 'alerts');
       // The key that can end the bot: made offline, kept by the owner.
       final keyMade = await Process.run(
         bot!,

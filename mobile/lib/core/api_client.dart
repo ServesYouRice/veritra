@@ -1211,14 +1211,32 @@ class ApiClient {
     }
   }
 
-  /// The bots this account may manage: every one, for an owner or admin.
-  Future<List<ServiceAccount>> listServiceAccounts(String token) async {
+  /// The bots this account may manage, and the setup codes nobody used yet:
+  /// every one, for an owner or admin.
+  Future<ServiceAccountList> listServiceAccounts(String token) async {
     final json = await _jsonRequest(
       'GET',
       '/api/v1/service-accounts',
       token: token,
     );
-    return _rows(json, 'service_accounts', ServiceAccount.fromJson);
+    return ServiceAccountList(
+      bots: _rows(json, 'service_accounts', ServiceAccount.fromJson),
+      openCodes: json['enrollment_codes'] == null
+          ? const <OpenServiceCode>[]
+          : _rows(json, 'enrollment_codes', OpenServiceCode.fromJson),
+      truncated: json['truncated'] == true,
+    );
+  }
+
+  /// Ends a setup code nobody used yet: it is refused from then on and its
+  /// name is free. Needs a recent reauthentication.
+  Future<void> cancelServiceCode(String token, String codeId) async {
+    await _jsonRequest(
+      'DELETE',
+      '/api/v1/service-accounts/enrollment-codes/'
+          '${Uri.encodeComponent(codeId)}',
+      token: token,
+    );
   }
 
   /// Revokes a bot's device for good. Needs a recent reauthentication.

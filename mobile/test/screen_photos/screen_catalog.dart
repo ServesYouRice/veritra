@@ -805,8 +805,15 @@ class _AdminApi extends PhotoApi {
 
 class _BotsApi extends PhotoApi {
   @override
-  Future<List<ServiceAccount>> listServiceAccounts(String token) async =>
-      <ServiceAccount>[
+  Future<ServiceAccountList> listServiceAccounts(String token) async =>
+      ServiceAccountList(openCodes: <OpenServiceCode>[
+        OpenServiceCode(
+          id: 'svcenr_1',
+          username: 'build-alerts',
+          ownerAccountId: 'acct_bob',
+          expiresAt: DateTime.utc(2026, 12, 6, 12),
+        ),
+      ], bots: <ServiceAccount>[
         ServiceAccount(
           id: 'acct_bot1',
           username: 'alerts',
@@ -837,7 +844,7 @@ class _BotsApi extends PhotoApi {
             ServiceAccountDevice(id: 'dev_bot2', revoked: true),
           ],
         ),
-      ];
+      ]);
 }
 
 Future<AppState> _adminState(PhotoEnv env) async {

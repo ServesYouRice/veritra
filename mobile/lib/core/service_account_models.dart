@@ -9,6 +9,7 @@ class ServiceAccount {
     required this.status,
     this.createdAt,
     this.devices = const <ServiceAccountDevice>[],
+    this.ownerSuspended = false,
   });
 
   final String id;
@@ -17,6 +18,9 @@ class ServiceAccount {
   final String status;
   final DateTime? createdAt;
   final List<ServiceAccountDevice> devices;
+
+  /// It cannot sign in while its owner is suspended, whatever [status] says.
+  final bool ownerSuspended;
 
   /// The devices that can still sign in.
   Iterable<ServiceAccountDevice> get liveDevices =>
@@ -34,6 +38,7 @@ class ServiceAccount {
         ownerAccountId: ownerAccountId,
         status: status,
         createdAt: createdAt,
+        ownerSuspended: ownerSuspended,
         devices: <ServiceAccountDevice>[
           for (final device in devices)
             device.id == deviceId
@@ -48,6 +53,7 @@ class ServiceAccount {
         ownerAccountId: json['owner_account_id'] as String,
         status: json['status'] as String,
         createdAt: DateTime.tryParse(json['created_at'] as String? ?? ''),
+        ownerSuspended: json['owner_suspended'] == true,
         // Required: a row without its devices must not read as revoked.
         devices: <ServiceAccountDevice>[
           for (final device in json['devices'] as List)
@@ -68,6 +74,48 @@ class ServiceAccountDevice {
       ServiceAccountDevice(
         id: json['id'] as String,
         revoked: json['revoked_at'] != null,
+      );
+}
+
+/// The answer of `GET /api/v1/service-accounts`.
+class ServiceAccountList {
+  const ServiceAccountList({
+    this.bots = const <ServiceAccount>[],
+    this.openCodes = const <OpenServiceCode>[],
+    this.truncated = false,
+  });
+
+  final List<ServiceAccount> bots;
+
+  /// Setup codes no program has used yet. Empty from a server that does not
+  /// list them.
+  final List<OpenServiceCode> openCodes;
+
+  /// The server holds more bots or codes than it listed.
+  final bool truncated;
+}
+
+/// A setup code nobody used yet: whose bot it is for and until when it
+/// works, never the code, which the server shows once and does not keep.
+class OpenServiceCode {
+  const OpenServiceCode({
+    required this.id,
+    required this.username,
+    required this.ownerAccountId,
+    required this.expiresAt,
+  });
+
+  final String id;
+  final String username;
+  final String ownerAccountId;
+  final DateTime expiresAt;
+
+  factory OpenServiceCode.fromJson(Map<String, Object?> json) =>
+      OpenServiceCode(
+        id: json['id'] as String,
+        username: json['username'] as String,
+        ownerAccountId: json['owner_account_id'] as String,
+        expiresAt: DateTime.parse(json['expires_at'] as String),
       );
 }
 

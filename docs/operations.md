@@ -406,7 +406,11 @@ only) are written under the deleted owner. Its revoked devices never sign
 in again, even if an admin reactivates the account.
 
 Owners and admins create, see and revoke bots in the app under Settings ›
-Administration › Bots, after confirming their password.
+Administration › Bots, after confirming their password. The same screen lists
+the enrollment codes nobody has used yet and cancels one, for example when it
+went to the wrong place. A cancelled code is refused at once, also for a
+program that has already reserved its enrollment, and its name is free again.
+The list names the bot, its creator and the times, never the code or its hash.
 
 Requests are JSON with unknown fields refused; errors are `{"error":"code"}`;
 byte fields are standard base64; times are RFC 3339.
@@ -418,9 +422,10 @@ byte fields are standard base64; times are RFC 3339.
 | `POST /api/v1/service/register` | none (credential budget) | `{"enrollment_code","enrollment_reservation_id","device_name","device_key_package","signing_key","challenge_signature","device_list"?}`; the proof and genesis list are those of `/register` | 201 `{"account":{"id","username","role":"member","status","created_at","kind":"service","owner_account_id"},"device":{"id","account_id","name","key_package","signing_key","created_at"}}`, no token or secret; 400 `invalid_enrollment`/`invalid_enrollment_code`/`invalid_device_list`/..., 409 `username_taken` |
 | `POST /api/v1/service/auth/challenge` | none (credential budget) | `{"device_id"}` | 201 `{"challenge_id","challenge"(32 bytes),"expires_at"}` (60 s, one use); an id that is not a live service device, or a device past 30 challenges in the last minute, gets the same answer with a challenge that is never stored and never redeems; `Cache-Control: no-store` |
 | `POST /api/v1/service/auth/token` | none (credential budget) | `{"challenge_id","device_id","signature","scopes":[...]}` | 201 `{"token","expires_at","scopes"}`, `Cache-Control: no-store`; 400 `invalid_scope`; every credential failure 401 `invalid_credentials` |
-| `GET /api/v1/service-accounts` | person | none | 200 `{"service_accounts":[{"id","username","owner_account_id","status","created_at","devices":[{"id","created_at","revoked_at"?}]}]}`: the caller's own, every one for an owner or admin |
+| `GET /api/v1/service-accounts` | person | none | 200 `{"service_accounts":[{"id","username","owner_account_id","status","created_at","devices":[{"id","created_at","revoked_at"?}],"owner_suspended"?}],"enrollment_codes":[{"id","username","owner_account_id","created_at","expires_at"}],"truncated"}`: the caller's own, every one for an owner or admin. `status` is the bot's own; `owner_suspended` is true while it cannot sign in because its owner is suspended. `enrollment_codes` are those that can still be used. At most 500 of each, bots with a live device first; `truncated` is true when there are more |
+| `DELETE /api/v1/service-accounts/enrollment-codes/{id}` | the code's creator, or an instance owner or admin; recent auth | none | 204; 404 `not_found` to any other person and for an id that is no unused code |
 | `PATCH /api/v1/service-accounts/{id}/status` | its owner, or an instance owner or admin; recent auth | `{"status":"suspended"\|"active"}` | 200 `{"account_id","status"}`; suspending ends its tokens; 404 `not_found` to any other person, the same as for an id that is no service account |
-| `DELETE /api/v1/service-accounts/{id}/devices/{device_id}` | its owner, or an instance owner or admin; recent auth | none | 204; revoked exactly as `DELETE /api/v1/devices/{id}` (event, MLS removals queued, sockets closed); 404 `not_found` to any other person, as above |
+| `DELETE /api/v1/service-accounts/{id}/devices/{device_id}` | its owner, or an instance owner or admin; recent auth | none | 204; revoked exactly as `DELETE /api/v1/devices/{id}` (event, MLS removals queued, sockets closed); a device that is already revoked is 204 with no new event or audit row; 404 `not_found` to any other person, as above |
 | `POST /api/v1/service-accounts/{id}/retire` | its owner, or an instance owner or admin; recent auth | `{"device_list"}`: the change-8 version the bot's owner key signed (`veritra-notify retire`) | 204; ends the bot for good: its live devices are revoked as above and its signed list names none any more; the same version again is 204 with no change; 400 `invalid_device_list`, 409 `device_list_conflict` (read the list and sign again), 404 as above |
 
 The signed message is `"veritra-service-auth-v2"`, then the challenge, the
@@ -460,9 +465,9 @@ if the list grows. Commits and key-package claims are not open to bots. Each
 service device also has its own token bucket (`SERVICE_DEVICE_PER_MINUTE`,
 `SERVICE_DEVICE_BURST` in the table above); past it a request is 429
 `rate_limited` with `Retry-After`. Audit events (ids and scope names only):
-`service_account.enrollment_created`, `.created`, `.token_issued`,
-`.status_updated`, `.revoked`. A bot that mints a token every 15 minutes
-writes about 100 `.token_issued` rows a day.
+`service_account.enrollment_created`, `.enrollment_cancelled`, `.created`,
+`.token_issued`, `.status_updated`, `.revoked`. A bot that mints a token every
+15 minutes writes about 100 `.token_issued` rows a day.
 
 ## Passkeys
 

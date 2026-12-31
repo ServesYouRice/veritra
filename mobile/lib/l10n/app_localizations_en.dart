@@ -3292,7 +3292,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get botsNameTaken =>
-      'This name is taken, or an unused setup code is holding it. Choose another name.';
+      'This name is taken, or an unused setup code is holding it. Choose another name, or cancel the code below.';
 
   @override
   String botsCodeTitle(String name) {
@@ -3310,7 +3310,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String botsCreateUnsure(String name) {
-    return 'No usable answer came from the server. If a setup code was made, it is lost, and it holds the name @$name for 24 hours. It is safe to try the same name again: if it is taken, choose another.';
+    return 'No usable answer came from the server. If a setup code was made, it is lost, and it is listed below: cancel it there. It is safe to try the name @$name again.';
   }
 
   @override
@@ -3363,6 +3363,39 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get botsStoppedPill => 'Suspended';
+
+  @override
+  String get botsOwnerStoppedPill => 'Owner suspended';
+
+  @override
+  String get botsOpenCodes => 'Unused setup codes';
+
+  @override
+  String get botsCancelCode => 'Cancel code';
+
+  @override
+  String get botsKeepCode => 'Keep code';
+
+  @override
+  String botsCancelCodeNamed(String name) {
+    return 'Cancel the setup code for @$name';
+  }
+
+  @override
+  String get botsCancelCodeTitle => 'Cancel this setup code?';
+
+  @override
+  String botsCancelCodeMessage(String name) {
+    return 'The code for @$name will stop working at once, also for a program that is using it right now. The name is then free again.';
+  }
+
+  @override
+  String get botsCodeGone =>
+      'This code was already used, cancelled or expired. If it was used, its bot is in the list: revoke it if you do not know it.';
+
+  @override
+  String get botsListCut =>
+      'There are more bots or codes on this server than this list shows. Bots that can still sign in come first.';
 
   @override
   String get adminAccountsTab => 'Accounts';

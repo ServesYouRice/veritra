@@ -59,10 +59,31 @@ class _BotsApi extends ApiClient {
       null;
 
   @override
-  Future<List<ServiceAccount>> listServiceAccounts(String token) async {
+  Future<ServiceAccountList> listServiceAccounts(String token) async {
     lists++;
     if (failList) throw const SocketException('offline');
-    return bots;
+    return ServiceAccountList(
+      bots: bots,
+      openCodes: codes,
+      truncated: truncated,
+    );
+  }
+
+  List<OpenServiceCode> codes = <OpenServiceCode>[];
+  bool truncated = false;
+  final List<String> cancelled = <String>[];
+  ApiException? cancelError;
+
+  @override
+  Future<void> cancelServiceCode(String token, String codeId) async {
+    tokens.add(token);
+    cancelled.add(codeId);
+    _checkRecent();
+    if (cancelError case final error?) throw error;
+    codes = <OpenServiceCode>[
+      for (final code in codes)
+        if (code.id != codeId) code,
+    ];
   }
 
   @override
@@ -142,8 +163,10 @@ ServiceAccount _bot(
   required String device,
   bool revoked = false,
   String status = 'active',
+  bool ownerSuspended = false,
 }) =>
     ServiceAccount(
+      ownerSuspended: ownerSuspended,
       id: id,
       username: name,
       ownerAccountId: id == 'live' ? 'acct_me' : 'acct_other',
@@ -152,6 +175,13 @@ ServiceAccount _bot(
       devices: <ServiceAccountDevice>[
         ServiceAccountDevice(id: device, revoked: revoked),
       ],
+    );
+
+OpenServiceCode _openCode(String id, String name) => OpenServiceCode(
+      id: id,
+      username: name,
+      ownerAccountId: 'acct_other',
+      expiresAt: DateTime.utc(2030, 1, 2, 12),
     );
 
 AppState _state(ApiClient api, {String role = 'admin'}) => AppState(
@@ -434,15 +464,18 @@ void main() {
         (tester) async {
       await open(
         tester,
-        _BotsApi(),
+        _BotsApi()
+          ..truncated = true
+          ..codes = <OpenServiceCode>[_openCode('svcenr_1', 'new-one')],
         locale: locale,
-        size: Size(width, 2400),
+        size: Size(width, 3000),
         scale: scale,
       );
       for (final (id, label) in <(String, String)>[
         ('live', '@alerts'),
         ('held', '@paused'),
         ('gone', '@old-alerts'),
+        ('code-svcenr_1', '@new-one'),
       ]) {
         final row = find.byKey(ValueKey<String>('bot-$id'));
         final text = tester.renderObject<RenderParagraph>(
@@ -610,6 +643,94 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SnackBar), findsOneWidget);
     expect(revokeOf('live'), findsOneWidget);
+  });
+
+  Finder cancelOf(String id) =>
+      find.byKey(ValueKey<String>('bot-code-cancel-$id'));
+
+  testWidgets('an unused code is listed and cancelled after the password',
+      (tester) async {
+    final api = _BotsApi()
+      ..needsReauth = true
+      ..codes = <OpenServiceCode>[
+        _openCode('svcenr_1', 'leaked'),
+        _openCode('svcenr_2', 'kept'),
+      ];
+    final asked = await open(tester, api);
+    expect(find.text(l10n.botsOpenCodes.toUpperCase()), findsOneWidget);
+    expect(find.text('@leaked'), findsOneWidget);
+
+    // Backing out leaves it alone; the button says so without a second
+    // "Cancel".
+    await tester.tap(cancelOf('svcenr_1'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(l10n.botsCancelCodeMessage('leaked')),
+      findsOneWidget,
+    );
+    await tester.tap(find.text(l10n.botsKeepCode));
+    await tester.pumpAndSettle();
+    expect(api.cancelled, isEmpty);
+
+    // A failed reload does not bring it back.
+    await tester.tap(cancelOf('svcenr_1'));
+    await tester.pumpAndSettle();
+    api.failList = true;
+    await tester.tap(find.widgetWithText(FilledButton, l10n.botsCancelCode));
+    await tester.pumpAndSettle();
+    expect(asked, hasLength(1));
+    expect(api.cancelled, <String>['svcenr_1', 'svcenr_1']);
+    expect(find.text('@leaked'), findsNothing);
+    expect(find.text('@kept'), findsOneWidget);
+  });
+
+  testWidgets('a code used meanwhile is said, and its bot appears',
+      (tester) async {
+    final api = _BotsApi()
+      ..codes = <OpenServiceCode>[_openCode('svcenr_1', 'leaked')]
+      ..cancelError = ApiException(404, '{"error":"not_found"}');
+    await open(tester, api);
+    await tester.tap(cancelOf('svcenr_1'));
+    await tester.pumpAndSettle();
+    api
+      ..codes = <OpenServiceCode>[]
+      ..bots = <ServiceAccount>[_bot('new', 'leaked', device: 'dev_9')];
+    await tester.tap(find.widgetWithText(FilledButton, l10n.botsCancelCode));
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.botsCodeGone), findsOneWidget);
+    expect(revokeOf('new'), findsOneWidget);
+  });
+
+  testWidgets('a lost code shows up to be cancelled', (tester) async {
+    final api = _BotsApi()..createError = const ServiceCodeLostException();
+    await open(tester, api);
+    api.codes = <OpenServiceCode>[_openCode('svcenr_1', 'alerts2')];
+    await tester.enterText(name, 'alerts2');
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+    expect(find.text(l10n.botsCreateUnsure('alerts2')), findsOneWidget);
+    expect(cancelOf('svcenr_1'), findsOneWidget);
+  });
+
+  testWidgets('a list the server cut is said', (tester) async {
+    await open(tester, _BotsApi()..truncated = true);
+    expect(find.text(l10n.botsListCut), findsOneWidget);
+  });
+
+  testWidgets('a bot stopped with its owner does not read as working',
+      (tester) async {
+    final api = _BotsApi()
+      ..bots = <ServiceAccount>[
+        _bot('held', 'alerts', device: 'dev_1', ownerSuspended: true),
+      ];
+    await open(tester, api);
+    expect(
+      find.text(l10n.botsOwnerStoppedPill.toUpperCase()),
+      findsOneWidget,
+    );
+    // It can still be revoked for good.
+    expect(revokeOf('held'), findsOneWidget);
+    expect(find.text(l10n.botsListCut), findsNothing);
   });
 
   testWidgets('a failed load is not an empty list', (tester) async {

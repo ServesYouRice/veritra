@@ -67,6 +67,33 @@ void main() {
     });
   }
 
+  Future<ServiceAccountList> listing(String body) async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen(reply(200, body));
+    return _client(server.port).listServiceAccounts('token');
+  }
+
+  test('a listing holds the open codes, the owner and the cut', () async {
+    final list = await listing(
+      '{"service_accounts":[{"id":"acct_1","username":"alerts",'
+      '"owner_account_id":"acct_2","status":"active","owner_suspended":true,'
+      '"devices":[]}],"enrollment_codes":[{"id":"svcenr_1","username":"new",'
+      '"owner_account_id":"acct_2","created_at":"2026-12-31T10:00:00Z",'
+      '"expires_at":"2027-01-01T10:00:00Z"}],"truncated":true}',
+    );
+    expect(list.bots.single.ownerSuspended, isTrue);
+    expect(list.openCodes.single.id, 'svcenr_1');
+    expect(list.openCodes.single.expiresAt, DateTime.utc(2027, 1, 1, 10));
+    expect(list.truncated, isTrue);
+  });
+
+  test('a server from before open codes were listed still reads', () async {
+    final list = await listing('{"service_accounts":[]}');
+    expect(list.openCodes, isEmpty);
+    expect(list.truncated, isFalse);
+  });
+
   test('refused, not lost: nothing listens', () async {
     final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final port = server.port;
@@ -75,13 +102,14 @@ void main() {
   });
 }
 
+ApiClient _client(int port) => ApiClient(
+      baseUrl: 'http://127.0.0.1:$port',
+      transport: TransportPolicy.demo,
+    );
+
 Future<Object> _failure(int port) async {
-  final client = ApiClient(
-    baseUrl: 'http://127.0.0.1:$port',
-    transport: TransportPolicy.demo,
-  );
   try {
-    await client.createServiceAccount('token', 'alerts');
+    await _client(port).createServiceAccount('token', 'alerts');
   } catch (err) {
     return err;
   }
