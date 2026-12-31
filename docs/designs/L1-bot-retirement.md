@@ -59,9 +59,10 @@ bot kit refuses to send into a group that still holds it.
 `POST /api/v1/service-accounts/{id}/retire` takes the signed version. In one
 transaction it revokes every live device of the bot and stores the version.
 The same version again answers 204 and changes nothing, so a lost answer can be
-retried. A bot that was only revoked can be retired later. The owner may read
-the bot's list without sharing a chat with it, since the tool needs the list
-to sign. Migration 0100 widens the stored `change` value and is a contract step.
+retried. A bot that was only revoked can be retired later. Whoever may
+retire the bot (its owner, or an active instance owner or admin) may read the
+bot's list without sharing a chat with it, since the tool needs the list to
+sign. That reading is for bots only: a role opens no person's list. Migration 0100 widens the stored `change` value and is a contract step.
 
 ## Limits
 

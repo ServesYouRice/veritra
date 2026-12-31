@@ -106,3 +106,32 @@ func TestRetirementAfterARevocationAndWithoutAnOwnerKey(t *testing.T) {
 	w.expect(w.do(http.MethodPost, "/api/v1/service-accounts/"+bot.accountID+"/retire", w.ownerToken, map[string]interface{}{"device_list": statement}), http.StatusNoContent, "")
 	w.expect(w.do(http.MethodPost, "/api/v1/service-accounts/acct_00000000000000000000000000000000/retire", w.ownerToken, map[string]interface{}{"device_list": statement}), http.StatusNotFound, "not_found")
 }
+
+// Whoever may retire a bot can read the list the retirement is signed over:
+// an admin who neither owns the bot nor shares a chat with it too. The role
+// opens bots' lists only, and only while it lasts.
+func TestAnAdminReadsTheListOfABotItMayRetire(t *testing.T) {
+	w := newSvcWorld(t, nil)
+	w.botOwnerKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
+	bot := w.enrolBotWith("alerts", true)
+	adminToken, adminID, _ := w.svcAdmin("listadmin")
+	_, memberID := registerMemberWithID(t, w.handler, w.ownerToken, "listmember")
+	list := func(accountID string) svcResponse {
+		return w.do(http.MethodGet, "/api/v1/accounts/"+accountID+"/device-list?after=0", adminToken, nil)
+	}
+	unreadable := list("acct_00000000000000000000000000000000")
+	w.expect(unreadable, http.StatusNotFound, "not_found")
+	if r := list(memberID); r.status != http.StatusNotFound || !bytes.Equal(r.body, unreadable.body) {
+		t.Fatalf("an admin read a person's list: %d %s", r.status, r.body)
+	}
+	w.exec(`UPDATE accounts SET role = 'member' WHERE id = ?`, adminID)
+	w.expect(list(bot.accountID), http.StatusNotFound, "not_found")
+	w.exec(`UPDATE accounts SET role = 'admin' WHERE id = ?`, adminID)
+
+	chain := w.deviceList(adminToken, bot.accountID)
+	if len(chain) != 1 {
+		t.Fatalf("%d versions", len(chain))
+	}
+	w.expect(w.do(http.MethodPost, "/api/v1/service-accounts/"+bot.accountID+"/retire", adminToken,
+		map[string]interface{}{"device_list": w.retirement(bot.accountID, chain[0], w.botOwnerKey)}), http.StatusNoContent, "")
+}

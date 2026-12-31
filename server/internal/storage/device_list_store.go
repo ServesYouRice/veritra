@@ -539,15 +539,20 @@ type DeviceListQueryItem struct {
 }
 
 // deviceListReadable reports whether requester may read the account's list:
-// the account itself, a service account it owns (the owner signs the list's
-// retirement and need not share a chat with the bot), or an account that
-// shares a conversation with it. An unknown or deleted account is not readable.
+// the account itself, an account that shares a conversation with it, or, for
+// a service account, whoever may retire it: its owner, or an active instance
+// owner or admin (domain.CanManageInvites). The retirement is signed over the
+// list, so the right to retire needs the right to read, without a chat with
+// the bot. A person's list opens to no one by role. An unknown or deleted
+// account is not readable.
 func deviceListReadable(ctx context.Context, q rowQuerier, requesterID, accountID string) (bool, error) {
 	var readable bool
 	err := q.QueryRowContext(ctx, `
 		SELECT EXISTS(SELECT 1 FROM accounts WHERE id = ?1 AND deleted_at IS NULL)
 		   AND (?1 = ?2
-		    OR EXISTS(SELECT 1 FROM accounts WHERE id = ?1 AND kind = 'service' AND owner_account_id = ?2)
+		    OR EXISTS(SELECT 1 FROM accounts WHERE id = ?1 AND kind = 'service' AND (owner_account_id = ?2
+		        OR EXISTS(SELECT 1 FROM accounts m WHERE m.id = ?2 AND m.kind = 'person' AND m.role IN ('owner', 'admin')
+		                  AND m.status = 'active' AND m.deleted_at IS NULL)))
 		    OR EXISTS(
 		        SELECT 1 FROM memberships a JOIN memberships b ON b.conversation_id = a.conversation_id
 		        WHERE a.account_id = ?2 AND b.account_id = ?1 AND a.conversation_id IS NOT NULL))`,
