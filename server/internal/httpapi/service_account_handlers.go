@@ -147,13 +147,13 @@ func (a *API) revokeServiceDevice(w http.ResponseWriter, r *http.Request, princi
 		writeError(w, http.StatusBadRequest, "invalid_device_id")
 		return
 	}
-	revoked, already, err := a.Store.RevokeServiceDevice(r.Context(), record.ID, deviceID)
+	revoked, already, err := a.Store.RevokeServiceDevice(r.Context(), principal.AccountID, record.ID, deviceID)
 	if err != nil {
 		handleStorageError(w, err)
 		return
 	}
 	if !already {
-		a.announceServiceDeviceRevoked(r, principal.AccountID, revoked)
+		a.announceServiceDeviceRevoked(r, revoked)
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -178,30 +178,25 @@ func (a *API) retireServiceAccount(w http.ResponseWriter, r *http.Request, princ
 		writeError(w, http.StatusBadRequest, "device_list_required")
 		return
 	}
-	retired, err := a.Store.RetireServiceAccount(r.Context(), record.ID, req.DeviceList)
+	retired, err := a.Store.RetireServiceAccount(r.Context(), principal.AccountID, record.ID, req.DeviceList)
 	if err != nil {
 		handleStorageError(w, err)
 		return
 	}
 	for _, revoked := range retired.Revoked {
-		a.announceServiceDeviceRevoked(r, principal.AccountID, revoked)
+		a.announceServiceDeviceRevoked(r, revoked)
 	}
 	a.publishDeviceListEvent(r, record.ID, retired.DeviceList, devicelist.ChangeRetire)
-	if retired.DeviceList != nil {
-		a.recordAuditEvent(r.Context(), &principal.AccountID, "service_account.retired", map[string]string{"account_id": record.ID})
-	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // announceServiceDeviceRevoked publishes a committed revocation of a service
-// account's device, closes its sockets and writes the audit rows.
-func (a *API) announceServiceDeviceRevoked(r *http.Request, actorAccountID string, revoked storage.AccountDeviceRevocation) {
+// account's device and closes its sockets.
+func (a *API) announceServiceDeviceRevoked(r *http.Request, revoked storage.AccountDeviceRevocation) {
 	a.publishCommittedEvent(r.Context(), []string{revoked.AccountID}, realtime.Event{Version: "v1", Type: "device.revoked", ID: revoked.EventID,
 		Payload: map[string]string{"device_id": revoked.DeviceID}, CreatedAt: time.Now().UTC()})
 	a.publishRevocationsPending(r.Context(), revoked.AccountID, revoked.DeviceID, revoked.MLSRevocations)
 	a.Hub.DisconnectDevice(revoked.AccountID, revoked.DeviceID)
-	a.recordAuditEvent(r.Context(), &actorAccountID, "device.revoked", map[string]string{"device_id": revoked.DeviceID})
-	a.recordAuditEvent(r.Context(), &actorAccountID, "service_account.revoked", map[string]string{"account_id": revoked.AccountID, "device_id": revoked.DeviceID})
 }
 
 // setServiceAccountStatus suspends ("suspended") or reactivates ("active")

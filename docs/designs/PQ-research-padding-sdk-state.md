@@ -6,7 +6,8 @@ part A are built since 2026-12-25; A4 is not. Steps B1 to B5 of part B are
 built since 2026-12-31 (`sdk/core/src/store.rs`,
 [evidence](../../testing/evidence/2026-12-31-sdk-per-group-state.md)), with
 two differences: the core's root is the only index of the records, and their
-file names are keyed hashes, so the directory names no conversation. B6 is
+file names are keyed hashes and their contents are sealed once more, so the
+directory names no conversation. B6 is
 open. "Today" below means
 2026-12-07. **(unverified)** marks what could not be checked from this machine.
 

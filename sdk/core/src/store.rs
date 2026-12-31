@@ -12,11 +12,17 @@
 //!            | u32be len | core root (MlsDevice::seal_changes)
 //!            | [12] nonce | AES-256-GCM(sdk_key, nonce, state JSON,
 //!              aad = header || SHA-256(core root))
-//! records/<name>.<generation> = one sealed core record
+//! records/<name>.<generation> = [12] nonce | AES-256-GCM(record_key, nonce,
+//!              one sealed core record, aad = the file's name)
 //! name       = hex SHA-256("veritra-sdk-record-name-v1" || key || kind || id)
 //! sdk_key    = SHA-256("veritra-sdk-state-key-v1" || key)
+//! record_key = SHA-256("veritra-sdk-record-key-v1" || key)
 //! state.counter = u64be generation  (written after state.root)
 //! ```
+//!
+//! A core record is sealed already, but its header names the group in the
+//! clear: the second layer keeps the conversation IDs from whoever has the
+//! files and not the key, as the one file of format 1 did.
 //!
 //! Write order: the new record files (synced, then their directory),
 //! `state.root` by rename, `state.counter`, and last the removal of record
@@ -69,7 +75,7 @@ const LOCK: &str = "state.lock";
 /// Largest `state.root` (or `state.sealed`) written and read back.
 const MAX_FILE_BYTES: u64 = 40 * 1024 * 1024;
 /// Largest record file read back: the core's cap on a group record
-/// (128 MiB) and its header.
+/// (128 MiB), its header and the layer around it.
 const MAX_RECORD_BYTES: u64 = (128 * 1024 + 64) * 1024;
 /// The record kind of a group in the core's format 4; its ID is the raw
 /// group ID.
@@ -117,11 +123,50 @@ impl StateKey {
         result
     }
 
-    fn sdk_key(&self) -> [u8; 32] {
+    fn derive(&self, label: &[u8]) -> [u8; 32] {
         let mut hasher = Sha256::new();
-        hasher.update(b"veritra-sdk-state-key-v1");
+        hasher.update(label);
         hasher.update(self.0);
         hasher.finalize().into()
+    }
+
+    fn sdk_key(&self) -> [u8; 32] {
+        self.derive(b"veritra-sdk-state-key-v1")
+    }
+
+    /// The file `name` holding the core record `record`.
+    fn wrap_record(&self, name: &str, record: &[u8]) -> Result<Vec<u8>, SdkError> {
+        let key = self.derive(b"veritra-sdk-record-key-v1");
+        let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| SdkError::Crypto)?;
+        let mut nonce = [0u8; 12];
+        crate::payload::random_fill(&mut nonce);
+        let mut out = nonce.to_vec();
+        let nonce = Nonce::try_from(nonce.as_slice()).map_err(|_| SdkError::Crypto)?;
+        let payload = Payload {
+            msg: record,
+            aad: name.as_bytes(),
+        };
+        out.extend_from_slice(
+            &cipher
+                .encrypt(&nonce, payload)
+                .map_err(|_| SdkError::Crypto)?,
+        );
+        Ok(out)
+    }
+
+    /// The core record in the file `name`. One that is not the file written
+    /// under that name counts as replaced.
+    fn unwrap_record(&self, name: &str, file: &[u8]) -> Result<Vec<u8>, SdkError> {
+        const REPLACED: SdkError = SdkError::StateRollback;
+        let (nonce, msg) = file.split_at_checked(12).ok_or(REPLACED)?;
+        let key = self.derive(b"veritra-sdk-record-key-v1");
+        let cipher = Aes256Gcm::new_from_slice(&key).map_err(|_| SdkError::Crypto)?;
+        let nonce = Nonce::try_from(nonce).map_err(|_| REPLACED)?;
+        let payload = Payload {
+            msg,
+            aad: name.as_bytes(),
+        };
+        cipher.decrypt(&nonce, payload).map_err(|_| REPLACED)
     }
 
     /// A record's file name without its generation. Keyed, so the directory
@@ -296,8 +341,11 @@ impl Store {
             .map(|(kind, id, generation)| (self.key.record_name(kind, id), generation))
             .collect();
         for (name, generation) in &records {
-            let sealed = read_capped(&self.record_path(name, *generation), MAX_RECORD_BYTES)?
+            let file = read_capped(&self.record_path(name, *generation), MAX_RECORD_BYTES)?
                 .ok_or(SdkError::StateRollback)?;
+            let sealed = self
+                .key
+                .unwrap_record(&record_file(name, *generation), &file)?;
             // The root names the digest: an older or foreign record under
             // this name is refused.
             loader.add(&sealed).map_err(|_| SdkError::StateRollback)?;
@@ -451,7 +499,8 @@ impl Store {
             let replaced = match &change.sealed {
                 Some(sealed) => {
                     self.step()?;
-                    write_synced(&self.record_path(&name, counter), sealed)?;
+                    let file = self.key.wrap_record(&record_file(&name, counter), sealed)?;
+                    write_synced(&self.record_path(&name, counter), &file)?;
                     wrote = true;
                     records.insert(name.clone(), counter)
                 }
@@ -482,7 +531,7 @@ impl Store {
     }
 
     fn record_path(&self, name: &str, generation: u64) -> PathBuf {
-        self.dir.join(RECORDS).join(format!("{name}.{generation}"))
+        self.dir.join(RECORDS).join(record_file(name, generation))
     }
 
     /// Removes what a crash or the migration left behind: record files the
@@ -527,6 +576,11 @@ impl Store {
     pub fn counter(&self) -> u64 {
         self.counter
     }
+}
+
+/// The file name of generation `generation` of the record `name`.
+fn record_file(name: &str, generation: u64) -> String {
+    format!("{name}.{generation}")
 }
 
 fn aad(header: &[u8], mls: &[u8]) -> Vec<u8> {
@@ -696,7 +750,11 @@ mod tests {
         let mut store = open(&dir);
         store.save(&mut device, b"one").unwrap();
         let first = files(&dir);
-        // The names give away neither the conversation nor the kind.
+        // Neither a name nor a file gives away the conversation.
+        for (path, bytes) in &first {
+            let clear = bytes.windows(6).any(|w| w == b"conv_a" || w == b"conv_b");
+            assert!(!clear, "{} names a conversation", path.display());
+        }
         assert_eq!(first.len(), 2 + 3);
         let mut group = device.load_group(b"conv_a").unwrap();
         device.encrypt(&mut group, b"hello").unwrap();
@@ -748,6 +806,12 @@ mod tests {
         };
         // The record as it was one step earlier: that ratchet step was used.
         refused(&|| fs::write(dir.join(name(b"conv_a", 2)), &old).unwrap());
+        // The same with its outer layer made for the new name: the root's
+        // digest refuses it.
+        let file = |generation| record_file(&key().record_name(KIND_GROUP, b"conv_a"), generation);
+        let older = key().unwrap_record(&file(1), &old).unwrap();
+        let older = key().wrap_record(&file(2), &older).unwrap();
+        refused(&|| fs::write(dir.join(name(b"conv_a", 2)), &older).unwrap());
         refused(&|| fs::remove_file(dir.join(name(b"conv_a", 2))).unwrap());
         refused(&|| fs::write(dir.join(name(b"conv_a", 2)), &good[&name(b"conv_b", 1)]).unwrap());
         restore(&dir, &good);

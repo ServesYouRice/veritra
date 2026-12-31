@@ -223,6 +223,10 @@ func (s *Store) ReserveServiceEnrollment(ctx context.Context, code string) (Enro
 	}
 	reservation, err := s.createEnrollmentReservationWith(ctx, "service", nil, &live.id, accountID)
 	if err != nil {
+		// Cancelled since it was read: the reservation has no code to point at.
+		if _, gone := liveServiceEnrollmentTx(ctx, s.db, code); errors.Is(gone, ErrServiceEnrollmentInvalid) {
+			return EnrollmentReservation{}, gone
+		}
 		return EnrollmentReservation{}, err
 	}
 	return reservation, nil
@@ -621,8 +625,9 @@ func (s *Store) CancelServiceEnrollmentCode(ctx context.Context, actorAccountID 
 // RevokeServiceDevice revokes one device of a service account, as
 // RevokeDeviceWithDeviceList does. already is true, and nothing changed,
 // when it was revoked before: there is then no event to announce and nothing
-// to log a second time.
-func (s *Store) RevokeServiceDevice(ctx context.Context, accountID, deviceID string) (revoked AccountDeviceRevocation, already bool, err error) {
+// to log a second time. The audit rows, in actorAccountID's name, commit with
+// the revocation, as nothing would write them later.
+func (s *Store) RevokeServiceDevice(ctx context.Context, actorAccountID, accountID, deviceID string) (revoked AccountDeviceRevocation, already bool, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return AccountDeviceRevocation{}, false, err
@@ -639,10 +644,20 @@ func (s *Store) RevokeServiceDevice(ctx context.Context, accountID, deviceID str
 	if err != nil {
 		return AccountDeviceRevocation{}, false, err
 	}
+	if err := auditServiceDeviceRevokedTx(ctx, tx, actorAccountID, accountID, deviceID); err != nil {
+		return AccountDeviceRevocation{}, false, err
+	}
 	if err := tx.Commit(); err != nil {
 		return AccountDeviceRevocation{}, false, err
 	}
 	return AccountDeviceRevocation{AccountID: accountID, DeviceID: deviceID, EventID: eventID, MLSRevocations: queued}, false, nil
+}
+
+func auditServiceDeviceRevokedTx(ctx context.Context, tx *sql.Tx, actorAccountID, accountID, deviceID string) error {
+	if err := insertAuditEvent(ctx, tx, &actorAccountID, "device.revoked", map[string]string{"device_id": deviceID}); err != nil {
+		return err
+	}
+	return insertAuditEvent(ctx, tx, &actorAccountID, "service_account.revoked", map[string]string{"account_id": accountID, "device_id": deviceID})
 }
 
 // SetServiceAccountStatus suspends or reactivates a service account. A

@@ -1287,7 +1287,16 @@ impl Session {
             if !heads.contains_key(&leaf.account_id) {
                 let account =
                     String::from_utf8(leaf.account_id.clone()).map_err(|_| SdkError::Crypto)?;
-                let chain = self.device_list(&account)?;
+                let chain = match self.device_list(&account) {
+                    Ok(chain) => chain,
+                    Err(error) => {
+                        // What the lists before this one said stays, as below.
+                        if !heads.is_empty() {
+                            self.save()?;
+                        }
+                        return Err(error);
+                    }
+                };
                 heads.insert(leaf.account_id.clone(), chain);
             }
             let chain = &heads[&leaf.account_id];
