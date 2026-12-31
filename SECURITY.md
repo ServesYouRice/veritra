@@ -1,10 +1,10 @@
 # Security Policy
 
-Veritra is currently an MVP foundation and has not received a production security audit.
+Veritra is an alpha. It has not had an independent security review, and nothing has been released.
 
 ## Supported Versions
 
-Only the main development branch is supported during the initial MVP phase.
+Only the `main` branch is supported until the first release.
 
 ## Reporting Vulnerabilities
 
@@ -14,6 +14,9 @@ Maintainers aim to acknowledge reports within 3 business days, provide an initia
 
 ## Current Security Caveats
 
-- Production E2EE is not complete. MLS/OpenMLS integration is the selected direction, but the current server only enforces ciphertext-only persistence boundaries.
-- Push providers, encrypted backup, and WebRTC media are scaffolded or documented until production integrations are complete.
-- Self-hosters should run behind HTTPS for any non-LAN deployment.
+- **The encryption is unreviewed.** Messages are end-to-end encrypted with MLS (OpenMLS, one post-quantum suite), and the server stores ciphertext only. Demo builds use it and say "unreviewed encryption". Release builds keep messaging switched off until an independent review and tests on signed devices pass ([`STATE.md`](STATE.md#release-gates)).
+- **Release candidates.** The pinned OpenMLS and voprf versions are release candidates and are replaced by stable ones before any release.
+- **Built, but not proven on real devices:** push (FCM, APNs, Web Push), calls, camera and screen sharing, and encrypted backups. Calls, camera and screen sharing exist in demo builds only.
+- **What the server still sees:** accounts, devices, memberships, conversations, times, sizes and network addresses. The full list is in [`docs/security-review.md`](docs/security-review.md).
+- **Off by default, and to stay off until the review:** sealed sender (`PRIVATE_MESSENGER_SEALED_SENDER`) and channel history for new members (`PRIVATE_MESSENGER_C7_HISTORY`).
+- **HTTPS is required** outside your own machine: the apps refuse plain HTTP, except demo builds talking to the same machine.

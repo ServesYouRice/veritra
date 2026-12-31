@@ -7,38 +7,41 @@ Orientation for someone new to the repository: what it is, how it is put
 together, and how to run it. **Current work and status live in
 [`STATE.md`](../STATE.md)**, not here.
 
-**Snapshot:** server behaviour below verified at commit `6c22e44` on 2026-08-05.
+**Checked** against the code at `96bbaf3` on 2026-12-30: the server was built and
+started, and the rest was read. Version numbers that change often (crypto ABI,
+local schema, migrations) are left out on purpose; this prints them for any
+commit: `python3 scripts/release-inventory.py --commit <sha>`.
 
 ---
 
 ## 1. Does it start by itself?
 
-**Yes.** Built and run from a clean checkout — no config, no setup.
+**Yes, in development mode.** No config file is needed:
 
 ```sh
-cd server && go run ./cmd/messenger-server serve
+cd server && PRIVATE_MESSENGER_ENV=development go run ./cmd/messenger-server serve
 ```
 
 | Check | Result |
 | --- | --- |
-| Build (Go 1.25.12 auto-fetched) | ✅ clean |
-| Start with zero config | ✅ `server_starting addr=:8080` |
-| 23 migrations applied on boot | ✅ automatic |
+| Build (Go version in `.go-version`) | ✅ clean |
+| Start | ✅ `server_starting addr=:8080`, migrations run on their own |
 | `GET /healthz` | ✅ `200` `{"status":"ok"}` |
-| `GET /api/v1/setup/status` | ✅ `{"instance_name":"Veritra","setup_required":true}` |
-| `GET /setup` | ✅ page renders |
+| `GET /api/v1/setup/status` | ✅ `"setup_required":true` |
+| `GET /setup` | ✅ a notice only; setup needs an app |
 | `doctor` | ✅ `storage: ok` |
-| Data dir created | ✅ `db` + `blobs/` + writer lock |
+| Data directory | ✅ database, `blobs/` and writer locks |
 
-**Caveat:** it starts and serves, but you **cannot finish setup or send a message** — see §3.
-
-Safety gates also verified to fire correctly:
+Without `PRIVATE_MESSENGER_ENV` the server runs as `production` and refuses to
+start until it is configured. Its safety gates:
 
 | Scenario | Behaviour |
 | --- | --- |
-| `ENV=production`, fresh DB, no setup token | ⛔ refuses to start |
-| `ENV=production`, `0.0.0.0`, no trusted proxies | ⛔ refuses to start |
-| Second process on same data dir | ⛔ refuses (`.veritra-server.lock`) |
+| Production, `0.0.0.0` or `:8080`, no trusted proxies | ⛔ refuses to start |
+| Production, fresh database, no setup token | ⛔ refuses to start |
+| Second process on the same data directory | ⛔ refuses (`.veritra-server.lock`) |
+
+To use the apps as well, follow [`demo.md`](demo.md).
 
 ---
 
@@ -46,19 +49,19 @@ Safety gates also verified to fire correctly:
 
 ```mermaid
 flowchart LR
-    subgraph PHONE["📱 Flutter app (Android / iOS)"]
+    subgraph PHONE["📱 Flutter app (Android, iOS, Windows, macOS, Linux)"]
         direction TB
         UI["UI · chats, communities, settings"]
         CORE["Core · state, sync, outbox, pagination"]
         LDB[("Encrypted SQLite<br/>SQLite3MC + ChaCha20")]
-        RS["🦀 Rust crypto (OpenMLS)<br/>C ABI v4"]
+        RS["🦀 Rust crypto (OpenMLS,<br/>post-quantum suite)"]
         UI --> CORE --> LDB
         CORE --> RS
     end
 
     subgraph SRV["🖥️ Go server (one binary)"]
         direction TB
-        API["HTTP API + WebSocket<br/>~65 routes"]
+        API["HTTP API + WebSocket"]
         DOM["Domain · messaging, permissions"]
         SDB[("SQLite<br/>ciphertext + metadata only")]
         BLB[("Local blobs<br/>encrypted attachments")]
@@ -69,7 +72,8 @@ flowchart LR
     PHONE -->|"HTTPS · ciphertext envelopes"| API
     PHONE <-->|"WebSocket · sync events"| API
     SRV -.->|"generic wake only"| PUSH["FCM / APNs / WebPush"]
-    PHONE <-.->|"DTLS-SRTP media"| TURN["Self-hosted TURN"]
+    PHONE <-.->|"one-to-one calls, DTLS-SRTP"| TURN["Self-hosted TURN"]
+    PHONE <-.->|"group rooms, frames encrypted end to end"| SFU["Self-hosted LiveKit"]
 ```
 
 **The rule that shapes everything:** the server never sees plaintext. It stores
@@ -80,72 +84,63 @@ content search, no telemetry, no admin plaintext access.
 
 ## 3. ⚠️ The one thing to understand: the crypto gate
 
-Production crypto is **built and tested, then deliberately unplugged.**
+The encryption is **built, tested and used by the demo builds, and kept out of
+release builds on purpose** until an independent review has passed.
 
 ```mermaid
 flowchart TB
-    subgraph BUILT["✅ Built · tested · passing"]
-        F["ffi.rs — 21 live functions<br/>device handles, group create/join/add/remove,<br/>commit processing, encrypt/decrypt, attachments"]
-        N["native_crypto_service.dart (521 lines)<br/>implements MlsConversationCryptoService"]
-        S["Server MLS routes, key packages,<br/>revocations, envelopes, blobs"]
-    end
-
-    subgraph CUT["⛔ Deliberately cut"]
-        M["main.dart:19<br/>wires UnavailableCryptoService()"]
-        L["lib.rs — 3 legacy entry points<br/>return PM_CRYPTO_UNAVAILABLE"]
-    end
-
-    G["scripts/release-readiness.sh<br/>greps for both markers → exit 1"]
-
-    BUILT -.->|"not connected"| CUT
-    CUT --> G
-    G --> R["🚫 Release blocked"]
+    CORE["Rust core (OpenMLS) + Dart service<br/>groups, messages, attachments,<br/>device linking, recovery, backups"]
+    DEMO["mobile/lib/main_demo.dart<br/>uses the real encryption,<br/>labelled 'unreviewed'"]
+    REL["mobile/lib/main.dart<br/>wires UnavailableCryptoService()"]
+    G["scripts/release-readiness.sh<br/>stops while the gate markers are there"]
+    CORE --> DEMO
+    CORE -.->|"not connected"| REL
+    REL --> G --> R["🚫 Release blocked"]
 ```
 
-Both halves were confirmed at this snapshot: the Rust suite passes **17/17**,
-including `ffi_group_lifecycle_exchanges_and_revokes_messages` — a full
-two-device MLS exchange through the C ABI. And `release-readiness.sh` correctly
-reports `release blocked: production MLS crypto is not wired`.
+| | Demo build | Release build |
+| --- | --- | --- |
+| Owner setup, sign-up, messages, attachments | ✅ real encryption, unreviewed | ⛔ unavailable |
+| Groups, communities, channels | ✅ | ⛔ unavailable |
+| Calls and group rooms | ✅ with your own TURN and LiveKit | ⛔ unavailable |
+| Plain HTTP | only to the same machine | never |
 
-**What this means in the app:**
-
-| Works today | Blocked by the gate |
-| --- | --- |
-| Browse, navigate, connect UI | Sending / reading any message |
-| Named DMs, groups, rosters | Owner setup (needs a real device key) |
-| Block, mute, leave, remove | Reply, edit, delete, reactions |
-| Pagination, search metadata | Attachments (pick, upload, preview) |
-| Device list, invites, settings | Safety-number display |
+The Rust library also reports itself as unavailable (`pm_crypto_available()` in
+`crypto/rust/src/lib.rs`). `scripts/check-demo-boundary.sh` keeps demo code out of
+the release entry point. Never ship a demo build as a release. What opens the
+gate is in [`STATE.md`](../STATE.md#release-gates).
 
 ---
 
 ## 4. Code map
 
-| Area | Path | Size | Status |
-| --- | --- | --- | --- |
-| Go server | `server/` | 15.3k LOC | ✅ complete, tests pass |
-| Flutter app | `mobile/lib/` | 14.0k LOC | 🟡 complete except crypto-gated UI |
-| Rust crypto | `crypto/rust/` | 2.3k LOC | 🟡 complete, ABI not wired |
-| Migrations | `server/migrations/` | 23 files | ✅ |
-| Deploy | `deploy/` | Compose · Caddy · systemd | ✅ |
-| Design | [`design.md`](design.md) | palette + per-screen spec | 🟡 K2 · Bone, landing as I28 |
-| Branding | [`branding/`](branding/) | marks, wordmarks, icons | ✅ |
-| State | [`STATE.md`](../STATE.md) | — | single source of truth |
+| Area | Path | What it is |
+| --- | --- | --- |
+| Go server | `server/` | One binary, its migrations and the setup notice |
+| Apps | `mobile/` | One Flutter code base for five platforms |
+| Rust crypto | `crypto/rust/` | OpenMLS core and the C ABI the app loads |
+| Client SDK | `sdk/` | `core` (Rust SDK), `notify` (alert bot), `testclient`, shared `vectors`; see [`sdk.md`](sdk.md) |
+| Deploy | `deploy/` | Compose, Caddy, systemd, monitoring rules, a LiveKit example |
+| Release | `release/`, `scripts/` | Release policy, checks, builds; see [`release-engineering.md`](release-engineering.md) |
+| Evidence | `testing/` | Recorded runs and shared test vectors |
+| Design | [`design.md`](design.md), [`designs/`](designs/) | Look and screens; one design note per larger feature |
+| Branding | [`branding/`](branding/) | Marks, wordmarks, icons |
+| State | [`STATE.md`](../STATE.md) | Single source of truth for status |
 
 ### Server modules
 
 ```mermaid
 flowchart TB
-    CMD["cmd/messenger-server<br/>serve · init · migrate · doctor<br/>backup · restore · healthcheck"]
+    CMD["cmd/messenger-server<br/>serve and the admin commands (§8)"]
     APP["internal/app<br/>lifecycle, rate limit, metrics,<br/>security headers, retention sweeper"]
-    HTTP["internal/httpapi<br/>auth · conversations · MLS · content<br/>calls · admin · user controls"]
+    HTTP["internal/httpapi<br/>auth · conversations · MLS · content<br/>device lists · recovery · bots<br/>calls · admin · user controls"]
 
     subgraph IFACE["Swappable interfaces"]
         ST["storage<br/>SQLite"]
         UP["uploads<br/>local blobs"]
-        PU["push<br/>FCM · APNs · WebPush"]
+        PU["push<br/>FCM · APNs · UnifiedPush / WebPush"]
         RT["realtime<br/>WebSocket hub"]
-        WR["webrtc<br/>call signaling"]
+        WR["webrtc<br/>TURN and LiveKit access"]
     end
 
     CMD --> APP --> HTTP --> DOM["domain + messaging<br/>(no HTTP knowledge)"]
@@ -246,17 +241,19 @@ flowchart LR
 | **Binary + systemd** | `deploy/systemd/` | your own proxy | bare metal / VPS |
 | **Docker Compose** | `docker compose up` | your own proxy | existing proxy setup |
 | **Compose + Caddy** ⭐ | `docker compose --profile caddy up` | automatic Let's Encrypt | most self-hosters |
-| **Container image** | `ghcr.io/servesyourice/veritra` | — | published on `v*` tag |
+| **Container image** | `ghcr.io/servesyourice/veritra` | — | no release published yet |
 
 **Hardening already in place:** scratch base image (no shell), non-root UID
 65532, `no-new-privileges`, memory/PID limits, loopback-only HTTP binding,
 single-writer lock, `/readyz` drain on shutdown.
 
 **Supported design:** exactly one node, SQLite, local blobs.
-**Out of scope:** PostgreSQL, S3, NATS, federation, multi-node.
+**Maybe later, optional:** PostgreSQL or S3-compatible storage behind the existing
+interfaces. **Out of scope:** NATS, federation, several nodes.
 
 **Optional add-ons** (all off by default): FCM · APNs · WebPush · self-hosted
-TURN for calls · Prometheus metrics on a private `:9090`.
+TURN and LiveKit for calls · off-host backups to S3-compatible storage ·
+Prometheus metrics on a private `:9090`.
 
 ---
 
@@ -265,8 +262,9 @@ TURN for calls · Prometheus metrics on a private `:9090`.
 **Status lives in one place: [`STATE.md`](../STATE.md).** Open work, decisions,
 release gates and evidence pointers are all there. This
 document deliberately does not repeat them — the duplicate copy is what went
-stale last time. In shape: the local work queue is done; what is left waits on
-people (a reviewer), hardware (signed devices), accounts (hosting) or upstream.
+stale last time. In shape: most features are built; a release waits on people
+(a reviewer), hardware (signed devices), accounts (hosting, signing) and stable
+upstream crypto releases.
 
 ### Sequencing (decisions D06 and D10)
 
@@ -286,10 +284,10 @@ first, and independent review, signing and device evidence wait until all three
 phases are done. Mobile is still the first release. Desktop follows as **additional Flutter
 targets in this repository**, reusing the reviewed Rust core — not a fork, which
 would owe a separate independent security review for a second copy of the same
-protocol. Embedding is deferred until someone answers whether embedded
-conversations stay end-to-end encrypted; if they do, the deliverable is a client
-SDK, because there is no server-side key to hand a drop-in widget. Full triggers
-are in the roadmap section of [`STATE.md`](../STATE.md#roadmap).
+protocol. Embedded conversations stay end-to-end encrypted (D19), so phase 3 is a
+client SDK, because there is no server-side key to hand a drop-in widget. Its
+first slice was built early for the alert bot (D139); the rest is deferred. More
+is in the roadmap section of [`STATE.md`](../STATE.md#roadmap).
 
 A self-hosted internal-network deployment is Phase 2 plus this same server. It
 needs no server change.
@@ -300,13 +298,13 @@ needs no server change.
 
 The last full recorded run, its date and its results are in
 [`testing/evidence/`](../testing/evidence/) (the newest is
-`verification-2026-10-23.md`). Reproduce with the commands in §8 — they fall back to pinned
+`verification-2026-10-28.md`); later changes have their own files there and CI
+runs on every push. Reproduce with the commands in §8 — they fall back to pinned
 Docker images when a toolchain is missing, so the checks are runnable anywhere
 Docker is.
 
-Two results are worth knowing before you run them: `release-readiness.sh` is
-**expected to fail** at the intentional crypto gate, and `cargo-audit` is
-**conditional** on the time-bounded I27 exceptions.
+One result is worth knowing before you run them: `release-readiness.sh` is
+**expected to fail** while the release gates are closed.
 
 ---
 
@@ -317,6 +315,7 @@ Two results are worth knowing before you run them: `release-readiness.sh` is
 ./scripts/lint.sh       # formatters + linters
 ./scripts/verify.sh     # complete gate; no environment-dependent skips
 ./scripts/dev.sh        # local dev server
+./scripts/demo.sh       # demo server for the demo apps
 ```
 
 `test.sh` and `lint.sh` are fast developer paths with pinned Docker fallbacks.
@@ -331,7 +330,9 @@ to be a vulnerability scanner.
 ```sh
 # server subcommands
 messenger-server serve | init | migrate | doctor | healthcheck
-messenger-server backup <dir> | restore <dir>
+messenger-server backup <dir> | verify-backup <dir> | restore <dir>
+messenger-server scheduled-backup | generate-setup-token
+messenger-server schema-range | version
 messenger-server reset-owner-password --account <u> --password-file <f>
 ```
 
@@ -341,11 +342,7 @@ messenger-server reset-owner-password --account <u> --password-file <f>
 
 | | |
 | --- | --- |
-| **Does it start?** | ✅ Yes — clean, zero config, self-migrating |
-| **Is it usable?** | ❌ No — messaging is intentionally fail-closed |
-| **Is the code done?** | ✅ Essentially — see [`STATE.md`](../STATE.md) |
-| **What's left?** | product features, plus a reviewer, devices, hosting accounts and one upstream release |
-
-The engineering holds together. What remains is the independent crypto review,
-signed-device evidence, the first real deployment, one upstream crypto release,
-and the product features listed in [`STATE.md`](../STATE.md#recommended-next).
+| **Does it start?** | ✅ Yes, in development mode with no config |
+| **Can I try it?** | ✅ Yes, as a local demo ([`demo.md`](demo.md)) with unreviewed encryption |
+| **Can I rely on it?** | ❌ No. Release builds keep messaging off |
+| **What's left?** | the independent crypto review, tests on signed devices, stable OpenMLS and voprf releases, a first real deployment, and the open packages in [`STATE.md`](../STATE.md#build-plan) |
