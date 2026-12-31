@@ -640,8 +640,12 @@ mod tests {
         dir
     }
 
+    fn key_bytes() -> [u8; 32] {
+        std::array::from_fn(|i| i as u8 + 1)
+    }
+
     fn key() -> StateKey {
-        StateKey::from_bytes(&[7u8; 32]).unwrap()
+        StateKey::from_bytes(&key_bytes()).unwrap()
     }
 
     fn ids(_: &[u8]) -> Result<(String, String), SdkError> {
@@ -684,7 +688,7 @@ mod tests {
     /// What `Store::save` wrote before format 2.
     fn write_one_file(dir: &Path, device: &MlsDevice, counter: u64, state: &[u8]) {
         fs::create_dir_all(dir).unwrap();
-        let mls = device.seal_state(&[7u8; 32], counter).unwrap();
+        let mls = device.seal_state(&key_bytes(), counter).unwrap();
         let mut out = MAGIC.to_vec();
         out.push(VERSION_ONE_FILE);
         out.extend_from_slice(&counter.to_be_bytes());

@@ -2119,7 +2119,8 @@ mod tests {
         let peer = Peer::new("2");
         let (_, welcome) = peer.invite("conv_big", 138, Some(&session.device));
         session.save().unwrap();
-        assert!(session.device.seal_state(&[5u8; 32], 9).is_ok());
+        let any_key: [u8; 32] = std::array::from_fn(|i| i as u8 + 1);
+        assert!(session.device.seal_state(&any_key, 9).is_ok());
         server.events(
             0,
             &[
@@ -2138,7 +2139,7 @@ mod tests {
         assert_eq!((report.welcomes, report.texts_received), (1, 1));
         assert_eq!(report.paused_conversations, 0);
         // The old format refuses this group, so this test covers its case.
-        assert!(session.device.seal_state(&[5u8; 32], 9).is_err());
+        assert!(session.device.seal_state(&any_key, 9).is_err());
         drop(session);
         let session = open_session(&dir, &server, None);
         assert_eq!(session.joined_conversations(), ["conv_big"]);

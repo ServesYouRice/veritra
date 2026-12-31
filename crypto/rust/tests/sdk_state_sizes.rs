@@ -16,7 +16,11 @@
 use private_messenger_crypto::mls::{MemberAdd, MlsDevice};
 
 const GROUP_ID: &[u8] = b"conv_sdk_state_sizes";
-const KEY: [u8; 32] = [0x55; 32];
+
+/// Any key does: only sizes are measured.
+fn key() -> [u8; 32] {
+    std::array::from_fn(|i| i as u8 + 1)
+}
 
 /// Bytes of a group record: 48 KB and 63 KB for each device, with a tenth
 /// to spare.
@@ -65,8 +69,8 @@ fn measure(leaves: usize) -> (usize, bool) {
             .process_commit(&mut joined_group, &update.commit)
             .unwrap();
     }
-    let one_file = joined.seal_state(&KEY, 1).is_ok();
-    let set = joined.seal_changes(&KEY, 1).unwrap();
+    let one_file = joined.seal_state(&key(), 1).is_ok();
+    let set = joined.seal_changes(&key(), 1).unwrap();
     let record = set
         .changes
         .iter()
