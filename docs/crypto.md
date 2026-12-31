@@ -1434,6 +1434,14 @@ device key, the code-signing certificate or the recovery key).
 The crypto surface (ABI v5, payload semantics, local schema v7) froze after
 Stage 1. Every later change is listed here for the G25 reviewer.
 
+- **The SDK stores format 4 (2026-12-31; no ABI, wire or app schema
+  change):** the SDK session (`sdk/core/src/store.rs`) seals with
+  `seal_changes` and restores with `RestoreLoader`, as the app does, and moves
+  its older format 3 state with `migrate_v3`. The core gains one Rust-only
+  accessor, `RestoreLoader::listed`: the `(kind, id, generation)` of each
+  record an opened root names, so the caller knows which files to read. After
+  a refused Welcome or commit the SDK goes back to its last sealed state
+  before it seals again.
 - **Owner key and retirement of a bot's list (2026-12-28, crypto ABI 30;
   server migration 0100, a contract step; no local schema, payload or existing
   vector change):** a bot's genesis may name an Ed25519 owner key, and that key

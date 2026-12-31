@@ -37,7 +37,7 @@ use guard::{GuardState, Notice};
 use sources::Http;
 use veritra_sdk::http::{Client, ServerUrl};
 use veritra_sdk::owner::{self, OwnerKey};
-use veritra_sdk::session::Session;
+use veritra_sdk::session::{Session, CONVERSATION_PAUSED};
 use veritra_sdk::store::{StateKey, Store};
 use veritra_sdk::SdkError;
 
@@ -522,8 +522,17 @@ fn run(config: &Config, once: bool) -> Result<(), SdkError> {
             }
             // A transient failure: try again next cycle; Healthchecks notices
             // if it keeps failing (no ping).
-            Err(error @ (SdkError::Network { .. } | SdkError::RateLimited { .. })) => {
+            // So does a full outbox: every cycle first delivers from it.
+            Err(
+                error @ (SdkError::Network { .. }
+                | SdkError::RateLimited { .. }
+                | SdkError::OutboxFull),
+            ) => {
                 log("cycle_failed", &[("error", &error_kind(&error))]);
+            }
+            // The next cycle finds the conversation paused and says so.
+            Err(SdkError::Rejected { code, .. }) if code == CONVERSATION_PAUSED => {
+                log("cycle_failed", &[("error", &code)]);
             }
             Err(error) => return Err(error),
         }

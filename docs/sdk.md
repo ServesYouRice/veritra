@@ -140,8 +140,9 @@ the app and the SDK.
 Shown as Rust; UniFFI maps it to Kotlin and Swift. All names are provisional.
 The built slice is smaller and differs (D141): `Sdk::open()` takes no config,
 and `Session` is blocking, with `register_person`, `register_service`,
-`resume`, `sync`, `send_text` and `safety_number`. Its state is one sealed file
-per directory instead of a database.
+`resume`, `sync`, `send_text` and `safety_number`. Its state is a directory of
+sealed records, one per group, under one root file (`sdk/core/src/store.rs`)
+instead of a database.
 
 ### Host-supplied hooks
 
@@ -443,8 +444,10 @@ M5 and M8.
    privacy claims? The rest of this question is answered (D142): only a
    conversation admin adds a bot, never to a DM, and members see it labelled
    as a service.
-4. **State size.** Answered for the app by per-group sealed state (D70). The
-   built SDK session still seals everything into one file at each step, so a
-   bot in hundreds of groups needs that change too.
+4. **State size.** Answered by per-group sealed state, for the app (D70) and
+   since 2026-12-31 for the SDK session: a step writes only the group it
+   changed, one group too large to store pauses its own conversation, and the
+   outbox and inbox hold at most 8 MiB each
+   ([evidence](../testing/evidence/2026-12-31-sdk-per-group-state.md)).
 5. **Push for embedded apps.** Each app has its own FCM/APNs credentials; the
    server's provider configuration is per instance today.

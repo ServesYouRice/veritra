@@ -195,8 +195,9 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
   the server says. Keep `retire.json`: after a server restore from an older
   backup, send it once more.
 - **Lost or rolled-back state is refused.**
-  - A missing `state.sealed` next to `state.counter`, or a sealed file older
-    than the counter, exits with code 4.
+  - A missing `state.root` next to `state.counter`, a root older than the
+    counter, or a file in `records/` that is missing or not the one the root
+    names, exits with code 4. Back up and restore the volume as a whole.
   - A rollback of the whole volume cannot be seen locally. It shows instead
     as the server refusing the cursor (exit 5) or as MLS epochs the device
     no longer has (the conversation pauses).
@@ -213,8 +214,25 @@ Every secret is a file mounted from a Kubernetes `Secret`, read-only, mode
   5. In "Server alerts", the owner removes the old bot and adds the new one,
      then compares the new safety number.
 
+- **State from an older bot.** A volume that still holds `state.sealed` (one
+  file for everything) is moved to `state.root` and `records/` at the first
+  start, once. A bot version from before 2026-12-31 then refuses the volume
+  (exit 4), so take a copy first if you may want to go back; do not run the
+  copy once the new version has sent anything.
+
 ## Known limits (for the independent review)
 
+- **Very large groups.** Each group is stored on its own, up to about 2,000
+  devices. An invitation or change past that pauses that conversation
+  (`paused` in the log) and leaves the others working. After an invitation,
+  adding the bot again once the group is smaller clears the pause. After a
+  change to a group the bot was already in, it does not: the bot never lets an
+  invitation replace a group it still holds (`docs/crypto.md`, "Rejoining a
+  conversation"). Enrol a new bot for that conversation.
+- **Queue limits.** At most 1,000 messages or 8 MiB wait for delivery. Past
+  that a cycle fails with `OutboxFull`, nothing new is queued, `/healthz` and
+  the dead-man ping stop, and the bot carries on once the server takes
+  messages again.
 - **Retiring needs the owner key.** A bot enrolled without one, or whose
   owner secret is lost, can only be revoked on the server, and its own signed
   list keeps naming the device. Enrol a new bot and remove the old one from the
