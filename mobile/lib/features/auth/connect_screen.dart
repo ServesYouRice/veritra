@@ -712,7 +712,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
       );
       if (link == null) {
         setState(
-          () => _inviteLinkError = context.l10n.connectInviteLinkInvalid,
+          () => _inviteLinkError =
+              MembershipInviteLink.looksLike(inviteLink.text)
+                  ? context.l10n.connectInviteLinkForGroup
+                  : context.l10n.connectInviteLinkInvalid,
         );
         return;
       }

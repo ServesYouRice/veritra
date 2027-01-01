@@ -124,7 +124,7 @@ func (a *API) Register(mux *http.ServeMux) {
 	if a.Attest != nil && a.Attest.Kind() != "none" {
 		mux.HandleFunc("GET /api/v1/attestation", a.attestation)
 	}
-	mux.HandleFunc("GET /setup", a.setupPage)
+	registerWebPages(mux)
 	mux.HandleFunc("GET /api/v1/setup/status", a.setupStatus)
 	mux.HandleFunc("GET /api/v1/recovery", a.recoverBackup)
 	mux.HandleFunc("POST /api/v1/setup/owner/enrollment", a.reserveOwnerEnrollment)

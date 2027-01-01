@@ -176,6 +176,19 @@ class MembershipInviteLink {
     return MembershipInviteLink._(linkOrigin, secret, commitment);
   }
 
+  /// Whether [input] is addressed like one of these links, of any server and
+  /// any version, so a person who pasted it where an account invite belongs
+  /// can be told what it is. It says nothing about the link being valid.
+  static bool looksLike(String input) {
+    final text = input.trim();
+    if (text.isEmpty || text.length > maxLinkLength) return false;
+    final uri = Uri.tryParse(text);
+    return uri != null &&
+        uri.host.isNotEmpty &&
+        uri.path == path &&
+        uri.fragment.startsWith(RegExp(r'v\d+\.'));
+  }
+
   static String _encode(Uint8List secret) =>
       base64Url.encode(secret).replaceAll('=', '');
 

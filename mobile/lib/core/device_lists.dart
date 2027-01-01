@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:developer' as developer;
 import 'dart:typed_data';
 
 import '../crypto/native_crypto_bindings.dart'
@@ -196,12 +197,17 @@ class DeviceListPins {
     DateTime Function()? clock,
     this.minRefresh = const Duration(minutes: 1),
     this.minForcedRefresh = const Duration(seconds: 5),
+    this.onSendersMarked,
   }) : _clock = clock ?? (() => DateTime.now().toUtc());
 
   final LocalStore store;
   final DeviceListSource source;
   final DeviceListVerifier verifier;
   final Duration minRefresh;
+
+  /// Called with the conversations whose stored messages
+  /// [settleUncheckedSenders] marked.
+  final void Function(Set<String> conversationIds)? onSendersMarked;
 
   /// The shortest gap between two fetches of one account when the pin does
   /// not approve a pair a decision needs (see [_refreshFor]).
@@ -394,6 +400,28 @@ class DeviceListPins {
     return _afterCheck(accountId, check, answer);
   }
 
+  /// Decides about the messages of [accountId] that arrived while its list
+  /// could not be read ([UncheckedSenders]), now that the newest check read
+  /// it. Does nothing while it did not. A failed write leaves the record for
+  /// the next check: a mark must not stop the check itself.
+  Future<void> settleUncheckedSenders(String accountId) async {
+    if (!_fresh.contains(accountId)) return;
+    try {
+      final pin = await store.loadDeviceListPin(accountId);
+      if (pin == null || pin.conflict) return;
+      final marked = await store.settleUncheckedSenders(
+        accountId,
+        removed: (deviceId) => pin.removed(utf8.encode(deviceId)),
+      );
+      if (marked.isNotEmpty) onSendersMarked?.call(marked);
+    } on Object catch (err) {
+      developer.log(
+        'l1_unchecked_senders_not_settled ${err.runtimeType}',
+        name: 'veritra.l1',
+      );
+    }
+  }
+
   /// What a finished check returns: the pin stored now, not the one read
   /// before the network answered. Another check, or a version this device
   /// signed, may have moved it meanwhile. It is fresh only when the newest
@@ -413,6 +441,7 @@ class DeviceListPins {
             : DeviceListState.unavailable;
     _lastState[accountId] = state;
     final fresh = state == DeviceListState.ok && _fresh.contains(accountId);
+    if (fresh) await settleUncheckedSenders(accountId);
     return DeviceListStatus(
       state,
       pin,

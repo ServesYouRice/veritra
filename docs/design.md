@@ -9,8 +9,8 @@ status, the verification run and what it did *not* cover live in Git history
 (the former `docs/board.md`, card I28; current state in [`STATE.md`](../STATE.md)) — this document is the specification, not the
 status.
 
-Scope is the Flutter app in `mobile/lib/` plus `server/websetup/index.html`, the
-first Veritra surface a self-hoster ever sees. Nothing here touches crypto,
+Scope is the Flutter app in `mobile/lib/` plus the pages in `server/websetup/`,
+the first Veritra surface a self-hoster ever sees. Nothing here touches crypto,
 storage, sync, or the `PM_CRYPTO_UNAVAILABLE` release gate.
 
 ## The problem this solved
@@ -436,13 +436,14 @@ dependency for one `PageRouteBuilder`.
 180ms ease-out is the standard duration, 120ms the short one. Callers must
 respect `MediaQuery.disableAnimationsOf`.
 
-### §11 The setup page
+### §11 The pages for a browser
 
-`server/websetup/index.html` is the first Veritra surface a self-hoster sees. It
-now carries the wordmark rather than just the badge, on Bone tokens.
+`server/websetup/setup.html` is the first Veritra surface a self-hoster sees.
+It shares `layout.html` (the wordmark, on Bone tokens) with the pages at the
+bare address, `/invite` and `/join`, which only say to use the app.
 
-`server/websetup/websetup_test.go` requires four exact strings in that file and
-forbids a `<form`. The rewrite keeps all four.
+`server/websetup/websetup_test.go` requires four exact strings in the setup page
+and forbids a script, a form, a link and an outside resource in all of them.
 
 ---
 

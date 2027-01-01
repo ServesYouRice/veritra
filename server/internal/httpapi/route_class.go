@@ -16,7 +16,7 @@ const (
 	// invite, setup or device-link code: 5 a minute per address.
 	EnrollmentRoute
 	// PublicRoute is a route that never looks a session token up (health,
-	// readiness, setup status): it stays on the address's general budget
+	// readiness, setup status, the pages for a browser): it stays on the address's general budget
 	// whatever Authorization header it carries.
 	PublicRoute
 )
@@ -55,7 +55,10 @@ var (
 		"/healthz":             true,
 		"/readyz":              true,
 		"/api/v1/health":       true,
+		"/":                    true,
 		"/setup":               true,
+		"/invite":              true,
+		"/join":                true,
 		"/api/v1/setup/status": true,
 		// L2-3: neither looks a session up (a sealed post refuses one).
 		"/api/v1/sealed/key":      true,

@@ -596,6 +596,10 @@ class AppLocalizationsSr extends AppLocalizations {
       'Ово није Veritra линк позивнице. Проверите да сте га копирали цео.';
 
   @override
+  String get connectInviteLinkForGroup =>
+      'Овај линк је за групу или заједницу. Прво се пријавите на свој налог, па изаберите „Придружи се линком“.';
+
+  @override
   String get connectInviteTypeInstead =>
       'Уместо тога унесите адресу сервера и код';
 
@@ -6613,6 +6617,10 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   @override
   String get connectInviteLinkInvalid =>
       'Ovo nije Veritra link pozivnice. Proverite da ste ga kopirali ceo.';
+
+  @override
+  String get connectInviteLinkForGroup =>
+      'Ovaj link je za grupu ili zajednicu. Prvo se prijavite na svoj nalog, pa izaberite „Pridruži se linkom“.';
 
   @override
   String get connectInviteTypeInstead =>

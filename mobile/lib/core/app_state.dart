@@ -398,6 +398,7 @@ class AppState extends ChangeNotifier
         store: localStore,
         source: _AppDeviceListSource(this),
         verifier: lists,
+        onSendersMarked: _sendersMarked,
       );
       _deviceListPins = pins;
       _ownListHistory = OwnDeviceListHistory(pins);
@@ -8726,7 +8727,6 @@ class AppState extends ChangeNotifier
   Future<ConversationPause> _recordPauseAgain(
     ConversationPause pause, {
     SyncFailureKind? kind,
-    int? resumeAfter,
   }) async {
     final next = await localStore.pauseConversation(
       conversationId: pause.conversationId,
@@ -8734,7 +8734,6 @@ class AppState extends ChangeNotifier
       kind: kind ?? pause.kind,
       failedEventType: pause.failedEventType,
       failedRef: pause.failedRef,
-      resumeAfter: resumeAfter,
     );
     conversationPauses = <String, ConversationPause>{
       ...conversationPauses,
@@ -8752,6 +8751,11 @@ class AppState extends ChangeNotifier
     await _recordPauseAgain(latest, kind: SyncFailureKind.cursorExpired);
   }
 
+  /// How many pruned events one replay goes on from before it tries the
+  /// failed event alone. An honest server names one, or a few while a large
+  /// prune is running, which deletes in batches.
+  static const int _replayJumpLimit = 8;
+
   /// Applies a paused conversation's events in order, from the one above
   /// what was already replayed up to the global cursor, then lifts the
   /// pause. Events above the global cursor are left to the global stream,
@@ -8765,10 +8769,11 @@ class AppState extends ChangeNotifier
     ApiClient client,
     int ownerGeneration,
   ) async {
-    var pause = await localStore.loadConversationPause(conversationId);
+    final pause = await localStore.loadConversationPause(conversationId);
     if (pause == null || !pause.retryable) return;
     final through = await localStore.loadSyncCursor();
     var after = pause.resumeAfter;
+    var jumps = 0;
     final received = <ReceivedMessageEnvelope>[];
     const pageSize = 200;
     try {
@@ -8794,12 +8799,18 @@ class AppState extends ChangeNotifier
             // event itself may be, and it is what the pause is about. The
             // server names the last pruned event; for one that does not,
             // the last event processed here is tried before the failed one.
-            final last = pause!.failedEventId - 1;
-            final next = err.intField('pruned_through') ??
-                await localStore.lastAppliedCryptoEvent(conversationId);
+            // Each such answer may name a later event, so a server could keep
+            // this going one event at a time: after a few, only the failed
+            // event is left to try. Where to go on from is not stored, and
+            // this counts as no failure: a first catch-up cut off here is
+            // started again by sync, and is told again.
+            final last = pause.failedEventId - 1;
             if (after < last) {
+              final next = ++jumps > _replayJumpLimit
+                  ? last
+                  : err.intField('pruned_through') ??
+                      await localStore.lastAppliedCryptoEvent(conversationId);
               after = next > after && next < last ? next : last;
-              pause = await _recordPauseAgain(pause, resumeAfter: after);
               continue;
             }
             await _pauseExpired(conversationId);
@@ -8826,7 +8837,7 @@ class AppState extends ChangeNotifier
         );
         for (final event in due) {
           if (!_syncOwnerActive(current, ownerGeneration)) return;
-          if (event.id == pause!.failedEventId &&
+          if (event.id == pause.failedEventId &&
               _replayEventChanged(pause, event)) {
             // The server now serves another event under the id that
             // failed. The original failure stays recorded; replacing it
@@ -8910,7 +8921,7 @@ class AppState extends ChangeNotifier
       if (!_syncOwnerActive(current, ownerGeneration)) return;
       final cleared = await localStore.clearConversationPause(
         conversationId,
-        generation: pause!.generation,
+        generation: pause.generation,
       );
       if (cleared && _syncOwnerActive(current, ownerGeneration)) {
         conversationPauses = <String, ConversationPause>{

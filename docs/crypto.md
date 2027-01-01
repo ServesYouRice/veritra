@@ -346,9 +346,17 @@ member gains by it: each replayed commit is authenticated by the group and
 must fit its epoch, so a false, repeated, missing or reordered one leaves the
 group as it was. If retention pruned something below the event that failed,
 the server's 409 names the last pruned event (`pruned_through`) and the replay
-goes on after it. An older server does not name it: the app then tries after
-the last event it processed, and then the failed event itself, which can pass
-over a commit the server still has. If the removal commit was among what
+goes on after it. When only devices in the group are sent that event and the
+device was out then, the server names the end of the device's own time in the
+group instead. Events every member is sent (a membership notice) are named as
+they are. An older server
+names nothing: the app then tries after the last event it processed, and then
+the failed event itself, which can pass over a commit the server still has.
+After eight such answers in one replay the app tries the failed event itself
+too, so a server cannot keep it busy with one later number after another.
+Where a 409 sent the replay on to is not stored and counts as no failure: when
+the first catch-up is cut off there, sync starts it again by itself and it is
+told again. If the removal commit was among what
 was pruned, the event cannot apply: the pause stays, with Retry and Leave.
 
 **Added back before the removal was committed.** A leaf whose account left is
@@ -2368,6 +2376,23 @@ Stage 1. Every later change is listed here for the G25 reviewer.
   stays readable by an older importer. No ABI, wire or server change.
   Residual: an edit from a removed leaf whose target has not arrived yet is
   deferred unmarked; reactions carry no mark.
+- **L1 removed-sender mark, afterwards (2027-01-01):** a sender approved only
+  by the stored list, because reading the list failed or took too long, is
+  looked at again. So is one whose list was read, and named the device no more,
+after the sender was judged and before the message was stored. The message's
+key and its device are kept in the setting
+  `l1.unchecked_senders.<account>`, written in the same step as the message.
+  The next check that reads the account's list marks those messages (and
+  texts such a device edited) if the list names the device no more, and ends
+  the record either way. The list has no times, so the app cannot tell whether
+  the message was written just before the removal or after it; it marks both,
+  because "sent from a device <name> removed" is true of both. A fork
+  of the list decides nothing. At most 200 messages per account are
+  remembered, the newest; older ones stay unmarked. The setting is dropped
+  with the pins and is in no backup, snapshot or transfer. Not covered: a
+  removal made within the minute after a check that did read the list
+  (`minRefresh`), and messages from before this change. No ABI, schema, wire
+  or server change.
 - **C4 app wiring and removal proofs (2026-11-11):** groups and community
   shared groups are created with the genesis role record; every commit
   producer carries `requiredRecord` (or a role command) through

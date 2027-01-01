@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import '../crypto/mls_limits.dart';
@@ -8,6 +9,100 @@ import '../crypto/mls_limits.dart';
 /// Settings that hold the newest versions of an account's own list (one per
 /// account id, `OwnDeviceListHistory`). They are dropped with the pins.
 const String ownDeviceListHistoryPrefix = 'l1.own_history.';
+
+/// Settings that hold, per sender account, the messages accepted while that
+/// account's list could not be checked ([UncheckedSenders]). They are dropped
+/// with the pins.
+const String uncheckedSendersPrefix = 'l1.unchecked_senders.';
+
+/// One message in [UncheckedSenders]: the device that wrote it, or that
+/// edited it at [editedAt].
+typedef UncheckedRow = ({
+  String deviceId,
+  String messageKey,
+  int? editedAt,
+  String? conversationId,
+  String? channelId,
+});
+
+/// The messages of one account that were judged by its stored list, because
+/// the list could not be read when they arrived. The next list that is read
+/// decides about them, and the record ends
+/// ([LocalStore.settleUncheckedSenders]).
+class UncheckedSenders {
+  UncheckedSenders(Iterable<UncheckedRow> rows)
+      : rows = List.unmodifiable(rows);
+
+  /// The stored form, or no rows when it does not read.
+  factory UncheckedSenders.decode(String? raw) {
+    if (raw == null || raw.isEmpty) return UncheckedSenders(const []);
+    try {
+      return UncheckedSenders([
+        for (final row in jsonDecode(raw) as List)
+          (
+            deviceId: (row as List)[0] as String,
+            messageKey: row[1] as String,
+            editedAt: row[2] as int?,
+            conversationId: row[3] as String?,
+            channelId: row[4] as String?,
+          ),
+      ]);
+    } on Object {
+      return UncheckedSenders(const []);
+    }
+  }
+
+  /// The most messages remembered for one account. Past it the oldest are
+  /// forgotten and keep no mark: a server that answers for no list for long
+  /// must not make every further message more expensive to store.
+  static const int limit = 200;
+
+  /// Oldest first.
+  final List<UncheckedRow> rows;
+
+  UncheckedSenders adding(Iterable<UncheckedRow> more) {
+    final next = [
+      ...rows,
+      for (final row in more)
+        if (!rows.contains(row)) row,
+    ];
+    return UncheckedSenders(
+      next.length > limit ? next.sublist(next.length - limit) : next,
+    );
+  }
+
+  String encode() => jsonEncode([
+        for (final row in rows)
+          [
+            row.deviceId,
+            row.messageKey,
+            row.editedAt,
+            row.conversationId,
+            row.channelId,
+          ],
+      ]);
+
+  /// Whether [row] is why a message with these values reads as it does. An
+  /// edit the store refused (another kind of message, a deleted one, one of
+  /// another conversation or channel) changed nothing, so it marks nothing.
+  static bool wrote(
+    UncheckedRow row, {
+    required String conversationId,
+    required String? channelId,
+    required String kind,
+    required int? editedAt,
+    required int? deletedAt,
+  }) {
+    final at = row.editedAt;
+    return at == null ||
+        (kind == 'text' &&
+            deletedAt == null &&
+            (row.conversationId ?? conversationId) == conversationId &&
+            row.channelId == channelId &&
+            editedAt != null &&
+            editedAt >= at);
+  }
+}
 
 bool _same(List<int> a, List<int> b) {
   if (a.length != b.length) return false;
@@ -159,6 +254,12 @@ class DeviceListPin {
       if (key.listed && _same(key.deviceId, deviceId)) return key.frankKey;
     }
     return null;
+  }
+
+  /// Whether the chain listed [deviceId] once and lists it no more.
+  bool removed(List<int> deviceId) {
+    final own = keys.where((key) => _same(key.deviceId, deviceId));
+    return own.isNotEmpty && own.every((key) => !key.listed);
   }
 
   /// The signing key the pin lists now for [deviceId], or null.

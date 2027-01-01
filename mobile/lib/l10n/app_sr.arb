@@ -187,6 +187,7 @@
   "connectInviteLinkHint": "Налепите линк који сте добили",
   "connectInviteLinkRequired": "Налепите линк позивнице који сте добили.",
   "connectInviteLinkInvalid": "Ово није Veritra линк позивнице. Проверите да сте га копирали цео.",
+  "connectInviteLinkForGroup": "Овај линк је за групу или заједницу. Прво се пријавите на свој налог, па изаберите „Придружи се линком“.",
   "connectInviteTypeInstead": "Уместо тога унесите адресу сервера и код",
   "connectInviteLinkInstead": "Уместо тога налепите линк позивнице",
   "connectJoinLinkDetail": "Налепите линк позивнице који сте добили или скенирајте његов QR код.",

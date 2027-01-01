@@ -57,6 +57,7 @@ void main() {
 
   Future<void> pasteLink(WidgetTester tester, String text) async {
     await tester.enterText(key('connect-invite-link'), text);
+    await tester.pumpAndSettle();
     await tester.tap(key('connect-join-continue'));
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pumpAndSettle();
@@ -131,7 +132,7 @@ void main() {
       'a link that is not an invitation: error under it, cleared on '
       'edit', (tester) async {
     final state = await openJoin(tester);
-    await pasteLink(tester, '$_origin/join#v1.$_code');
+    await pasteLink(tester, '$_origin/invite#v2.$_code');
     final field = key('connect-invite-link');
     expect(errorUnder(tester, field), englishL10n.connectInviteLinkInvalid);
     expect(find.text('CHOOSE A USERNAME AND PASSWORD'), findsNothing);
@@ -142,6 +143,27 @@ void main() {
     expect(
       errorUnder(tester, field),
       isNot(englishL10n.connectInviteLinkInvalid),
+    );
+  });
+
+  testWidgets('a group link says what it is and fills nothing in', (
+    tester,
+  ) async {
+    await openJoin(tester);
+    await pasteLink(
+      tester,
+      '$_origin/join#v3.${'A' * 43}.${'B' * 22}',
+    );
+    expect(
+      errorUnder(tester, key('connect-invite-link')),
+      englishL10n.connectInviteLinkForGroup,
+    );
+    expect(tester.takeException(), isNull);
+    // A link that only mentions the path is no group link.
+    await pasteLink(tester, '$_origin/join');
+    expect(
+      errorUnder(tester, key('connect-invite-link')),
+      englishL10n.connectInviteLinkInvalid,
     );
   });
 

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Veritra Setup</title>
+    <title>{{template "title" .}}</title>
     <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='112' fill='%2316111F'/%3E%3Cg transform='translate(256 256) scale(0.86) translate(-256 -238)'%3E%3Crect x='126.5' y='93' width='90' height='290' rx='45' fill='none' stroke='%23EDE4DA' stroke-width='52' transform='rotate(-35 171.5 238)'/%3E%3Crect x='295.5' y='93' width='90' height='290' rx='45' fill='none' stroke='%23EDE4DA' stroke-width='52' transform='rotate(35 340.5 238)'/%3E%3C/g%3E%3C/svg%3E">
     <style>
       /* K2 · Bone. Token names match mobile/lib/ui/tokens.dart so the app and
@@ -55,6 +55,9 @@
       p:last-child { margin-bottom: 0; }
       /* The one pill on the page, in the app's `micro` step. */
       .pill { display: inline-block; margin-bottom: 16px; padding: 3px 10px; border: 1px solid var(--hairline); border-radius: 999px; background: var(--raised); color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.11em; text-transform: uppercase; }
+      ol { margin: 0 0 14px; padding-left: 22px; line-height: 1.5; }
+      li { margin-bottom: 6px; }
+      li::marker { color: var(--muted); }
       code { font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace; background: var(--raised); color: var(--text); border: 1px solid var(--hairline); border-radius: 6px; padding: 1px 6px; font-size: 0.925em; }
     </style>
   </head>
@@ -80,10 +83,6 @@
         </svg>
         <span class="wordmark" aria-hidden="true">veritra</span>
       </div>
-      <span class="pill">Setup unavailable</span>
-      <h1>Setup Is Not Available In This Build</h1>
-      <p>Keep this instance private. Production setup must create a real device key package locally.</p>
-      <p>Never use a placeholder or test key package. Use a production crypto client with <code>PRIVATE_MESSENGER_SETUP_TOKEN</code> to call <code>POST /api/v1/setup/owner</code> with a real <code>device_key_package</code>.</p>
-    </main>
+{{template "content" .}}    </main>
   </body>
 </html>

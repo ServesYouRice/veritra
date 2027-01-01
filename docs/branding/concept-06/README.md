@@ -64,7 +64,7 @@ in the mark itself; the values that sit close to AA are the four state tones in
   A hueless mark on a transparent field would be a near-white on a light
   browser tab and a near-black on a dark one — invisible either way.
 - The wordmark's `letter-spacing` of 6.24 is 0.06em at its 104 px size, which
-  is the value `server/websetup/index.html` sets on `.wordmark`. Change one and
+  is the value `server/websetup/layout.html` sets on `.wordmark`. Change one and
   change the other.
 - Below ~24 px use `veritra-favicon.svg`; the keyline gap closes up and the
   thin strokes alias badly at those sizes.
@@ -102,7 +102,7 @@ is the better tool if one is available.
   opaque, with **no alpha channel**: iOS applies its own mask and rejects an
   alpha channel outright. Generated from the same file with the inset squircle
   swapped for an edge-to-edge ground.
-- `server/websetup/index.html` — the `/setup` page lockup, drawn inline with
+- `server/websetup/layout.html` — the lockup of `/setup` and the other pages for a browser, drawn inline with
   `currentColor` so it follows the page's light/dark tokens, plus a data-URI
   favicon that is `veritra-favicon.svg` inlined. The two are pixel-identical;
   change one and change the other.

@@ -74,8 +74,19 @@ dependency) beside Copy code. The joiner pastes the link or scans the QR
 ## Not built
 
 - No operating-system link handling (Android App Links, iOS Universal Links,
-  a `veritra://` scheme): the person pastes or scans. Opening the link in a
-  browser reaches `/invite` on the server, which answers 404; a small landing
-  page there ("open Veritra and paste this link") would be a server change.
-- A pasted C1 group link (`/join#v2.…`) gets the plain "not an invite link"
-  message; a message that explains the difference is a possible follow-up.
+  a `veritra://` scheme): the person pastes or scans. That needs signed apps
+  and an official host name.
+
+## Opened in a browser (2027-01-01)
+
+`GET /invite` answers with a small page that says to open Veritra and paste
+the link, and `GET /join` with one for C1 group links, which says that the
+link makes no account. The code or secret is in the fragment, which the
+browser does not send. The pages (`server/websetup/`) have no script, form,
+link or outside resource, and their Content-Security-Policy allows none, so
+nothing on them can read the address or pass it on. They say nothing about
+the server, not even its name. They are in English only.
+
+A C1 group link pasted into the app's invite field is recognised by its shape
+(`/join#v<n>.`) and gets its own message: sign in first, then "Join with a
+link".

@@ -202,7 +202,6 @@
     "session_rotate_failed": "server",
     "setup_authorization_required": "permission",
     "setup_status_failed": "server",
-    "setup_ui_unavailable": "unavailable",
     "slow_mode": "rateLimited",
     "storage_error": "server",
     "storage_quota_exceeded": "storageFull",
