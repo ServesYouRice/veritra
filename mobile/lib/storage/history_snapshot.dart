@@ -611,7 +611,7 @@ class HistorySnapshot {
         'snapshot_created_at': createdAt,
         'conversations': conversations.map((c) => c.toJson()).toList(),
         'messages': messages.map(_messageJson).toList(),
-        'reactions': reactions.map((r) => r.toJson()).toList(),
+        'reactions': reactions.map(_reactionJson).toList(),
         'pins': pins.map((p) => p.toJson()).toList(),
         'starred': starred,
         'conversation_prefs': preferences.map((p) => p.toJson()).toList(),
@@ -669,14 +669,11 @@ class HistorySnapshot {
       };
       final reactionKeys = <String>{};
       final reactions = (j['reactions'] as List).map((raw) {
-        final r = LocalMessageReaction.fromJson(
-          _object(raw, {
-            'targetKey',
-            'reactorAccountId',
-            'reaction',
-            'updatedAt',
-          }),
-        );
+        final json = _object(raw, _readReactionFields);
+        if (json['senderRemoved'] != null && json['senderRemoved'] != true) {
+          _invalid();
+        }
+        final r = LocalMessageReaction.fromJson(json);
         if (!live.containsKey(r.targetKey) ||
             !reactionKeys.add(jsonEncode([r.targetKey, r.reactorAccountId])) ||
             r.reaction.isEmpty ||
@@ -786,6 +783,24 @@ const _messageFields = {
 /// without such a message stays one an older importer reads; a marked
 /// message is never copied unmarked.
 const _readMessageFields = {..._messageFields, 'senderRemoved', 'c7Former'};
+
+const _reactionFields = {
+  'targetKey',
+  'reactorAccountId',
+  'reaction',
+  'updatedAt',
+};
+const _readReactionFields = {..._reactionFields, 'senderRemoved'};
+
+/// A reaction row; `senderRemoved` (L1, schema 46) only on a marked one, so
+/// a snapshot without one stays readable by an older importer.
+Map<String, Object?> _reactionJson(LocalMessageReaction r) {
+  final json = r.toJson();
+  return <String, Object?>{
+    for (final field in _reactionFields) field: json[field],
+    if (r.senderRemoved == true) 'senderRemoved': true,
+  };
+}
 
 /// A link preview (B2, up to ~22 KiB of thumbnail per row) never travels in a
 /// snapshot: it would push a long history over the 64 MiB cap, and a build

@@ -857,8 +857,9 @@ class _FakeApi extends ApiClient {
   Future<int?> removeConversationMember(
     String token,
     String conversationId,
-    String accountId,
-  ) async {
+    String accountId, {
+    String? leaveNotice,
+  }) async {
     if (failMemberWrites) {
       throw ApiException(503, 'unavailable');
     }

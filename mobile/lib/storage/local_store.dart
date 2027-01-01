@@ -3733,6 +3733,7 @@ class _MemoryMessageHistory {
               reactorAccountId: effect.reactorAccountId,
               reaction: effect.reaction,
               updatedAt: effect.at,
+              senderRemoved: effect.senderRemoved ? true : null,
             );
           }
         case PollVoteEffect():

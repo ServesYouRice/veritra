@@ -7,6 +7,7 @@ import 'package:private_messenger/core/api_client.dart';
 import 'package:private_messenger/core/app_state.dart';
 import 'package:private_messenger/core/models.dart';
 import 'package:private_messenger/core/roles/governance.dart';
+import 'package:private_messenger/crypto/c7_channel_book.dart' show C7Gen;
 import 'package:private_messenger/crypto/c7_move.dart';
 import 'package:private_messenger/crypto/crypto_service.dart';
 import 'package:private_messenger/storage/encrypted_database.dart'
@@ -129,6 +130,11 @@ class _Api extends ApiClient {
 
   final moved = <String, List<Map<String, Object?>>>{};
   final movedAsked = <(String, String, bool)>[];
+
+  /// Each moved request's stream and cursor, and the messages the server no
+  /// longer holds.
+  final movedBefore = <(String, String?)>[];
+  final movedGone = <String>{};
   final moves = <(String, String)>[];
 
   /// The request id of each move asked, in order.
@@ -246,7 +252,16 @@ class _Api extends ApiClient {
     movedAsked.add((channelId, fromConversationId, group));
     final refusal = historyRefusal;
     if (refusal != null) throw ApiException(refusal, '{"error":"refused"}');
-    return moved[group ? '' : channelId] ?? const <Map<String, Object?>>[];
+    final rows =
+        moved[group ? '' : channelId] ?? const <Map<String, Object?>>[];
+    movedBefore.add((group ? '' : channelId, beforeId));
+    final at = beforeId == null
+        ? 0
+        : rows.indexWhere((row) => row['message_id'] == beforeId) + 1;
+    if (beforeId != null && (at == 0 || movedGone.contains(beforeId))) {
+      throw ApiException(400, '{"error":"invalid_input"}');
+    }
+    return rows.skip(at).take(limit).toList();
   }
 
   @override
@@ -416,6 +431,10 @@ class _C7Crypto extends UnavailableCryptoService
   final notes = <({String channel, String from, String to, bool own})>[];
   final moveProposals = <(C7DueMove, int?)>[];
   List<C7Move> movesDue = const <C7Move>[];
+
+  /// Whether a moved import keeps its move due until the last page, as the
+  /// real service does.
+  bool movesPage = false;
   final movedImports = <({
     C7Move move,
     C7HistoryPage channel,
@@ -462,7 +481,19 @@ class _C7Crypto extends UnavailableCryptoService
       groupLevel: groupLevel,
       keys: keys,
     ));
-    movesDue = const <C7Move>[];
+    final pages = (move.progress?.pages ?? 0) + 1;
+    movesDue = !movesPage || channel.complete
+        ? const <C7Move>[]
+        : <C7Move>[
+            move.copyWith(
+              progress: C7MoveProgress(
+                pages: pages,
+                cursors: channel.cursors,
+                gens: <C7Gen>[C7Gen(epoch: 1, groupId: 'conv_private')],
+                candidates: const <C7Gen>[],
+              ),
+            ),
+          ];
     return channel.rows.length;
   }
 }
@@ -1240,6 +1271,94 @@ void main() {
       expect(crypto.movedImports, hasLength(1));
     },
   );
+
+  test('a moved channel\'s earlier posts come over page by page', () async {
+    final api = _Api();
+    final (state, crypto) = _appWith(api);
+    var now = DateTime.utc(2026, 11, 12, 10);
+    state.c7Clock = () => now;
+    api.moved['chan_x'] = _rows('chan_x', 2100);
+    api.moved[''] = _rows('', 1500);
+    crypto
+      ..movesPage = true
+      ..movesDue = <C7Move>[
+        C7Move(
+          channelId: 'chan_x',
+          fromConversationId: 'conv_private',
+          toConversationId: 'conv_shared',
+        ),
+      ];
+    Future<void> pass() async {
+      now = now.add(AppState.c7MovedPageGap);
+      await state.c7WorkPassForTesting();
+    }
+
+    await pass();
+    expect(crypto.movedImports, hasLength(1), reason: 'one page a pass');
+    expect(state.c7TimerArmed, isTrue, reason: 'the next one is scheduled');
+    // Within the pause nothing more is fetched.
+    await state.c7WorkPassForTesting();
+    expect(crypto.movedImports, hasLength(1));
+    // The post the next page would start before is gone by then.
+    final cursors = crypto.movesDue.single.progress!.cursors;
+    expect(cursors.first, 'm_chan_x_1101');
+    expect(cursors, hasLength(c7MovedCursorCount));
+    api.movedGone.add(cursors.first);
+    await pass();
+    await pass();
+    expect(crypto.movedImports, hasLength(3));
+    await pass();
+    expect(crypto.movedImports, hasLength(3), reason: 'nothing is left');
+    // Every slot came with the first page, none with later ones.
+    expect(crypto.movedImports.first.groupLevel.rows, hasLength(1500));
+    for (final later in crypto.movedImports.skip(1)) {
+      expect(later.groupLevel.rows, isEmpty);
+    }
+    // Every post came over; the lost cursor cost one row read twice.
+    expect(
+      <String>{
+        for (final run in crypto.movedImports)
+          for (final row in run.channel.rows) row.messageId,
+      },
+      hasLength(2100),
+    );
+    expect(
+      crypto.movedImports.fold<int>(
+        0,
+        (sum, run) => sum + run.channel.rows.length,
+      ),
+      2101,
+    );
+  });
+
+  test('with every kept cursor gone the old stream is read again', () async {
+    final api = _Api();
+    final (state, crypto) = _appWith(api);
+    api.moved['chan_x'] = _rows('chan_x', 3);
+    crypto
+      ..movesPage = true
+      ..movesDue = <C7Move>[
+        C7Move(
+          channelId: 'chan_x',
+          fromConversationId: 'conv_private',
+          toConversationId: 'conv_shared',
+          progress: C7MoveProgress(
+            pages: 4,
+            cursors: const <String>['gone_1', 'gone_2'],
+            gens: <C7Gen>[C7Gen(epoch: 1, groupId: 'conv_private')],
+            candidates: const <C7Gen>[],
+          ),
+        ),
+      ];
+    await state.c7WorkPassForTesting();
+    expect(api.movedBefore, <(String, String?)>[
+      ('chan_x', 'gone_1'),
+      ('chan_x', 'gone_2'),
+      ('chan_x', null),
+    ]);
+    expect(crypto.movedImports.single.channel.rows, hasLength(3));
+    expect(crypto.movesDue, isEmpty);
+  });
 
   test(
       'making an open channel private adds the readers left ticked, and '

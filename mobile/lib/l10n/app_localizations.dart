@@ -3957,6 +3957,12 @@ abstract class AppLocalizations {
   /// **'Sent from a device you removed'**
   String get chatSentFromOwnRemovedDevice;
 
+  /// No description provided for @chatReactionFromRemovedDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'{reaction} sent from a removed device'**
+  String chatReactionFromRemovedDevice(String reaction);
+
   /// No description provided for @chatDevicesNotJoined.
   ///
   /// In en, this message translates to:

@@ -5232,12 +5232,27 @@ class $LocalMessageReactionsTable extends LocalMessageReactions
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _senderRemovedMeta = const VerificationMeta(
+    'senderRemoved',
+  );
+  @override
+  late final GeneratedColumn<bool> senderRemoved = GeneratedColumn<bool>(
+    'sender_removed',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("sender_removed" IN (0, 1))',
+    ),
+  );
   @override
   List<GeneratedColumn> get $columns => [
         targetKey,
         reactorAccountId,
         reaction,
         updatedAt,
+        senderRemoved,
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -5286,6 +5301,15 @@ class $LocalMessageReactionsTable extends LocalMessageReactions
     } else if (isInserting) {
       context.missing(_updatedAtMeta);
     }
+    if (data.containsKey('sender_removed')) {
+      context.handle(
+        _senderRemovedMeta,
+        senderRemoved.isAcceptableOrUnknown(
+          data['sender_removed']!,
+          _senderRemovedMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -5311,6 +5335,10 @@ class $LocalMessageReactionsTable extends LocalMessageReactions
         DriftSqlType.int,
         data['${effectivePrefix}updated_at'],
       )!,
+      senderRemoved: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}sender_removed'],
+      ),
     );
   }
 
@@ -5326,11 +5354,17 @@ class LocalMessageReaction extends DataClass
   final String reactorAccountId;
   final String reaction;
   final int updatedAt;
+
+  /// L1 (schema 46): whether the reaction came from a device its account's
+  /// approved-device list had removed, recorded when it arrived as
+  /// [LocalMessages.senderRemoved] is. Null for an unmarked one.
+  final bool? senderRemoved;
   const LocalMessageReaction({
     required this.targetKey,
     required this.reactorAccountId,
     required this.reaction,
     required this.updatedAt,
+    this.senderRemoved,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -5339,6 +5373,9 @@ class LocalMessageReaction extends DataClass
     map['reactor_account_id'] = Variable<String>(reactorAccountId);
     map['reaction'] = Variable<String>(reaction);
     map['updated_at'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || senderRemoved != null) {
+      map['sender_removed'] = Variable<bool>(senderRemoved);
+    }
     return map;
   }
 
@@ -5348,6 +5385,9 @@ class LocalMessageReaction extends DataClass
       reactorAccountId: Value(reactorAccountId),
       reaction: Value(reaction),
       updatedAt: Value(updatedAt),
+      senderRemoved: senderRemoved == null && nullToAbsent
+          ? const Value.absent()
+          : Value(senderRemoved),
     );
   }
 
@@ -5361,6 +5401,7 @@ class LocalMessageReaction extends DataClass
       reactorAccountId: serializer.fromJson<String>(json['reactorAccountId']),
       reaction: serializer.fromJson<String>(json['reaction']),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      senderRemoved: serializer.fromJson<bool?>(json['senderRemoved']),
     );
   }
   @override
@@ -5371,6 +5412,7 @@ class LocalMessageReaction extends DataClass
       'reactorAccountId': serializer.toJson<String>(reactorAccountId),
       'reaction': serializer.toJson<String>(reaction),
       'updatedAt': serializer.toJson<int>(updatedAt),
+      'senderRemoved': serializer.toJson<bool?>(senderRemoved),
     };
   }
 
@@ -5379,12 +5421,15 @@ class LocalMessageReaction extends DataClass
     String? reactorAccountId,
     String? reaction,
     int? updatedAt,
+    Value<bool?> senderRemoved = const Value.absent(),
   }) =>
       LocalMessageReaction(
         targetKey: targetKey ?? this.targetKey,
         reactorAccountId: reactorAccountId ?? this.reactorAccountId,
         reaction: reaction ?? this.reaction,
         updatedAt: updatedAt ?? this.updatedAt,
+        senderRemoved:
+            senderRemoved.present ? senderRemoved.value : this.senderRemoved,
       );
   LocalMessageReaction copyWithCompanion(LocalMessageReactionsCompanion data) {
     return LocalMessageReaction(
@@ -5394,6 +5439,9 @@ class LocalMessageReaction extends DataClass
           : this.reactorAccountId,
       reaction: data.reaction.present ? data.reaction.value : this.reaction,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      senderRemoved: data.senderRemoved.present
+          ? data.senderRemoved.value
+          : this.senderRemoved,
     );
   }
 
@@ -5403,14 +5451,20 @@ class LocalMessageReaction extends DataClass
           ..write('targetKey: $targetKey, ')
           ..write('reactorAccountId: $reactorAccountId, ')
           ..write('reaction: $reaction, ')
-          ..write('updatedAt: $updatedAt')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('senderRemoved: $senderRemoved')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(targetKey, reactorAccountId, reaction, updatedAt);
+  int get hashCode => Object.hash(
+        targetKey,
+        reactorAccountId,
+        reaction,
+        updatedAt,
+        senderRemoved,
+      );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -5418,7 +5472,8 @@ class LocalMessageReaction extends DataClass
           other.targetKey == this.targetKey &&
           other.reactorAccountId == this.reactorAccountId &&
           other.reaction == this.reaction &&
-          other.updatedAt == this.updatedAt);
+          other.updatedAt == this.updatedAt &&
+          other.senderRemoved == this.senderRemoved);
 }
 
 class LocalMessageReactionsCompanion
@@ -5427,12 +5482,14 @@ class LocalMessageReactionsCompanion
   final Value<String> reactorAccountId;
   final Value<String> reaction;
   final Value<int> updatedAt;
+  final Value<bool?> senderRemoved;
   final Value<int> rowid;
   const LocalMessageReactionsCompanion({
     this.targetKey = const Value.absent(),
     this.reactorAccountId = const Value.absent(),
     this.reaction = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.senderRemoved = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   LocalMessageReactionsCompanion.insert({
@@ -5440,6 +5497,7 @@ class LocalMessageReactionsCompanion
     required String reactorAccountId,
     required String reaction,
     required int updatedAt,
+    this.senderRemoved = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : targetKey = Value(targetKey),
         reactorAccountId = Value(reactorAccountId),
@@ -5450,6 +5508,7 @@ class LocalMessageReactionsCompanion
     Expression<String>? reactorAccountId,
     Expression<String>? reaction,
     Expression<int>? updatedAt,
+    Expression<bool>? senderRemoved,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -5457,6 +5516,7 @@ class LocalMessageReactionsCompanion
       if (reactorAccountId != null) 'reactor_account_id': reactorAccountId,
       if (reaction != null) 'reaction': reaction,
       if (updatedAt != null) 'updated_at': updatedAt,
+      if (senderRemoved != null) 'sender_removed': senderRemoved,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -5466,6 +5526,7 @@ class LocalMessageReactionsCompanion
     Value<String>? reactorAccountId,
     Value<String>? reaction,
     Value<int>? updatedAt,
+    Value<bool?>? senderRemoved,
     Value<int>? rowid,
   }) {
     return LocalMessageReactionsCompanion(
@@ -5473,6 +5534,7 @@ class LocalMessageReactionsCompanion
       reactorAccountId: reactorAccountId ?? this.reactorAccountId,
       reaction: reaction ?? this.reaction,
       updatedAt: updatedAt ?? this.updatedAt,
+      senderRemoved: senderRemoved ?? this.senderRemoved,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -5492,6 +5554,9 @@ class LocalMessageReactionsCompanion
     if (updatedAt.present) {
       map['updated_at'] = Variable<int>(updatedAt.value);
     }
+    if (senderRemoved.present) {
+      map['sender_removed'] = Variable<bool>(senderRemoved.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -5505,6 +5570,7 @@ class LocalMessageReactionsCompanion
           ..write('reactorAccountId: $reactorAccountId, ')
           ..write('reaction: $reaction, ')
           ..write('updatedAt: $updatedAt, ')
+          ..write('senderRemoved: $senderRemoved, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -10455,6 +10521,7 @@ typedef $$LocalMessageReactionsTableCreateCompanionBuilder
   required String reactorAccountId,
   required String reaction,
   required int updatedAt,
+  Value<bool?> senderRemoved,
   Value<int> rowid,
 });
 typedef $$LocalMessageReactionsTableUpdateCompanionBuilder
@@ -10463,6 +10530,7 @@ typedef $$LocalMessageReactionsTableUpdateCompanionBuilder
   Value<String> reactorAccountId,
   Value<String> reaction,
   Value<int> updatedAt,
+  Value<bool?> senderRemoved,
   Value<int> rowid,
 });
 
@@ -10492,6 +10560,11 @@ class $$LocalMessageReactionsTableFilterComposer
 
   ColumnFilters<int> get updatedAt => $composableBuilder(
         column: $table.updatedAt,
+        builder: (column) => ColumnFilters(column),
+      );
+
+  ColumnFilters<bool> get senderRemoved => $composableBuilder(
+        column: $table.senderRemoved,
         builder: (column) => ColumnFilters(column),
       );
 }
@@ -10524,6 +10597,11 @@ class $$LocalMessageReactionsTableOrderingComposer
         column: $table.updatedAt,
         builder: (column) => ColumnOrderings(column),
       );
+
+  ColumnOrderings<bool> get senderRemoved => $composableBuilder(
+        column: $table.senderRemoved,
+        builder: (column) => ColumnOrderings(column),
+      );
 }
 
 class $$LocalMessageReactionsTableAnnotationComposer
@@ -10548,6 +10626,11 @@ class $$LocalMessageReactionsTableAnnotationComposer
 
   GeneratedColumn<int> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get senderRemoved => $composableBuilder(
+        column: $table.senderRemoved,
+        builder: (column) => column,
+      );
 }
 
 class $$LocalMessageReactionsTableTableManager extends RootTableManager<
@@ -10593,6 +10676,7 @@ class $$LocalMessageReactionsTableTableManager extends RootTableManager<
               Value<String> reactorAccountId = const Value.absent(),
               Value<String> reaction = const Value.absent(),
               Value<int> updatedAt = const Value.absent(),
+              Value<bool?> senderRemoved = const Value.absent(),
               Value<int> rowid = const Value.absent(),
             }) =>
                 LocalMessageReactionsCompanion(
@@ -10600,6 +10684,7 @@ class $$LocalMessageReactionsTableTableManager extends RootTableManager<
               reactorAccountId: reactorAccountId,
               reaction: reaction,
               updatedAt: updatedAt,
+              senderRemoved: senderRemoved,
               rowid: rowid,
             ),
             createCompanionCallback: ({
@@ -10607,6 +10692,7 @@ class $$LocalMessageReactionsTableTableManager extends RootTableManager<
               required String reactorAccountId,
               required String reaction,
               required int updatedAt,
+              Value<bool?> senderRemoved = const Value.absent(),
               Value<int> rowid = const Value.absent(),
             }) =>
                 LocalMessageReactionsCompanion.insert(
@@ -10614,6 +10700,7 @@ class $$LocalMessageReactionsTableTableManager extends RootTableManager<
               reactorAccountId: reactorAccountId,
               reaction: reaction,
               updatedAt: updatedAt,
+              senderRemoved: senderRemoved,
               rowid: rowid,
             ),
             withReferenceMapper: (p0) => p0

@@ -1515,6 +1515,17 @@ type MembershipRemovalEvents struct {
 }
 
 func (s *Store) RemoveConversationMember(ctx context.Context, conversationID, actorAccountID, targetAccountID string) (MembershipRemovalEvents, error) {
+	return s.removeConversationMember(ctx, conversationID, actorAccountID, targetAccountID, LeaveNotice{})
+}
+
+// LeaveConversation is RemoveConversationMember for the account itself. With
+// a notice it is refused (ErrLeaveNoticeStale) when the notice no longer
+// proves the leave to the other members (checkLeaveNoticeFreshTx).
+func (s *Store) LeaveConversation(ctx context.Context, conversationID, accountID string, notice LeaveNotice) (MembershipRemovalEvents, error) {
+	return s.removeConversationMember(ctx, conversationID, accountID, accountID, notice)
+}
+
+func (s *Store) removeConversationMember(ctx context.Context, conversationID, actorAccountID, targetAccountID string, notice LeaveNotice) (MembershipRemovalEvents, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return MembershipRemovalEvents{}, err
@@ -1549,6 +1560,9 @@ func (s *Store) RemoveConversationMember(ctx context.Context, conversationID, ac
 		}
 	} else if !domain.CanManageMembers(actorRole) || domain.RoleRank(targetRole) >= domain.RoleRank(actorRole) {
 		return MembershipRemovalEvents{}, ErrForbidden
+	}
+	if err := checkLeaveNoticeFreshTx(ctx, tx, conversationID, targetAccountID, notice); err != nil {
+		return MembershipRemovalEvents{}, err
 	}
 	result, err := tx.ExecContext(ctx, `DELETE FROM memberships WHERE conversation_id = ? AND account_id = ?`, conversationID, targetAccountID)
 	if err != nil {

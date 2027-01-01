@@ -489,6 +489,68 @@ void main() {
     expect(await carol.store.pendingMlsMessages(), isEmpty);
   }, skip: skip);
 
+  // A commit of the leaver's other device between the proof and the leave
+  // voids the proof too. The server refuses such a leave, and the app sends
+  // the proof again (`_leaveWithProof`): that is enough for every member,
+  // and for a newcomer.
+  test('a proof sent again after the other device\'s commit holds', () async {
+    final (:alice, :bob, :carol, :dave) = await adminLeaves();
+    final tablet = await _Client.enroll(
+      bindings,
+      'bob',
+      deviceName: 'bobtablet',
+    );
+    addTearDown(tablet.service.dispose);
+    for (final a in [alice, bob, carol, dave]) {
+      await a.trust(tablet);
+      await tablet.trust(a);
+    }
+    await alice.service.stageMembershipChange(
+      'conv_1',
+      adds: [await tablet.keyPackage()],
+    );
+    await _deliver(alice, joiners: [tablet], members: [bob, carol, dave]);
+    Future<List<bool>> proofs() async => <bool>[
+          for (final member in [alice, carol])
+            await member.store.loadSetting(
+                  governanceLeaveSetting('conv_1', bob.account),
+                ) !=
+                null,
+        ];
+    expect(await proofs(), <bool>[true, true]);
+    await tablet.service.stageSelfUpdate('conv_1');
+    await _deliver(tablet, members: [alice, bob, carol, dave]);
+    expect(await proofs(), <bool>[false, false]);
+
+    // The repeat, as the app sends it. Received twice, it changes nothing.
+    for (final type in [
+      AppPayloadType.memberLeave,
+      AppPayloadType.memberLeaveSigned,
+    ]) {
+      final sent = await bob.service.encryptPayload('conv_1', type, const {});
+      await bob.store.removePendingEnvelope(sent.idempotencyKey);
+      for (final member in [alice, carol, dave]) {
+        await member.receive(bob, sent);
+      }
+    }
+    expect(await proofs(), <bool>[true, true]);
+    await carol.service.stageMembershipChange(
+      'conv_1',
+      removes: [
+        for (final gone in [bob, tablet])
+          (accountId: gone.account, deviceId: gone.device),
+      ],
+    );
+    final removal = await _complete(carol);
+    for (final member in [alice, dave]) {
+      await member.applyCommit(carol, removal);
+      expect(
+        (await member.service.governanceView('conv_1'))!.roster,
+        isNot(contains(bob.account)),
+      );
+    }
+  }, skip: skip);
+
   test(
     'a commit from a leaf its list does not approve voids nothing',
     () async {
@@ -593,10 +655,11 @@ class _Client {
 
   static Future<_Client> enroll(
     NativeCryptoBindings bindings,
-    String name,
-  ) async {
+    String name, {
+    String? deviceName,
+  }) async {
     final account = 'acct_$name';
-    final device = 'dev_$name';
+    final device = 'dev_${deviceName ?? name}';
     final local = MemoryLocalStore();
     final service = NativeCryptoService(bindings: bindings, localStore: local);
     final lists = TestDeviceLists();

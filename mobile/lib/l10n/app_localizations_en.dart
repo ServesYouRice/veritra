@@ -2384,6 +2384,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get chatSentFromOwnRemovedDevice => 'Sent from a device you removed';
 
   @override
+  String chatReactionFromRemovedDevice(String reaction) {
+    return '$reaction sent from a removed device';
+  }
+
+  @override
   String chatDevicesNotJoined(String name) {
     return 'Some of $name\'s devices haven\'t joined yet.';
   }

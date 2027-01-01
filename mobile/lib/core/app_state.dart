@@ -46,7 +46,8 @@ import '../crypto/k2_transcript.dart';
 import '../crypto/attachment_crypto.dart';
 import '../crypto/mls_commit_bundle.dart';
 import '../crypto/crypto_service.dart';
-import '../crypto/c7_move.dart' show C7Move;
+import '../crypto/c7_move.dart'
+    show C7Move, c7MovedCursorCount, c7MovedWalkPages;
 import '../crypto/c7_import.dart'
     show c7FirstPageBytes, c7FirstPagePosts, c7HistoryRequestLimit;
 import 'mls_self_update_policy.dart';
@@ -617,6 +618,15 @@ class AppState extends ChangeNotifier
 
   /// The spacing between two tries to void one cancelled leave.
   static const leaveVoidRetry = Duration(minutes: 10);
+
+  /// How often one leave sends its proof: once, and once more when another
+  /// device of this account changed the group between the proof and the
+  /// leave ([_leaveWithProof]). The server takes two leaves' notices an hour.
+  static const leaveAttempts = 2;
+
+  /// Record groups whose leave the server just refused because the proof
+  /// was no longer good (409 `leave_notice_stale`).
+  final Set<String> _staleLeaves = <String>{};
 
   /// C6: this account's report public key on this device (canonical base64,
   /// '' when it holds no seed), cached per server and account so a sync
@@ -1331,6 +1341,10 @@ class AppState extends ChangeNotifier
   bool _disposed = false;
   bool _flushingOutbox = false;
   bool _flushOutboxRequested = false;
+
+  /// Completes when the outbox pass running now (with the repeats asked for
+  /// while it ran) ends; null while none runs.
+  Completer<void>? _outboxPassDone;
   String? _manualRetryKey;
   Timer? _outboxRetryTimer;
   bool _flushingMlsOutbox = false;
@@ -1390,6 +1404,9 @@ class AppState extends ChangeNotifier
     }
     _c7ImportBackoff[id] = (failures: failures, nextAt: c7Clock().add(delay));
   }
+
+  /// The pause between two pages of a moved channel's earlier posts.
+  static const c7MovedPageGap = Duration(seconds: 1);
 
   /// The clock the C7 import backoff reads; tests move it.
   @visibleForTesting
@@ -3786,35 +3803,33 @@ class AppState extends ChangeNotifier
     final group = recordGroupFor(conversationId) ?? conversationId;
     _leavingRecordGroups.add(group);
     try {
-      // C4: before the leave, outside the members op (it sends).
-      final owner = session;
-      if (owner != null) {
-        try {
-          await _beforeLeavingRecordGroup(owner, conversationId);
-        } on UserFacingException catch (err) {
-          _opErrors[Ops.members] = err.message;
-          notifyListeners();
-          return false;
-        }
-      }
-      return await _runScoped(Ops.members, () async {
-        final current = session;
-        final client = api;
-        if (current == null || client == null) {
-          return;
-        }
-        final leaveEventId = await client.removeConversationMember(
-          current.token,
-          conversationId,
-          'me',
-        );
-        await _dropLeftConversationLocally(
-          current,
-          conversationId,
-          leaveEventId,
-        );
-        await _leaveWentThrough(group);
-      });
+      // C4: the proof goes before the leave, outside the members op.
+      return await _leaveWithProof(
+        conversationId,
+        Ops.members,
+        (notice) => _runScoped(Ops.members, () async {
+          final current = session;
+          final client = api;
+          if (current == null || client == null) {
+            return;
+          }
+          final leaveEventId = await _leaveOnServer(
+            group,
+            () => client.removeConversationMember(
+              current.token,
+              conversationId,
+              'me',
+              leaveNotice: notice,
+            ),
+          );
+          await _dropLeftConversationLocally(
+            current,
+            conversationId,
+            leaveEventId,
+          );
+          await _leaveWentThrough(group);
+        }),
+      );
     } finally {
       _leavingRecordGroups.remove(group);
       // A leave that did not go through voids its signed statement.
@@ -5513,6 +5528,15 @@ class AppState extends ChangeNotifier
       try {
         await _c7ImportMovedPosts(current, c7, move);
         _c7ImportBackoff.remove(id);
+        // One page a pass, so other sync work runs in between. The move
+        // itself says where to go on ([C7Move.progress]), also after a
+        // restart.
+        if ((await c7.c7MovedImportsDue()).any(move.same)) {
+          _c7ImportBackoff[id] = (
+            failures: 0,
+            nextAt: c7Clock().add(c7MovedPageGap),
+          );
+        }
       } catch (err) {
         if (err is ApiException && err.statusCode == 401) rethrow;
         _c7ImportFailed(id, wait, err);
@@ -5584,6 +5608,7 @@ class AppState extends ChangeNotifier
     final client = api;
     if (client == null) throw StateError('no server');
     final rows = <C7HistoryRow>[];
+    final ids = <String>[];
     var bytes = 0;
     var count = 0;
     var cursor = before;
@@ -5608,7 +5633,10 @@ class AppState extends ChangeNotifier
       for (final raw in batch) {
         count++;
         final id = raw['message_id'];
-        if (id is String) cursor = id;
+        if (id is String) {
+          cursor = id;
+          ids.add(id);
+        }
         try {
           final row = C7HistoryRow.fromJson(raw);
           rows.add(row);
@@ -5619,7 +5647,61 @@ class AppState extends ChangeNotifier
       }
       if (batch.length < want) return C7HistoryPage(rows, complete: true);
       if (count >= c7FirstPagePosts || bytes >= c7FirstPageBytes) {
-        return C7HistoryPage(rows, complete: false);
+        return C7HistoryPage(
+          rows,
+          complete: false,
+          cursors: ids.reversed.take(c7MovedCursorCount).toList(),
+        );
+      }
+    }
+  }
+
+  /// The page of a moved channel's old stream after [progress]. A 400 says
+  /// the server no longer holds the message a page would start before (it
+  /// was deleted or expired): the next newer one is tried, and with none
+  /// left the stream is read from its newest post again. Posts already
+  /// stored are not stored twice, and the page limit bounds it.
+  Future<C7HistoryPage> _c7FetchMovedPosts(
+    Session current,
+    C7Move move,
+  ) async {
+    Future<C7HistoryPage> fetch(String? before) => _c7FetchPage(
+          current,
+          move.fromConversationId,
+          move.channelId,
+          before: before,
+          moved: move,
+        );
+    for (final cursor in move.progress?.cursors ?? const <String>[]) {
+      try {
+        return await fetch(cursor);
+      } on ApiException catch (err) {
+        if (err.statusCode != 400) rethrow;
+      }
+    }
+    return fetch(null);
+  }
+
+  /// The old conversation's group-level stream, whose stored slots lead back
+  /// to its earlier keys: up to [c7MovedWalkPages] pages.
+  Future<C7HistoryPage> _c7FetchMovedSlots(
+    Session current,
+    C7Move move,
+  ) async {
+    final rows = <C7HistoryRow>[];
+    String? before;
+    for (var page = 1;; page++) {
+      final next = await _c7FetchPage(
+        current,
+        move.fromConversationId,
+        null,
+        before: before,
+        moved: move,
+      );
+      rows.addAll(next.rows);
+      before = next.cursors.firstOrNull;
+      if (next.complete || before == null || page >= c7MovedWalkPages) {
+        return C7HistoryPage(rows, complete: next.complete);
       }
     }
   }
@@ -5656,9 +5738,9 @@ class AppState extends ChangeNotifier
     }
   }
 
-  /// C3 conversion: the first page of the old conversation's channel stream
-  /// and group-level stream, and the keys of the devices that posted there,
-  /// in one import into the new conversation.
+  /// C3 conversion: the next page of the old conversation's channel stream
+  /// (with the first one its group-level stream too) and the keys of the
+  /// devices that posted there, in one import into the new conversation.
   Future<void> _c7ImportMovedPosts(
     Session current,
     C7HistoryService c7,
@@ -5667,13 +5749,10 @@ class AppState extends ChangeNotifier
     final client = api;
     if (client == null) return;
     final from = move.fromConversationId;
-    final groupLevel = await _c7FetchPage(current, from, null, moved: move);
-    final channel = await _c7FetchPage(
-      current,
-      from,
-      move.channelId,
-      moved: move,
-    );
+    final groupLevel = move.progress == null
+        ? await _c7FetchMovedSlots(current, move)
+        : const C7HistoryPage(<C7HistoryRow>[], complete: true);
+    final channel = await _c7FetchMovedPosts(current, move);
     final keys = <C7FormerKey>[
       for (final raw in await client.movedMemberKeys(
         current.token,
@@ -5927,6 +6006,7 @@ class AppState extends ChangeNotifier
     String? draftText,
     String? channelId,
     ({String? person})? to,
+    void Function(MessageEnvelope envelope)? onQueued,
   }) async {
     final owner = session;
     final ownerGeneration = _sessionGeneration;
@@ -5980,6 +6060,7 @@ class AppState extends ChangeNotifier
           route: route,
           to: shown.person,
           waited: wait,
+          onQueued: onQueued,
         );
         if (sent != null) return sent;
         wait = true;
@@ -6252,6 +6333,7 @@ class AppState extends ChangeNotifier
     ({String channelId, int generation})? route,
     String? to,
     bool waited = false,
+    void Function(MessageEnvelope envelope)? onQueued,
   }) {
     var queued = false;
     var held = false;
@@ -6400,6 +6482,7 @@ class AppState extends ChangeNotifier
         if (!_syncOwnerActive(owner, ownerGeneration)) return;
         await localStore.enqueueEnvelope(encrypted, draftText: draftText);
         queued = true;
+        onQueued?.call(encrypted);
         if (carriesKeys) {
           unawaited(
             profiles?.sidecarsSent(conversation.id).catchError((Object _) {}),
@@ -10846,6 +10929,7 @@ class AppState extends ChangeNotifier
       return;
     }
     _flushingOutbox = true;
+    final done = _outboxPassDone = Completer<void>();
     try {
       do {
         _flushOutboxRequested = false;
@@ -10872,6 +10956,8 @@ class AppState extends ChangeNotifier
       } while (_flushOutboxRequested && !_disposed);
     } finally {
       _flushingOutbox = false;
+      _outboxPassDone = null;
+      done.complete();
       _manualRetryKey = null;
       unawaited(_scheduleOutboxRetry());
     }
@@ -13003,6 +13089,14 @@ class AppState extends ChangeNotifier
   Future<void> _settleMlsOutbox() async {
     await _flushMlsOutbox();
     final running = _mlsOutboxPassDone;
+    if (running != null) await running.future;
+  }
+
+  /// The same for the message outbox: what is queued now has been tried once
+  /// when this completes.
+  Future<void> _settleOutbox() async {
+    await _flushOutbox();
+    final running = _outboxPassDone;
     if (running != null) await running.future;
   }
 

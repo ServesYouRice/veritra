@@ -97,8 +97,9 @@ class _Api extends ApiClient {
   Future<int?> removeConversationMember(
     String token,
     String conversationId,
-    String accountId,
-  ) async {
+    String accountId, {
+    String? leaveNotice,
+  }) async {
     final conversation = list.firstWhere((c) => c.id == conversationId);
     if (!conversation.isGroup) {
       throw ApiException(403, '{"error":"forbidden"}');

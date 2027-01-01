@@ -347,6 +347,7 @@ final class ReactionEffect extends MessageEffect {
     required this.at,
     this.conversationId,
     this.channelId,
+    this.senderRemoved = false,
   });
 
   final String targetKey;
@@ -355,6 +356,22 @@ final class ReactionEffect extends MessageEffect {
   final int at;
   final String? conversationId;
   final String? channelId;
+
+  /// L1: the reaction came from a removed leaf, so it is marked as an insert
+  /// is ([InsertMessageEffect.senderRemoved]). The account's next reaction
+  /// replaces this one and carries its own mark or none.
+  final bool senderRemoved;
+
+  /// This reaction, marked as sent from a removed device.
+  ReactionEffect markedSenderRemoved() => ReactionEffect(
+        targetKey: targetKey,
+        reactorAccountId: reactorAccountId,
+        reaction: reaction,
+        at: at,
+        conversationId: conversationId,
+        channelId: channelId,
+        senderRemoved: true,
+      );
 }
 
 /// Sets, replaces or (with no [choices]) retracts [voterAccountId]'s vote on
@@ -659,6 +676,11 @@ class LocalMessageReactions extends Table {
   TextColumn get reaction => text()();
   IntColumn get updatedAt => integer()();
 
+  /// L1 (schema 46): whether the reaction came from a device its account's
+  /// approved-device list had removed, recorded when it arrived as
+  /// [LocalMessages.senderRemoved] is. Null for an unmarked one.
+  BoolColumn get senderRemoved => boolean().nullable()();
+
   @override
   Set<Column<Object>> get primaryKey => {targetKey, reactorAccountId};
 }
@@ -756,7 +778,7 @@ class LocalConversationMutes extends Table {
 class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
   EncryptedLocalDatabase(super.executor, {this.requireExistingSchema = false});
 
-  static const currentSchemaVersion = 45;
+  static const currentSchemaVersion = 46;
   final bool requireExistingSchema;
 
   static const outboxDraftPrefix = 'outbox.draft.';
@@ -1249,6 +1271,10 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
             // since crypto ABI 29, so they go. After every step that
             // creates or extends these tables.
             if (from < 45) await _rebuildForPostQuantumKeys();
+            // L1 (schema 46): the removed-device mark on reactions. A nullable
+            // column, so existing reactions stay unmarked. Idempotent: a
+            // store from before schema 5 got it with the table above.
+            if (from < 46) await _addReactionSenderRemovedColumn();
             // Drift writes the version again after this returns, outside the
             // transaction; writing it here too closes that gap.
             await customStatement('PRAGMA user_version = $to');
@@ -1315,6 +1341,22 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
     }
     await customStatement(
       'ALTER TABLE local_messages ADD COLUMN sender_removed INTEGER '
+      'CHECK (sender_removed IN (0, 1))',
+    );
+  }
+
+  /// Adds `local_message_reactions.sender_removed` unless it is there.
+  Future<void> _addReactionSenderRemovedColumn() async {
+    final columns = await customSelect(
+      "SELECT name FROM pragma_table_info('local_message_reactions')",
+    ).get();
+    if (columns.any((row) => row.read<String>('name') == 'sender_removed')) {
+      return;
+    }
+    // A failure here is an upgrade error, never a rejected key.
+    _upgradeStarted = true;
+    await customStatement(
+      'ALTER TABLE local_message_reactions ADD COLUMN sender_removed INTEGER '
       'CHECK (sender_removed IN (0, 1))',
     );
   }
@@ -3173,6 +3215,8 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
                 reactorAccountId: effect.reactorAccountId,
                 reaction: effect.reaction,
                 updatedAt: effect.at,
+                // Written either way: a replaced reaction's mark goes too.
+                senderRemoved: Value(effect.senderRemoved ? true : null),
               ),
             );
           }

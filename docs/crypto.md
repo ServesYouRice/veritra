@@ -1442,6 +1442,34 @@ device key, the code-signing certificate or the recovery key).
 The crypto surface (ABI v5, payload semantics, local schema v7) froze after
 Stage 1. Every later change is listed here for the G25 reviewer.
 
+- **Leave, moved channels and removed devices (2027-01-01; local schema 46;
+  no ABI, payload, vector or server migration change):**
+  - **A real leave survives the account's other device.** Members drop an
+    account's leave proof when one of its own leaves commits after the proof
+    arrived, so a commit of its other device between the notice and the leave
+    used to undo the leave. The leave request now names its notice
+    (`?leave_notice=<idempotency key>` on `DELETE .../members/me`, groups and
+    communities) and the server refuses it with 409 `leave_notice_stale`,
+    changing nothing, when a commit of that account has a later event id than
+    the notice, or when it holds no such notice. The app then fetches the
+    commit, sends the notice again and repeats the leave once
+    (`AppState.leaveAttempts`); a second refusal ends in an error and the void
+    of a cancelled leave. See "Cancelled leave".
+  - **The app waits for the notice itself.** It used to look at its outbox
+    while the request was still under way, and gave the leave up with "Try
+    again" on any connection that was not instant. A notice the server does
+    not take now is removed from the outbox: sent later, it would be consent
+    to a leave that was given up.
+  - **The committer keeps a proof when it adds another device of the
+    leaver.** It used to drop it on its own device alone, and then held the
+    removal that every other member accepted.
+  - **Every page of a moved channel's earlier posts** is imported, one a pass
+    (`C7Move.progress` in `c7.moves`, written with each page). See "App, as
+    built" of the C3 conversion entry.
+  - **Reactions carry the removed-device mark**
+    (`local_message_reactions.sender_removed`), judged at entry as a
+    message's is. See the L1 removed-sender entry.
+  Needs the independent review.
 - **The SDK stores format 4 (2026-12-31; no ABI, wire or app schema
   change):** the SDK session (`sdk/core/src/store.rs`) seals with
   `seal_changes` and restores with `RestoreLoader`, as the app does, and moves
@@ -2045,6 +2073,25 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     with it the earlier posts) reaches exactly them. An unticked reader
     holds no leaf in the new group and never opens the record. Local
     schema and the ABI unchanged; setting `c7.moves`.
+  - **Pages (2027-01-01).** The import takes the old stream page by page
+    (the newcomer's page: 1,000 bodies or 8 MiB), one a work pass and a
+    second apart, until the server has no more. The walk over the old
+    group's stored slots runs once, with the first page, over at most 4
+    pages of the group-level stream; its generations and candidates are
+    kept in the move for later pages and dropped with the last one. Each
+    page and the place to go on from are written in one transaction, so a
+    restart continues, and a page fetched for an earlier place is not taken.
+    The place is the page's 8 oldest message ids: if the server no longer
+    holds the oldest (deleted or expired), the next is used, and with none
+    left the stream is read again from its newest post; rows are
+    insert-or-ignore, so nothing is stored twice. An edit or delete waits in
+    the deferred-effects journal for a post of an older page. Bounds: 200
+    pages a move, and none once 2,048 edits and deletes wait (half the
+    journal, which live messages share): the rest is then left out, never
+    shown without its delete. Residuals: a reaction, vote or pin whose post
+    is in an older page is not taken, as with "Load earlier posts"; slots
+    past the 4 pages leave the oldest posts unopened (a gap); a move
+    imported before this change is not taken up again.
   - **Review fixes (2026-11-12; no migration, ABI or local schema
     change).** Server:
     - The move POST is idempotent for its request. It takes an optional
@@ -2150,6 +2197,27 @@ Stage 1. Every later change is listed here for the G25 reviewer.
   The server also refuses a `history_sync` tagged with an epoch
   above the group's recorded epoch. C7 design, "Newcomer import". Needs
   the independent review.
+
+  Open, not built (both also hold for a moved channel's earlier posts):
+  - **Keys of people who have left come from the server (D85).** The key a
+    departed device's post is checked with is the one the server lists. The
+    signed device list only decides whether the account's name is shown, so
+    the server together with any holder of the generation key can forge a
+    post that shows as "Former member". Why open: a newcomer has no other
+    source for a device outside the tree. Requiring the device on its
+    account's signed list would drop honest posts of accounts that were
+    deleted, or whose list the server withholds, and closing it needs the
+    departed keys attested by members inside the group, a new wire format
+    with its own review.
+  - **Rights are those of today's record, not of the time of the post.**
+    Restricted posts, moderator deletes and pins in imported history are
+    judged by the record this device holds now. A post by an admin who has
+    lost the role since can be left out, and one by an account that gained
+    it since is taken as if it had it then. Why open: a newcomer holds only
+    the current record (its Welcome carries no earlier ones), so nothing
+    signed says who held which role at an old epoch; that needs the role
+    history handed over like the channel keys, again a new wire format. A
+    device no longer in the group never acts with a role in either case.
 
 - **C7 targeted `history_sync` delivery (2026-11-12, owner answer Q3):**
   wire change in clear metadata only, behind the server's
@@ -2374,8 +2442,13 @@ Stage 1. Every later change is listed here for the G25 reviewer.
   from an approved leaf never clears a mark. History snapshots (K1, K2)
   carry `senderRemoved: true` only on marked rows, so a snapshot without one
   stays readable by an older importer. No ABI, wire or server change.
-  Residual: an edit from a removed leaf whose target has not arrived yet is
-  deferred unmarked; reactions carry no mark.
+  Since local schema 46 (2027-01-01) a reaction from such a leaf is marked
+  the same way (`local_message_reactions.sender_removed`; snapshots carry it
+  only on marked ones) and shown as "<emoji> sent from a removed device"
+  under the message; the account's next reaction replaces it with its own
+  mark or none. Residual: an edit from a removed leaf whose target has not
+  arrived yet is deferred unmarked; the check afterwards (next entry) looks
+  at messages and edits, not at reactions.
 - **L1 removed-sender mark, afterwards (2027-01-01):** a sender approved only
   by the stored list, because reading the list failed or took too long, is
   looked at again. So is one whose list was read, and named the device no more,
@@ -6007,8 +6080,8 @@ exactly that key), right after the existing `member_leave` has reached the
 server (whose decoder refuses any extra key, so the statement cannot ride in
 it; older receivers store the new type as a hidden unsupported row). It is
 best effort: the leave goes on if it cannot be sent. Both carry the
-leave-notice mark (`leaveNoticePayloadTypes`); the server's limit is two
-marked envelopes per sender and membership per hour, and Retry-After is
+leave-notice mark (`leaveNoticePayloadTypes`); the server's limit is four
+marked envelopes (two leaves) per sender and membership per hour, and Retry-After is
 counted from the oldest one in the window (`checkLeaveNoticeTx`).
 Receivers keep it only in a record group and only from a leaf its list
 approves now (as `member_leave`, review M1), in the setting
@@ -6087,10 +6160,23 @@ list does not approve may carry any account's id, so its commit voids
 nothing. The leaver therefore sends nothing until its own MLS queue for the
 group is empty (`_beforeLeavingRecordGroup` waits for a running outbox pass
 and refuses with "Try again" before any notice goes out), and while it
-leaves it stages no reconcile commit there. Residual: another device of the
-same account that commits between the notice and the server-side leave
-voids a real leave; the removal is then held until a fresh proof or a kick
-by someone who may act on the account.
+leaves it stages no reconcile commit there.
+
+*Another device of the same account* (2027-01-01). Its commit between the
+notice and the server-side leave voids the proof on every member as well, and
+after the leave nobody is left to send a new one. The server is the one place
+that sees the order, so the leave request names its `member_leave` and the
+server checks, in the transaction that ends the membership, that no commit of
+the account has a later event id (`checkLeaveNoticeFreshTx`). A later one is
+refused anyway: the account is no longer a member. On 409
+`leave_notice_stale` nothing has changed; the app fetches the commit, sends
+both notices again and repeats the leave once (`_leaveWithProof`; the limit
+of four notices an hour admits exactly that). A second refusal leaves the
+account a member, with an error and the void above. The notice is idempotent
+for its receivers. Older servers ignore the name and older apps send none:
+the leave then behaves as before, and a hostile server can still skip the
+check: the removal is then held until a fresh proof or a kick by someone who
+may act on the account.
 
 **ABI.** Crypto ABI 24 (the design's reserved 25, renumbered at
 integration): `pm_crypto_c4_sign_leave`, `pm_crypto_group_stage_commit_proven`,

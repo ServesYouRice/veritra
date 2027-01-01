@@ -364,32 +364,95 @@ extension RoleActions on AppState {
     );
   }
 
+  /// Leaves [conversationId] with the proof its members need. [leave] asks
+  /// the server and is given the idempotency key of the proof, or null when
+  /// none was needed.
+  ///
+  /// Members drop an account's proof when one of its own devices commits
+  /// after the proof arrived, so a commit of this account's other device in
+  /// that moment would undo a real leave. The server sees that order and
+  /// refuses the leave (`leave_notice_stale`) without changing anything; the
+  /// commit is then fetched, the proof sent again and the leave repeated, at
+  /// most [AppState.leaveAttempts] times in all. Given up, this account is
+  /// still a member and the caller voids the proof (`_voidCancelledLeaves`).
+  Future<bool> _leaveWithProof(
+    String conversationId,
+    String op,
+    Future<bool> Function(String? notice) leave,
+  ) async {
+    final group = recordGroupFor(conversationId) ?? conversationId;
+    final owner = session;
+    _staleLeaves.remove(group);
+    for (var attempt = 1;; attempt++) {
+      String? notice;
+      if (owner != null) {
+        try {
+          notice = await _beforeLeavingRecordGroup(owner, conversationId);
+        } on UserFacingException catch (err) {
+          _opErrors[op] = err.message;
+          notifyListeners();
+          return false;
+        }
+      }
+      if (await leave(notice)) return true;
+      if (!_staleLeaves.remove(group) ||
+          attempt >= AppState.leaveAttempts ||
+          owner == null ||
+          !_sameSession(owner)) {
+        return false;
+      }
+      _opErrors.remove(op);
+      await _catchUpSyncEvents();
+      if (_disposed || !_sameSession(owner)) return false;
+    }
+  }
+
+  /// The server's part of a leave. A refusal because the proof is no longer
+  /// good is noted for [_leaveWithProof] and told in words.
+  Future<T> _leaveOnServer<T>(String? group, Future<T> Function() ask) async {
+    try {
+      return await ask();
+    } on ApiException catch (err) {
+      if (group == null ||
+          err.statusCode != 409 ||
+          err.serverCode != 'leave_notice_stale') {
+        rethrow;
+      }
+      _staleLeaves.add(group);
+      throw const UserFacingException(
+        'Another of your devices changed this group while you were leaving. '
+        'Try again.',
+      );
+    }
+  }
+
   /// Before this account leaves [conversationId]'s record group: the owner
   /// must transfer first (D81), and a governing member sends its own leave
   /// proof and waits until the server holds it, so the removal commit that
-  /// follows is accepted by every member.
-  Future<void> _beforeLeavingRecordGroup(
+  /// follows is accepted by every member. Returns that proof's idempotency
+  /// key, or null when the leave needs none.
+  Future<String?> _beforeLeavingRecordGroup(
     Session current,
     String conversationId,
   ) async {
     final group = recordGroupFor(conversationId) ?? conversationId;
     final crypto = _roleCrypto;
-    if (crypto == null) return;
+    if (crypto == null) return null;
     final GovernanceView? view;
     try {
       view = await crypto.governanceView(group);
     } catch (_) {
-      return;
+      return null;
     }
-    if (view == null) return;
+    if (view == null) return null;
     final self = current.accountId;
-    if (self == null) return;
+    if (self == null) return null;
     if (!view.record.mayLeave(self)) {
       throw const UserFacingException(
         'Transfer ownership to an admin before you leave.',
       );
     }
-    if (!removalNeedsProof(view.record, self)) return;
+    if (!removalNeedsProof(view.record, self)) return null;
     // C4 (review MEDIUM, round 7): members drop this account's leave proof
     // when one of its leaves commits after it arrived (that is how a
     // cancelled leave is voided). A commit of this device's still queued
@@ -416,22 +479,29 @@ extension RoleActions on AppState {
         );
       }
     }
+    String? notice;
     final sent = await _sendPayload(
       group,
       AppPayloadType.memberLeave,
       const <String, Object?>{},
       channelId: channelId,
+      onQueued: (envelope) => notice = envelope.idempotencyKey,
     );
-    if (!sent) {
+    if (!sent || notice == null) {
       throw const UserFacingException(
         'Could not tell the group you are leaving. Try again.',
       );
     }
-    await _flushOutbox();
+    // The send started a pass already; asking for another returns at once,
+    // so the pass itself is waited for.
+    await _settleOutbox();
     final waiting = (await localStore.pendingEnvelopeRecords()).any(
       (record) => record.envelope.conversationId == group,
     );
     if (waiting) {
+      // A proof still queued would go out later, after the leave was given
+      // up, and members would hold it as consent to a removal.
+      await _removeFromOutboxByKey(notice!);
       throw const UserFacingException(
         'Could not tell the group you are leaving. Try again.',
       );
@@ -440,21 +510,27 @@ extension RoleActions on AppState {
     // committer carries in the removal for members that join after this.
     // Best effort: the member_leave above is the proof today's members
     // hold, and the leave goes on without it.
+    String? signed;
     try {
       if (await _sendPayload(
         group,
         AppPayloadType.memberLeaveSigned,
         const <String, Object?>{},
         channelId: channelId,
+        onQueued: (envelope) => signed = envelope.idempotencyKey,
       )) {
-        await _flushOutbox();
+        await _settleOutbox();
       }
+      // One the server did not take now is not left to go out later, for a
+      // leave that may not happen.
+      if (signed != null) await _removeFromOutboxByKey(signed!);
     } catch (err) {
       developer.log(
         'c4_leave_signed_failed ${err.runtimeType}',
         name: 'veritra.sync',
       );
     }
+    return notice;
   }
 
   void _voidCancelledLeavesSoon() {

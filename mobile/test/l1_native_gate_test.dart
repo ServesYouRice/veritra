@@ -330,6 +330,18 @@ void main() {
       );
       expect(edited.body, 'rewritten after removal');
       expect(edited.senderRemoved, isTrue);
+      // A reaction from it carries the mark itself.
+      final reaction = await alice.service.encryptPayload(
+        'conv_1',
+        AppPayloadType.reaction,
+        <String, Object?>{'message_id': approvedKey, 'reaction': '👍'},
+      );
+      await alice.store.removePendingEnvelope(reaction.idempotencyKey);
+      await bob.receive(alice, reaction);
+      expect(
+        (await bob.store.loadReactions('conv_1')).single.senderRemoved,
+        isTrue,
+      );
       expect(await bob.service.refreshApprovalHold('conv_1'), isTrue);
 
       // A removal is permitted while held. Only removing the leaf from the

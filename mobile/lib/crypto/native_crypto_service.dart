@@ -3791,6 +3791,11 @@ class NativeCryptoService
       _ownCommitEffects(String groupId, MlsCommitBundle bundle) {
     GovernanceState? record;
     Set<String>? roster;
+    // The accounts this commit brought in: none of their devices was there
+    // before it. Another device of an account already in the group is no
+    // re-add, and leaves its leave proof standing, as on every receiver
+    // ([_judgeIncomingCommit]).
+    var joined = <String>{for (final add in bundle.added) add.accountId};
     try {
       final state = _requiredDevice().groupRoleState(groupId);
       final bytes = state.record;
@@ -3807,10 +3812,24 @@ class NativeCryptoService
     if (record == null) {
       return (observation: null, settings: updated);
     }
+    if (joined.isNotEmpty) {
+      try {
+        final addedDevices = <String>{
+          for (final add in bundle.added) add.deviceId,
+        };
+        joined = joined.difference(<String>{
+          for (final gone in bundle.removed) gone.accountId,
+          for (final leaf in _requiredDevice().groupMembers(groupId))
+            if (!addedDevices.contains(_utf8OrNull(leaf.deviceId)))
+              _utf8OrNull(leaf.accountId) ?? '',
+        });
+      } on Object {
+        // Unreadable: every added account's proof goes, as for a re-add.
+      }
+    }
     final settings = <String, String?>{
       ...updated,
-      for (final add in bundle.added)
-        ..._leaveProofsCleared(groupId, add.accountId),
+      for (final account in joined) ..._leaveProofsCleared(groupId, account),
       for (final remove in bundle.removed)
         if (roster != null && !roster.contains(remove.accountId))
           ..._leaveProofsCleared(groupId, remove.accountId),
@@ -6012,13 +6031,15 @@ class NativeCryptoService
         // and has been removed from its account's list since is still shown,
         // marked "sent from a device <name> removed". The verdict is recorded
         // now, at entry: once the removal commit lands the leaf is gone and
-        // cannot be judged again. Its edits mark the text they leave.
+        // cannot be judged again. Its edits mark the text they leave, and
+        // its reactions carry the mark themselves.
         if (senderVerdict == LeafVerdict.removed) {
           effects = <MessageEffect>[
             for (final effect in effects)
               switch (effect) {
                 InsertMessageEffect() => effect.markedSenderRemoved(),
                 EditMessageEffect() => effect.markedSenderRemoved(),
+                ReactionEffect() => effect.markedSenderRemoved(),
                 _ => effect,
               },
           ];
@@ -9598,6 +9619,11 @@ extension _C7Engine on NativeCryptoService {
     // [move] only names which move to import.
     final known = (await _c7LoadMoves()).where(move.same).firstOrNull;
     if (known == null || !known.importDue) return 0;
+    // The page was fetched for another state of the import (a page another
+    // pass stored meanwhile): its place in the stream is not the next one.
+    final progress = known.progress;
+    final pagesBefore = progress?.pages ?? 0;
+    if ((move.progress?.pages ?? 0) != pagesBefore) return 0;
     final to = known.toConversationId;
     final from = known.fromConversationId;
     final channelId = known.channelId;
@@ -9626,6 +9652,22 @@ extension _C7Engine on NativeCryptoService {
       );
       return 0;
     }
+    // An edit or a delete whose post is in an older page waits in the
+    // deferred-effects journal, which live messages share and which refuses
+    // what goes past its limit. An import that has filled half of it stops
+    // for good: fewer old posts, never a deleted one shown again or a live
+    // effect refused.
+    final waiting = (await localStore.loadHistoryNamespace()).deferred.length;
+    if (waiting > c7MovedDeferredLimit) {
+      await localStore.saveSetting(
+        c7MovesSetting,
+        C7Move.encodeAll(<C7Move>[
+          for (final m in await _c7LoadMoves())
+            m.same(move) ? m.copyWith(imported: true) : m,
+        ]),
+      );
+      return 0;
+    }
     final toShared = _authority?.conversationKind(to) == 'community_shared';
     // The old conversation's kind is the move's other side.
     final fromShared = !toShared;
@@ -9634,19 +9676,21 @@ extension _C7Engine on NativeCryptoService {
     };
     final proven = <String, bool>{};
     final c7keys = C7Keys(bindings);
-    final walked = c7WalkMoved(
-      bindings: bindings,
-      start: C7Gen(
-        epoch: wrapEpoch,
-        groupId: from,
-        key: wrapKey,
-        close: wrapClose + 1,
-      ),
-      syncs: groupLevel.rows,
-      communityId: community,
-      fromConversationId: from,
-      channelId: channelId,
-    );
+    final walked = progress != null
+        ? (gens: progress.gens, candidates: progress.candidates)
+        : c7WalkMoved(
+            bindings: bindings,
+            start: C7Gen(
+              epoch: wrapEpoch,
+              groupId: from,
+              key: wrapKey,
+              close: wrapClose + 1,
+            ),
+            syncs: groupLevel.rows,
+            communityId: community,
+            fromConversationId: from,
+            channelId: channelId,
+          );
     final posts = <_C7Post>[];
     final actions = <List<MessageEffect>>[];
     for (final row in channel.rows.reversed) {
@@ -9699,12 +9743,26 @@ extension _C7Engine on NativeCryptoService {
       );
     }
     final (ordered, imported) = _c7OrderImport(posts, actions);
+    final pages = pagesBefore + 1;
+    final done = channel.complete ||
+        channel.cursors.isEmpty ||
+        pages >= c7MovedPageLimit;
+    final next = done
+        ? known.copyWith(imported: true)
+        : known.copyWith(
+            progress: C7MoveProgress(
+              pages: pages,
+              cursors: channel.cursors,
+              gens: walked.gens,
+              candidates: walked.candidates,
+            ),
+          );
     final moves = await _c7LoadMoves();
     await localStore.importC7History(
       ordered,
       c7Settings: <String, String?>{
         c7MovesSetting: C7Move.encodeAll(<C7Move>[
-          for (final m in moves) m.same(move) ? m.copyWith(imported: true) : m,
+          for (final m in moves) m.same(move) ? next : m,
         ]),
       },
     );

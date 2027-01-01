@@ -944,24 +944,31 @@ extension MembershipActions on AppState {
   }
 
   Future<bool> _leaveCommunity(String communityId, String? shared) async {
+    if (shared == null) return _leaveCommunityOnServer(communityId, null, null);
     // C4: the shared group's record decides first (outside the op: it
     // sends): the owner transfers before leaving, a governing member sends
     // its leave proof.
-    final owner = session;
-    if (owner != null && shared != null) {
-      try {
-        await _beforeLeavingRecordGroup(owner, shared);
-      } on UserFacingException catch (err) {
-        _opErrors[Ops.membership] = err.message;
-        notifyListeners();
-        return false;
-      }
-    }
+    return _leaveWithProof(
+      shared,
+      Ops.membership,
+      (notice) => _leaveCommunityOnServer(communityId, shared, notice),
+    );
+  }
+
+  Future<bool> _leaveCommunityOnServer(
+    String communityId,
+    String? shared,
+    String? notice,
+  ) async {
     final done = await _membershipCall<bool>((current, client) async {
-      final removal = await client.removeCommunityMember(
-        current.token,
-        communityId,
-        'me',
+      final removal = await _leaveOnServer(
+        shared,
+        () => client.removeCommunityMember(
+          current.token,
+          communityId,
+          'me',
+          leaveNotice: notice,
+        ),
       );
       for (final channel in removal.channels) {
         await _dropLeftConversationLocally(

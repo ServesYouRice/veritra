@@ -618,6 +618,91 @@ void main() {
     },
   );
 
+  // A commit of this account's other device between the proof and the leave
+  // makes members drop the proof. The server refuses such a leave, and the
+  // app sends the proof again and repeats it.
+  group('another device commits while a governing member leaves', () {
+    Future<(_ScriptedApi, _Harness, _LeavingAdminCrypto)> start() async {
+      final api = _ScriptedApi()..takesEnvelopes = true;
+      final harness = await _Harness.start(
+        api,
+        selfUpdates: true,
+        governing: true,
+      );
+      final crypto = harness.crypto as _LeavingAdminCrypto..encrypts = true;
+      await harness.waitFor(() => harness.state.lastSyncedAt != null);
+      await harness.settle();
+      return (api, harness, crypto);
+    }
+
+    test('an undisturbed leave names its proof and goes once', () async {
+      final (api, harness, crypto) = await start();
+      expect(await harness.state.leaveConversation('conv_1'), isTrue);
+      expect(api.leaveNotices, <String?>['memberLeave_1']);
+      expect(api.posted, <String>['memberLeave_1', 'memberLeaveSigned_2']);
+      expect(crypto.leaveProofsSent, hasLength(2));
+      harness.dispose();
+    });
+
+    test('the proof is sent again and the leave repeated', () async {
+      final (api, harness, _) = await start();
+      api.staleLeaves = 1;
+      final passes = api.syncCalls;
+      expect(await harness.state.leaveConversation('conv_1'), isTrue);
+      expect(api.leaveNotices, <String?>['memberLeave_1', 'memberLeave_3']);
+      expect(api.posted, <String>[
+        'memberLeave_1',
+        'memberLeaveSigned_2',
+        'memberLeave_3',
+        'memberLeaveSigned_4',
+      ]);
+      expect(api.syncCalls, greaterThan(passes),
+          reason: 'the other commit is fetched first');
+      expect(api.left, <String>['conv_1']);
+      expect(harness.state.errorFor(Ops.members), isNull);
+      harness.dispose();
+    });
+
+    test('it gives up after the second try and voids the proof', () async {
+      final (api, harness, crypto) = await start();
+      api.staleLeaves = 1000;
+      await harness.store.saveSetting(
+        governanceLeaveSignedOutSetting('conv_1'),
+        '1',
+      );
+      expect(await harness.state.leaveConversation('conv_1'), isFalse);
+      expect(api.leaveNotices, hasLength(AppState.leaveAttempts));
+      expect(api.left, isEmpty);
+      expect(
+        harness.state.errorFor(Ops.members),
+        contains('Another of your devices changed this group'),
+      );
+      expect(
+        harness.state.conversations.map((c) => c.id),
+        contains('conv_1'),
+        reason: 'still a member, so nothing is dropped',
+      );
+      await harness.waitFor(() => crypto.staged.contains('conv_1'));
+      harness.dispose();
+    });
+
+    test('a proof the server will not take now is not left queued', () async {
+      final (api, harness, _) = await start();
+      api
+        ..staleLeaves = 1
+        ..envelopeLimit = 2;
+      expect(await harness.state.leaveConversation('conv_1'), isFalse);
+      expect(api.leaveNotices, hasLength(1));
+      expect(api.left, isEmpty);
+      expect(
+        await harness.store.pendingEnvelopes(),
+        isEmpty,
+        reason: 'sent later, it would be consent to a leave given up',
+      );
+      harness.dispose();
+    });
+  });
+
   // The void has its own spacing: a backoff an unrelated periodic
   // self-update left behind does not hold it back (owner decision A: the
   // server lets the void past the interval).
@@ -963,6 +1048,18 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
   final Completer<void> mlsGateReached = Completer<void>();
   bool refuseLeave = false;
 
+  /// Leaves still to be answered 409 `leave_notice_stale`: another device of
+  /// this account committed after the notice.
+  int staleLeaves = 0;
+
+  /// The notice each leave named.
+  final List<String?> leaveNotices = <String?>[];
+
+  /// Whether the server takes messages, and how many at most.
+  bool takesEnvelopes = false;
+  int? envelopeLimit;
+  final List<String> posted = <String>[];
+
   /// While set, a leave waits for it after [leaveReached] completes.
   Completer<void>? leaveGate;
   final Completer<void> leaveReached = Completer<void>();
@@ -1011,8 +1108,9 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
   Future<int?> removeConversationMember(
     String token,
     String conversationId,
-    String accountId,
-  ) async {
+    String accountId, {
+    String? leaveNotice,
+  }) async {
     final gate = leaveGate;
     if (gate != null) {
       if (!leaveReached.isCompleted) leaveReached.complete();
@@ -1020,14 +1118,27 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
     }
     if (refuseLeave) throw ApiException(403, '{"error":"forbidden"}');
     expect(accountId, 'me');
+    leaveNotices.add(leaveNotice);
+    if (staleLeaves > 0) {
+      staleLeaves--;
+      throw ApiException(409, '{"error":"leave_notice_stale"}');
+    }
     left.add(conversationId);
     onLeave?.call(conversationId);
     return leaveEventId;
   }
 
   @override
-  Future<void> sendEnvelope(String token, MessageEnvelope envelope) async =>
-      throw ApiException(503, '{"error":"unavailable"}');
+  Future<void> sendEnvelope(String token, MessageEnvelope envelope) async {
+    if (!takesEnvelopes) throw ApiException(503, '{"error":"unavailable"}');
+    // A real request takes time: the leave waits for the answer.
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final limit = envelopeLimit;
+    if (limit != null && posted.length >= limit) {
+      throw ApiException(429, '{"error":"leave_notice_limited"}');
+    }
+    posted.add(envelope.idempotencyKey);
+  }
 
   @override
   Future<void> publishDeviceKeyPackages(
@@ -1209,6 +1320,9 @@ class _LeavingAdminCrypto extends _SelfUpdatingCrypto
 
   final List<AppPayloadType> leaveProofsSent = <AppPayloadType>[];
 
+  /// Whether [encryptPayload] gives an envelope back.
+  bool encrypts = false;
+
   @override
   Future<GovernanceView?> governanceView(String groupId) async =>
       GovernanceView(
@@ -1242,7 +1356,8 @@ class _LeavingAdminCrypto extends _SelfUpdatingCrypto
     String? draftText,
   }) async {
     leaveProofsSent.add(type);
-    throw StateError('not sent in this test');
+    if (!encrypts) throw StateError('not sent in this test');
+    return _outgoing(conversationId, '${type.name}_${leaveProofsSent.length}');
   }
 }
 

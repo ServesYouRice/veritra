@@ -4,6 +4,14 @@ import '../storage/encrypted_database.dart'
     show LocalMessage, LocalMessageKind, LocalMessageReaction;
 import 'models.dart';
 
+/// The reactions with one emoji on one message.
+typedef ReactionGroup = ({
+  String reaction,
+  int count,
+  bool mine,
+  bool removed,
+});
+
 /// Decrypted history for one conversation, read from the encrypted local
 /// database (D23). The server's envelope list still supplies order and
 /// paging; this supplies what each envelope says.
@@ -127,11 +135,12 @@ class ConversationHistory {
   }
 
   /// Reactions on [key], grouped by emoji with a count, oldest first.
-  List<({String reaction, int count, bool mine})> reactionsFor(
+  /// `removed`: one of them came from a device its account had removed.
+  List<ReactionGroup> reactionsFor(
     String key, {
     String? ownAccountId,
   }) {
-    final groups = <String, ({String reaction, int count, bool mine})>{};
+    final groups = <String, ReactionGroup>{};
     for (final item in _reactions[key] ?? const <LocalMessageReaction>[]) {
       final previous = groups[item.reaction];
       final mine = item.reactorAccountId == ownAccountId;
@@ -139,6 +148,7 @@ class ConversationHistory {
         reaction: item.reaction,
         count: (previous?.count ?? 0) + 1,
         mine: (previous?.mine ?? false) || mine,
+        removed: (previous?.removed ?? false) || item.senderRemoved == true,
       );
     }
     return groups.values.toList(growable: false);

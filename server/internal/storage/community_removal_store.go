@@ -32,11 +32,33 @@ type CommunityRemoval struct {
 // The server drops access at once. The removed account's devices leave each
 // MLS group only when a remaining member's removal commit lands.
 func (s *Store) RemoveCommunityMember(ctx context.Context, communityID, actorAccountID, targetAccountID string) (CommunityRemoval, error) {
+	return s.removeCommunityMember(ctx, communityID, actorAccountID, targetAccountID, LeaveNotice{})
+}
+
+// LeaveCommunity is RemoveCommunityMember for the account itself. With a
+// notice, which was sent in the community's shared group, it is refused
+// (ErrLeaveNoticeStale) when the notice no longer proves the leave to the
+// other members (checkLeaveNoticeFreshTx).
+func (s *Store) LeaveCommunity(ctx context.Context, communityID, accountID string, notice LeaveNotice) (CommunityRemoval, error) {
+	return s.removeCommunityMember(ctx, communityID, accountID, accountID, notice)
+}
+
+func (s *Store) removeCommunityMember(ctx context.Context, communityID, actorAccountID, targetAccountID string, notice LeaveNotice) (CommunityRemoval, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return CommunityRemoval{}, err
 	}
 	defer tx.Rollback()
+	if notice.IdempotencyKey != "" {
+		layout, err := communityLayoutOf(ctx, tx, communityID)
+		if err != nil {
+			return CommunityRemoval{}, err
+		}
+		// Without a shared group there is nothing the notice could prove.
+		if err := checkLeaveNoticeFreshTx(ctx, tx, layout.sharedConversationID, targetAccountID, notice); err != nil {
+			return CommunityRemoval{}, err
+		}
+	}
 	removal, err := s.removeCommunityMemberTx(ctx, tx, communityID, actorAccountID, targetAccountID)
 	if err != nil {
 		return CommunityRemoval{}, err

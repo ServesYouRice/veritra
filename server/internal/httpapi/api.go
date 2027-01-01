@@ -643,6 +643,8 @@ func handleStorageError(w http.ResponseWriter, err error) {
 			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(limited.Wait.Seconds()))))
 		}
 		writeError(w, http.StatusTooManyRequests, "leave_notice_limited")
+	case errors.Is(err, storage.ErrLeaveNoticeStale):
+		writeError(w, http.StatusConflict, "leave_notice_stale")
 	case errors.Is(err, storage.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found")
 	case errors.Is(err, storage.ErrMessageExpired):

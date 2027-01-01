@@ -1629,9 +1629,9 @@ and may be proposed again. Built on `feat/c7-full`, one commit per step:
   channel), `c3_channel_conversion_dialog_test.dart`,
   `c7_app_wiring_test.dart` (the move event, the conversion, the owed
   record and the moved fetch), `c3_community_info_service_test.dart` (the
-  explicit rehome), the server tests named in docs/crypto.md. Residuals: only the first page
-  of the old streams is imported (no "Load earlier posts" into the old
-  group); a channel moved back and forth between the same two
+  explicit rehome), the server tests named in docs/crypto.md. Since
+  2027-01-01 every page of the old stream is imported, one a pass, with the
+  place kept in the move (docs/crypto.md, "Pages"). Residuals: a channel moved back and forth between the same two
   conversations is noted per direction, the mover's note replacing the
   older one; open-to-private makes a conversation with the mover alone
   and members are added afterwards (owner question below). ABI 25 stays

@@ -2243,7 +2243,7 @@ class _MessageList extends StatelessWidget {
                     ? null
                     : () => onJumpToMessage!(local!.replyTo!),
                 reactions: local == null
-                    ? const <({String reaction, int count, bool mine})>[]
+                    ? const <ReactionGroup>[]
                     : history.reactionsFor(local.key,
                         ownAccountId: state.session?.accountId),
                 onToggleReaction: actionable && onToggleReaction != null
@@ -2852,7 +2852,7 @@ class _MessageBubble extends StatelessWidget {
     this.replySender,
     this.replyPreview,
     this.onTapReply,
-    this.reactions = const <({String reaction, int count, bool mine})>[],
+    this.reactions = const <ReactionGroup>[],
     this.onToggleReaction,
     this.onReply,
     this.tick,
@@ -2918,7 +2918,7 @@ class _MessageBubble extends StatelessWidget {
   final LocalMessage? local;
   final String? replySender;
   final String? replyPreview;
-  final List<({String reaction, int count, bool mine})> reactions;
+  final List<ReactionGroup> reactions;
   final bool mine;
   final bool groupedWithOlder;
   final bool groupedWithNewer;
@@ -3010,6 +3010,19 @@ class _MessageBubble extends StatelessWidget {
           : formerMember
               ? l10n.channelHistoryFormerMember
               : null;
+
+  /// L1: the reactions that came from a device its account had removed, as
+  /// a line under them (schema 46). The mark says nothing about who reacted
+  /// with the same emoji from a device that is still theirs.
+  String? _removedReactionLabel(AppLocalizations l10n) {
+    final marked = <String>[
+      for (final item in reactions)
+        if (item.removed) item.reaction,
+    ];
+    return marked.isEmpty
+        ? null
+        : l10n.chatReactionFromRemovedDevice(marked.join(' '));
+  }
 
   /// A peer message this device can never decrypt (D54). The crypto service
   /// stores it as an `invalid` row, which holds no content and offers no
@@ -3145,6 +3158,7 @@ class _MessageBubble extends StatelessWidget {
     Widget quiet(Widget child) =>
         tileNodes ? ExcludeSemantics(child: child) : child;
     final removedSender = deleted ? null : _removedSenderLabel(l10n);
+    final removedReaction = deleted ? null : _removedReactionLabel(l10n);
     return Semantics(
       container: tileNodes,
       excludeSemantics: !tileNodes,
@@ -3177,6 +3191,7 @@ class _MessageBubble extends StatelessWidget {
                                       sender, time, poll.question)
                                   : l10n.chatEncryptedSemantics(sender, time)) +
           (removedSender == null ? '' : ', $removedSender') +
+          (removedReaction == null ? '' : ', $removedReaction') +
           (tick == null ? '' : ', ${messageTickLabel(l10n, tick!)}'),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -3428,6 +3443,14 @@ class _MessageBubble extends StatelessWidget {
                                 ),
                               ),
                           ],
+                        ),
+                      )),
+                    if (removedReaction != null)
+                      quiet(Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          removedReaction,
+                          style: theme.textTheme.labelSmall,
                         ),
                       )),
                     if (showMeta) ...<Widget>[

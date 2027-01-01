@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 )
 
@@ -76,6 +77,43 @@ func TestLeaveResponseEventIDIsTheLeaversMembershipLeftEvent(t *testing.T) {
 	for _, event := range synced.Events {
 		if event.ID > left.EventID && event.Type != "membership.left" {
 			t.Fatalf("event %d (%s) above the leave id %d was sent to the leaver", event.ID, event.Type, left.EventID)
+		}
+	}
+}
+
+// A leave may name the notice it relies on. An unusable name is refused
+// before anything changes, a stale one answers leave_notice_stale, and a
+// notice never goes with the removal of someone else.
+func TestLeaveNamingItsNotice(t *testing.T) {
+	handler, ownerToken, _ := newTestHandlerWithOwnerDevice(t)
+	memberToken, memberID := registerMemberWithID(t, handler, ownerToken, "noticeleaver")
+	status, response := doJSON(t, handler, http.MethodPost, "/api/v1/conversations", ownerToken, map[string]interface{}{
+		"kind": "group", "member_account_ids": []string{memberID},
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create group status=%d body=%s", status, response)
+	}
+	var group struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(response, &group); err != nil {
+		t.Fatal(err)
+	}
+	members := "/api/v1/conversations/" + group.ID + "/members/"
+	for _, test := range []struct {
+		token, path, code string
+		status            int
+	}{
+		{memberToken, members + "me?leave_notice=", "invalid_leave_notice", http.StatusBadRequest},
+		{memberToken, members + "me?leave_notice=a&leave_notice=b", "invalid_leave_notice", http.StatusBadRequest},
+		{memberToken, members + "me?leave_notice=" + strings.Repeat("a", 257), "invalid_leave_notice", http.StatusBadRequest},
+		{ownerToken, members + memberID + "?leave_notice=a", "invalid_leave_notice", http.StatusBadRequest},
+		{memberToken, members + "me?leave_notice=never-sent", "leave_notice_stale", http.StatusConflict},
+		{memberToken, members + "me", "membership_removed", http.StatusOK},
+	} {
+		status, response := doJSON(t, handler, http.MethodDelete, test.path, test.token, nil)
+		if status != test.status || !strings.Contains(string(response), test.code) {
+			t.Fatalf("DELETE %s: status=%d body=%s, want %d %s", test.path, status, response, test.status, test.code)
 		}
 	}
 }

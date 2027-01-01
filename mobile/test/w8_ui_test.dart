@@ -489,6 +489,18 @@ void _removedSenderTests() {
           createdAt: 3,
           state: LocalMessageState.received,
           senderRemoved: true),
+      for (final (account, reaction, removed) in [
+        ('bob', '👍', true),
+        ('carol', '👍', false),
+        ('dave', '🎉', false),
+      ])
+        ReactionEffect(
+            targetKey: 'dev:plain',
+            reactorAccountId: account,
+            reaction: reaction,
+            at: 4,
+            conversationId: 'conv',
+            senderRemoved: removed),
     ]);
     await state.refreshHistory('conv');
     await tester.pumpWidget(
@@ -504,6 +516,11 @@ void _removedSenderTests() {
     expect(semantics.label, contains('Sent from a device '));
     expect(tester.getSemantics(find.text('plain words')).label,
         isNot(contains('Sent from a device')));
+    // A reaction from a removed device is marked under the message it is on.
+    final reacted = englishL10n.chatReactionFromRemovedDevice('👍');
+    expect(find.text(reacted), findsOneWidget);
+    expect(
+        tester.getSemantics(find.text('plain words')).label, contains(reacted));
     await tester.pumpWidget(const SizedBox());
     state.dispose();
   });

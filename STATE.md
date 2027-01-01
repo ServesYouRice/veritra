@@ -190,7 +190,9 @@ turned on:
 
 Known limits, accepted unless someone picks them up:
 
-- **C7:** only the first page of a moved channel's old posts is imported; a
+- **C7:** a newcomer trusts the server for the keys of people who have left
+  (D85), and judges old posts by today's roles ([why](docs/crypto.md), "Open,
+  not built" under the newcomer import); a
   member can fill history slots with genuine-looking junk (a gap, never a leak);
   fair ordering holds against one junk sender, not against a server working with
   several members ([design](docs/designs/C7-channel-history.md)).
@@ -199,8 +201,10 @@ Known limits, accepted unless someone picks them up:
   pins is the one the server shows it; a device linked after tokens were issued
   misses up to two days of sealed posts ([`docs/crypto.md`](docs/crypto.md),
   "What still leaks"; [`docs/operations.md`](docs/operations.md), "Sealed sender").
-- **C4:** another device of the leaving account can undo a real leave until a
-  fresh proof or a kick ([`docs/crypto.md`](docs/crypto.md)).
+- **C4:** the server refuses a leave whose proof the account's other device
+  just voided, and the app repeats it; a hostile server can skip that check, and
+  the removal then waits for a fresh proof or a kick
+  ([`docs/crypto.md`](docs/crypto.md), "Cancelled leave").
 - **Calls (B6):** a commit that keeps a member already removed from the parent
   group is not refused; the app withholds its new media key instead
   (`mobile/lib/calls/room/room_engine.dart`). Simulcast stays off until S1.

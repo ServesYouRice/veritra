@@ -1003,9 +1003,18 @@ final class C7HistoryRow {
 /// the route had nothing older (the fetch stopped at the end of the data,
 /// not at a count or byte limit).
 final class C7HistoryPage {
-  const C7HistoryPage(this.rows, {required this.complete});
+  const C7HistoryPage(
+    this.rows, {
+    required this.complete,
+    this.cursors = const <String>[],
+  });
   final List<C7HistoryRow> rows;
   final bool complete;
+
+  /// The ids of the page's oldest messages, the oldest first, malformed rows
+  /// included: the next page starts before the first one the server still
+  /// holds. Read only for a move's earlier posts.
+  final List<String> cursors;
 }
 
 /// A device the server says posted in the conversation and is no longer in
@@ -1186,7 +1195,13 @@ abstract interface class C7HistoryService {
   /// with the old group's ids and route epoch, inside the wrap's window.
   /// A sender key comes from the new group's tree, else from [keys] (the
   /// server's list for the old conversation; such posts are marked like a
-  /// former member's). Marks the move imported. Returns the posts imported.
+  /// former member's). Returns the posts imported.
+  ///
+  /// One page a call: [move] is what [c7MovedImportsDue] gave, and [channel]
+  /// the page before its `progress`. The page and the progress are stored
+  /// together; the move is marked imported with the last page, or after
+  /// [c7MovedPageLimit] pages. [groupLevel] is read with the first page
+  /// only. A page that does not follow the stored progress is not taken.
   Future<int> c7ImportMoved(
     C7Move move, {
     required C7HistoryPage channel,

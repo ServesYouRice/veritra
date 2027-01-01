@@ -273,6 +273,35 @@ void main() {
     },
   );
 
+  test('a leave names the proof it relies on only when there is one', () async {
+    final (client, calls) = await _client(
+      (call) => <String, Object?>{
+        'status': 'membership_removed',
+        'mls_coordination': 'pending',
+        'event_id': 9,
+        'channels': <Object?>[],
+      },
+    );
+    await client.removeConversationMember('tok', 'conv_1', 'me');
+    await client.removeConversationMember(
+      'tok',
+      'conv_1',
+      'me',
+      leaveNotice: 'a b&c=',
+    );
+    await client.removeCommunityMember(
+      'tok',
+      'comm_1',
+      'me',
+      leaveNotice: 'key_1',
+    );
+    expect(calls.map((call) => call.path), <String>[
+      '/api/v1/conversations/conv_1/members/me',
+      '/api/v1/conversations/conv_1/members/me?leave_notice=a+b%26c%3D',
+      '/api/v1/communities/comm_1/members/me?leave_notice=key_1',
+    ]);
+  });
+
   test('the community roster carries usernames', () async {
     final (client, calls) = await _client(
       (_) => <String, Object?>{

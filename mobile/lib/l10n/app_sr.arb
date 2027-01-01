@@ -676,6 +676,7 @@
   "chatKeyRenewalNoAdmin": "Ниједан администратор ни модератор у овом каналу не може да обнови његов кључ; замолите неког од њих да се придружи.",
   "chatSentFromRemovedDevice": "Послато са уређаја који је уклоњен са налога корисника {name}",
   "chatSentFromOwnRemovedDevice": "Послато са уређаја који сте уклонили",
+  "chatReactionFromRemovedDevice": "{reaction} послато са уклоњеног уређаја",
   "chatDevicesNotJoined": "Неки уређаји корисника {name} се још нису придружили.",
   "chatHoldNotSetUp": "Ово ћаскање још није спремно на овом уређају, па ништа не може да се пошаље.",
   "chatHoldFinishSetUp": "Заврши подешавање",
