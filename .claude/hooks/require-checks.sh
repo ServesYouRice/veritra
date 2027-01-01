@@ -86,8 +86,13 @@ pr_create = re.compile(start + r"""gh(?:\.exe)?["\x27]?""" + options + r"\s+pr" 
 def deletes_only(rest):
     # What follows `git push` in the same simple command: `[<remote>] --delete|-d ...`
     # or `<remote> :a :b` pushes no code. Anything this cannot read counts as a push.
+    # A redirection and its target are not arguments, but the words after them are.
+    rest = re.sub(r"(?<=\s)(?:\d|&)?>{1,2}(?:&\d|[ \t]*[\w./-]+)(?=[\s;|&)]|$)", " ", rest)
+    cut = re.search(r"&?[<>]|[;|&\n()`]", rest)
+    if cut and cut.group() not in (";", "|", "&", "\n", ")"):
+        return False
     try:
-        words = shlex.split(re.split(r"[;|&\n()<>`]", rest, maxsplit=1)[0], comments=True)
+        words = shlex.split(rest[:cut.start()] if cut else rest, comments=True)
     except ValueError:
         return False
     if "--delete" in words or "-d" in words:

@@ -131,12 +131,16 @@ class GateTest(unittest.TestCase):
                    'git -c "a=b;c" push', 'git -c http.proxy="http://h/?a=1&b" push origin work',
                    'git -C "$(git rev-parse --show-toplevel)" push', 'git -C "$(dirname "$0")" push', "git -C 'my dir' push",
                    'bash -c "git push"', "git push>/dev/null", '"git" push', "git \\\n push", "git push origin work # -d",
-                   "git push --tags origin :old", "/usr/bin/git push", "{ git push; }",
+                   "git push --tags origin :old", "git push origin :old > /dev/null work",
+                   "git push origin :old &> /dev/null work", "git push origin :old 2>&1 work",
+                   "git push origin :old > $LOG work", "git push origin :old `echo work`",
+                   "git push origin :old\\> main", "/usr/bin/git push", "{ git push; }",
                    "gh -R a/b pr create", "gh pr -R a/b create", "gh pr create"]
         passed = ["git status", "git log --oneline", "ls", "echo push", "git pushx",
                   "git push origin --delete old", "git push -d origin old", "git push origin :old :older",
                   "git push -q origin :old", "git push --no-verify origin :old",
-                  "echo create", "git status; echo push", "git push origin --delete old 2>/dev/null; ls", "gh pr view 3"]
+                  "echo create", "git status; echo push", "git push origin --delete old 2>/dev/null; ls",
+                  "git push origin :old >/dev/null 2>&1 && ls", "git push origin :old &> out.log", "gh pr view 3"]
 
         def check(remote):
             for command in blocked:

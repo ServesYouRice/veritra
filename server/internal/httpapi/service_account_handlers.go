@@ -25,6 +25,7 @@ import (
 func (a *API) registerServiceAccountRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/v1/service-accounts", a.withRecentAuth(a.createServiceAccount))
 	mux.HandleFunc("GET /api/v1/service-accounts", a.withAuth(a.listServiceAccounts))
+	mux.HandleFunc("DELETE /api/v1/service-accounts/enrollment-codes/{code_id}", a.withRecentAuth(a.cancelServiceEnrollment))
 	mux.HandleFunc("PATCH /api/v1/service-accounts/{id}/status", a.withRecentAuth(a.setServiceAccountStatus))
 	mux.HandleFunc("DELETE /api/v1/service-accounts/{id}/devices/{device_id}", a.withRecentAuth(a.revokeServiceDevice))
 	mux.HandleFunc("POST /api/v1/service-accounts/{id}/retire", a.withRecentAuth(a.retireServiceAccount))
@@ -83,13 +84,28 @@ func (a *API) listServiceAccounts(w http.ResponseWriter, r *http.Request, princi
 		writeError(w, http.StatusForbidden, "forbidden")
 		return
 	}
-	accounts, err := a.Store.ListServiceAccounts(r.Context(), principal.AccountID, domain.CanManageInvites(principal.Role))
+	list, err := a.Store.ListServiceAccounts(r.Context(), principal.AccountID, domain.CanManageInvites(principal.Role))
 	if err != nil {
 		handleStorageError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, map[string]interface{}{"service_accounts": accounts})
+	writeJSON(w, http.StatusOK, list)
+}
+
+// cancelServiceEnrollment ends an enrollment code nobody used yet, for its
+// creator or an instance owner or admin. Anyone else gets the same 404 as
+// for an id that is no open code.
+func (a *API) cancelServiceEnrollment(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
+	if principal.Kind != domain.AccountKindPerson {
+		writeError(w, http.StatusForbidden, "forbidden")
+		return
+	}
+	if err := a.Store.CancelServiceEnrollmentCode(r.Context(), principal.AccountID, domain.CanManageInvites(principal.Role), r.PathValue("code_id")); err != nil {
+		handleStorageError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // serviceAccountManaged loads the service account in the path and checks
@@ -119,7 +135,8 @@ func (a *API) serviceAccountManaged(w http.ResponseWriter, r *http.Request, prin
 // revokeServiceDevice revokes one device of a service account the way
 // DELETE /api/v1/devices/{id} revokes the caller's own: the device is
 // marked revoked, its sessions and challenges go, its MLS removals are
-// queued, and its sockets close.
+// queued, and its sockets close. Revoking it again answers 204 too and
+// announces and logs nothing.
 func (a *API) revokeServiceDevice(w http.ResponseWriter, r *http.Request, principal domain.Principal) {
 	record, ok := a.serviceAccountManaged(w, r, principal)
 	if !ok {
@@ -130,13 +147,14 @@ func (a *API) revokeServiceDevice(w http.ResponseWriter, r *http.Request, princi
 		writeError(w, http.StatusBadRequest, "invalid_device_id")
 		return
 	}
-	revoked, err := a.Store.RevokeDeviceWithDeviceList(r.Context(), record.ID, "", deviceID, nil)
+	revoked, already, err := a.Store.RevokeServiceDevice(r.Context(), principal.AccountID, record.ID, deviceID)
 	if err != nil {
 		handleStorageError(w, err)
 		return
 	}
-	a.announceServiceDeviceRevoked(r, principal.AccountID, storage.AccountDeviceRevocation{
-		AccountID: record.ID, DeviceID: deviceID, EventID: revoked.EventID, MLSRevocations: revoked.MLSRevocations})
+	if !already {
+		a.announceServiceDeviceRevoked(r, revoked)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -160,30 +178,25 @@ func (a *API) retireServiceAccount(w http.ResponseWriter, r *http.Request, princ
 		writeError(w, http.StatusBadRequest, "device_list_required")
 		return
 	}
-	retired, err := a.Store.RetireServiceAccount(r.Context(), record.ID, req.DeviceList)
+	retired, err := a.Store.RetireServiceAccount(r.Context(), principal.AccountID, record.ID, req.DeviceList)
 	if err != nil {
 		handleStorageError(w, err)
 		return
 	}
 	for _, revoked := range retired.Revoked {
-		a.announceServiceDeviceRevoked(r, principal.AccountID, revoked)
+		a.announceServiceDeviceRevoked(r, revoked)
 	}
 	a.publishDeviceListEvent(r, record.ID, retired.DeviceList, devicelist.ChangeRetire)
-	if retired.DeviceList != nil {
-		a.recordAuditEvent(r.Context(), &principal.AccountID, "service_account.retired", map[string]string{"account_id": record.ID})
-	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // announceServiceDeviceRevoked publishes a committed revocation of a service
-// account's device, closes its sockets and writes the audit rows.
-func (a *API) announceServiceDeviceRevoked(r *http.Request, actorAccountID string, revoked storage.AccountDeviceRevocation) {
+// account's device and closes its sockets.
+func (a *API) announceServiceDeviceRevoked(r *http.Request, revoked storage.AccountDeviceRevocation) {
 	a.publishCommittedEvent(r.Context(), []string{revoked.AccountID}, realtime.Event{Version: "v1", Type: "device.revoked", ID: revoked.EventID,
 		Payload: map[string]string{"device_id": revoked.DeviceID}, CreatedAt: time.Now().UTC()})
 	a.publishRevocationsPending(r.Context(), revoked.AccountID, revoked.DeviceID, revoked.MLSRevocations)
 	a.Hub.DisconnectDevice(revoked.AccountID, revoked.DeviceID)
-	a.recordAuditEvent(r.Context(), &actorAccountID, "device.revoked", map[string]string{"device_id": revoked.DeviceID})
-	a.recordAuditEvent(r.Context(), &actorAccountID, "service_account.revoked", map[string]string{"account_id": revoked.AccountID, "device_id": revoked.DeviceID})
 }
 
 // setServiceAccountStatus suspends ("suspended") or reactivates ("active")

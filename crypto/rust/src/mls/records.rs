@@ -743,6 +743,14 @@ impl RestoreLoader {
         self.generation
     }
 
+    /// The `(kind, id, generation)` of every record the root lists, in root
+    /// order: what a caller that stores records by name has to read.
+    pub fn listed(&self) -> impl Iterator<Item = (u8, &[u8], u64)> + '_ {
+        self.manifest
+            .iter()
+            .map(|(key, entry)| (key.kind, key.id.as_slice(), entry.generation))
+    }
+
     /// Adds one sealed record. It must be listed, not yet added, and match
     /// its listed generation and digest. Any failure poisons the loader.
     pub fn add(&mut self, sealed: &[u8]) -> Result<(), MlsError> {

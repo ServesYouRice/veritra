@@ -4,11 +4,13 @@ import '../l10n/l10n.dart';
 
 /// Asks before an action that cannot be undone. Resolves to true only when
 /// the confirm button is pressed; dismissing or cancelling resolves to false.
+/// [cancelLabel] is for an action that is itself called "cancel".
 Future<bool> confirmAction(
   BuildContext context, {
   required String title,
   required String message,
   required String confirmLabel,
+  String? cancelLabel,
   bool destructive = false,
 }) async {
   final theme = Theme.of(context);
@@ -20,7 +22,7 @@ Future<bool> confirmAction(
       actions: <Widget>[
         TextButton(
           onPressed: () => Navigator.of(dialogContext).pop(false),
-          child: Text(dialogContext.l10n.confirmCancel),
+          child: Text(cancelLabel ?? dialogContext.l10n.confirmCancel),
         ),
         FilledButton(
           style: destructive

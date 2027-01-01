@@ -142,7 +142,7 @@ type ServiceAccountRetirement struct {
 // and stores the version. A device revoked earlier stays revoked, so a bot
 // that was only revoked can be retired later. Sending the same statement
 // again changes nothing.
-func (s *Store) RetireServiceAccount(ctx context.Context, accountID string, statement []byte) (ServiceAccountRetirement, error) {
+func (s *Store) RetireServiceAccount(ctx context.Context, actorAccountID, accountID string, statement []byte) (ServiceAccountRetirement, error) {
 	next, err := devicelist.Parse(statement)
 	if err != nil || next.Body.Change != devicelist.ChangeRetire {
 		return ServiceAccountRetirement{}, ErrInvalidDeviceList
@@ -190,6 +190,9 @@ func (s *Store) RetireServiceAccount(ctx context.Context, accountID string, stat
 		if err != nil {
 			return ServiceAccountRetirement{}, err
 		}
+		if err := auditServiceDeviceRevokedTx(ctx, tx, actorAccountID, accountID, deviceID); err != nil {
+			return ServiceAccountRetirement{}, err
+		}
 		out.Revoked = append(out.Revoked, AccountDeviceRevocation{AccountID: accountID, DeviceID: deviceID, EventID: eventID, MLSRevocations: queued})
 	}
 	rule := DeviceListRule{Changes: []devicelist.Change{devicelist.ChangeRetire}, RemovedRevoked: true}
@@ -198,6 +201,9 @@ func (s *Store) RetireServiceAccount(ctx context.Context, accountID string, stat
 		return ServiceAccountRetirement{}, err
 	}
 	out.DeviceList = &result
+	if err := insertAuditEvent(ctx, tx, &actorAccountID, "service_account.retired", map[string]string{"account_id": accountID}); err != nil {
+		return ServiceAccountRetirement{}, err
+	}
 	return out, tx.Commit()
 }
 

@@ -223,6 +223,10 @@ func (s *Store) ReserveServiceEnrollment(ctx context.Context, code string) (Enro
 	}
 	reservation, err := s.createEnrollmentReservationWith(ctx, "service", nil, &live.id, accountID)
 	if err != nil {
+		// Cancelled since it was read: the reservation has no code to point at.
+		if _, gone := liveServiceEnrollmentTx(ctx, s.db, code); errors.Is(gone, ErrServiceEnrollmentInvalid) {
+			return EnrollmentReservation{}, gone
+		}
 		return EnrollmentReservation{}, err
 	}
 	return reservation, nil
@@ -490,64 +494,170 @@ func (s *Store) ServiceAccount(ctx context.Context, accountID string) (ServiceAc
 	return record, err
 }
 
-// ListServiceAccounts lists service accounts with their devices: those
-// ownerAccountID owns, or every one when all is set (instance owner or
-// admin). Deleted accounts are left out.
-func (s *Store) ListServiceAccounts(ctx context.Context, ownerAccountID string, all bool) ([]domain.ServiceAccount, error) {
+// ServiceAccountListMax is how many service accounts, and how many open
+// enrollment codes, one listing names.
+const ServiceAccountListMax = 500
+
+// ListServiceAccounts lists service accounts with their devices, and the
+// enrollment codes that can still be used: those ownerAccountID owns, or
+// every one when all is set (instance owner or admin). Deleted accounts are
+// left out. Those with a live device come first, so a list that is cut at
+// ServiceAccountListMax drops the revoked ones before any that can still
+// sign in; Truncated says that it was cut.
+func (s *Store) ListServiceAccounts(ctx context.Context, ownerAccountID string, all bool) (domain.ServiceAccountList, error) {
+	list := domain.ServiceAccountList{ServiceAccounts: []domain.ServiceAccount{}, EnrollmentCodes: []domain.ServiceEnrollmentCodeInfo{}}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, err
+		return list, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT id, username, owner_account_id, status, created_at FROM accounts
-		WHERE kind = 'service' AND deleted_at IS NULL AND (? OR owner_account_id = ?)
-		ORDER BY created_at, id LIMIT 500`, all, ownerAccountID)
-	if err != nil {
-		return nil, err
-	}
-	accounts := make([]domain.ServiceAccount, 0)
 	index := map[string]int{}
-	for rows.Next() {
-		var account domain.ServiceAccount
+	err = queryEach(ctx, tx, func(rows *sql.Rows) error {
+		if len(list.ServiceAccounts) == ServiceAccountListMax {
+			list.Truncated = true
+			return nil
+		}
+		account := domain.ServiceAccount{Devices: []domain.ServiceAccountDevice{}}
 		var created string
-		if err := rows.Scan(&account.ID, &account.Username, &account.OwnerAccountID, &account.Status, &created); err != nil {
-			rows.Close()
-			return nil, err
+		if err := rows.Scan(&account.ID, &account.Username, &account.OwnerAccountID, &account.Status, &created, &account.OwnerSuspended); err != nil {
+			return err
 		}
 		account.CreatedAt = parseTime(created)
-		account.Devices = []domain.ServiceAccountDevice{}
-		index[account.ID] = len(accounts)
-		accounts = append(accounts, account)
+		index[account.ID] = len(list.ServiceAccounts)
+		list.ServiceAccounts = append(list.ServiceAccounts, account)
+		return nil
+	}, `SELECT a.id, a.username, a.owner_account_id, a.status, a.created_at,
+		NOT EXISTS (SELECT 1 FROM accounts o WHERE o.id = a.owner_account_id AND o.status = 'active' AND o.deleted_at IS NULL)
+		FROM accounts a
+		WHERE a.kind = 'service' AND a.deleted_at IS NULL AND (? OR a.owner_account_id = ?)
+		ORDER BY EXISTS (SELECT 1 FROM devices d WHERE d.account_id = a.id AND d.revoked_at IS NULL) DESC, a.created_at, a.id
+		LIMIT ?`, all, ownerAccountID, ServiceAccountListMax+1)
+	if err != nil {
+		return list, err
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, err
-	}
-	rows.Close()
-	deviceRows, err := tx.QueryContext(ctx, `SELECT d.id, d.account_id, d.created_at, d.revoked_at FROM devices d
+	err = queryEach(ctx, tx, func(rows *sql.Rows) error {
+		var device domain.ServiceAccountDevice
+		var accountID, created string
+		var revoked sql.NullString
+		if err := rows.Scan(&device.ID, &accountID, &created, &revoked); err != nil {
+			return err
+		}
+		position, ok := index[accountID]
+		if !ok {
+			return nil
+		}
+		device.CreatedAt = parseTime(created)
+		device.RevokedAt = parseOptionalTime(revoked)
+		list.ServiceAccounts[position].Devices = append(list.ServiceAccounts[position].Devices, device)
+		return nil
+	}, `SELECT d.id, d.account_id, d.created_at, d.revoked_at FROM devices d
 		JOIN accounts a ON a.id = d.account_id
 		WHERE a.kind = 'service' AND a.deleted_at IS NULL AND (? OR a.owner_account_id = ?)
 		ORDER BY d.created_at, d.id`, all, ownerAccountID)
 	if err != nil {
-		return nil, err
+		return list, err
 	}
-	defer deviceRows.Close()
-	for deviceRows.Next() {
-		var device domain.ServiceAccountDevice
-		var accountID, created string
-		var revoked sql.NullString
-		if err := deviceRows.Scan(&device.ID, &accountID, &created, &revoked); err != nil {
-			return nil, err
+	// Never the code's hash: a listing holds nothing a code can be found from.
+	err = queryEach(ctx, tx, func(rows *sql.Rows) error {
+		if len(list.EnrollmentCodes) == ServiceAccountListMax {
+			list.Truncated = true
+			return nil
 		}
-		position, ok := index[accountID]
-		if !ok {
-			continue
+		var code domain.ServiceEnrollmentCodeInfo
+		var created, expires string
+		if err := rows.Scan(&code.ID, &code.Username, &code.OwnerAccountID, &created, &expires); err != nil {
+			return err
 		}
-		device.CreatedAt = parseTime(created)
-		device.RevokedAt = parseOptionalTime(revoked)
-		accounts[position].Devices = append(accounts[position].Devices, device)
+		code.CreatedAt = parseTime(created)
+		code.ExpiresAt = parseTime(expires)
+		list.EnrollmentCodes = append(list.EnrollmentCodes, code)
+		return nil
+	}, `SELECT id, username, owner_account_id, created_at, expires_at FROM service_enrollment_codes
+		WHERE consumed_at IS NULL AND expires_at > ? AND (? OR owner_account_id = ?)
+		ORDER BY expires_at, id LIMIT ?`, nowString(), all, ownerAccountID, ServiceAccountListMax+1)
+	return list, err
+}
+
+// queryEach runs each for every row of query.
+func queryEach(ctx context.Context, tx *sql.Tx, each func(*sql.Rows) error, query string, args ...interface{}) error {
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return err
 	}
-	return accounts, deviceRows.Err()
+	defer rows.Close()
+	for rows.Next() {
+		if err := each(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// CancelServiceEnrollmentCode drops an enrollment code nobody used yet, and
+// with it any enrollment that code reserved: a bot program half way through
+// is refused too. The code's name is free again. Only the code's creator, or
+// anyone when all is set (instance owner or admin), may; every other id,
+// a used code's included, is ErrNotFound. The audit row holds ids only.
+func (s *Store) CancelServiceEnrollmentCode(ctx context.Context, actorAccountID string, all bool, codeID string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var owner string
+	// enrollment_reservations.service_enrollment_id cascades.
+	err = tx.QueryRowContext(ctx, `DELETE FROM service_enrollment_codes
+		WHERE id = ? AND consumed_at IS NULL AND (? OR owner_account_id = ?)
+		RETURNING owner_account_id`, strings.TrimSpace(codeID), all, actorAccountID).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if err := insertAuditEvent(ctx, tx, &actorAccountID, "service_account.enrollment_cancelled",
+		map[string]string{"owner_account_id": owner, "enrollment_id": strings.TrimSpace(codeID)}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// RevokeServiceDevice revokes one device of a service account, as
+// RevokeDeviceWithDeviceList does. already is true, and nothing changed,
+// when it was revoked before: there is then no event to announce and nothing
+// to log a second time. The audit rows, in actorAccountID's name, commit with
+// the revocation, as nothing would write them later.
+func (s *Store) RevokeServiceDevice(ctx context.Context, actorAccountID, accountID, deviceID string) (revoked AccountDeviceRevocation, already bool, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return AccountDeviceRevocation{}, false, err
+	}
+	defer tx.Rollback()
+	err = tx.QueryRowContext(ctx, `SELECT revoked_at IS NOT NULL FROM devices WHERE id = ? AND account_id = ?`, deviceID, accountID).Scan(&already)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AccountDeviceRevocation{}, false, ErrNotFound
+	}
+	if err != nil || already {
+		return AccountDeviceRevocation{}, already, err
+	}
+	eventID, queued, err := revokeDeviceQueuedTx(ctx, tx, accountID, deviceID, "device.revoked", nowString())
+	if err != nil {
+		return AccountDeviceRevocation{}, false, err
+	}
+	if err := auditServiceDeviceRevokedTx(ctx, tx, actorAccountID, accountID, deviceID); err != nil {
+		return AccountDeviceRevocation{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return AccountDeviceRevocation{}, false, err
+	}
+	return AccountDeviceRevocation{AccountID: accountID, DeviceID: deviceID, EventID: eventID, MLSRevocations: queued}, false, nil
+}
+
+func auditServiceDeviceRevokedTx(ctx context.Context, tx *sql.Tx, actorAccountID, accountID, deviceID string) error {
+	if err := insertAuditEvent(ctx, tx, &actorAccountID, "device.revoked", map[string]string{"device_id": deviceID}); err != nil {
+		return err
+	}
+	return insertAuditEvent(ctx, tx, &actorAccountID, "service_account.revoked", map[string]string{"account_id": accountID, "device_id": deviceID})
 }
 
 // SetServiceAccountStatus suspends or reactivates a service account. A

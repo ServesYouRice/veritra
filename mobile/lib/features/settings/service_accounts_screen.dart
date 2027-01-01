@@ -22,7 +22,8 @@ import 'stacked_trailing_tile.dart';
 /// Bots (M6 service accounts) for owners and admins: create one, see them
 /// all, revoke one. Creating gives a one-use setup code for the bot's
 /// program, shown once and not stored by the app. A bot is listed only
-/// after its program used the code.
+/// after its program used the code; until then the code is listed (its name
+/// and end, never the code) and can be cancelled.
 class ServiceAccountsScreen extends StatefulWidget {
   const ServiceAccountsScreen({
     required this.state,
@@ -48,6 +49,8 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
   final TextEditingController _name = TextEditingController();
   String? _nameError;
   List<ServiceAccount>? _bots;
+  List<OpenServiceCode> _codes = const <OpenServiceCode>[];
+  bool _truncated = false;
   String? _loadError;
   // A reload supersedes one still in flight, whose older answer is dropped.
   int _generation = 0;
@@ -77,10 +80,12 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
       return;
     }
     try {
-      final bots = await client.listServiceAccounts(token);
+      final list = await client.listServiceAccounts(token);
       if (!mounted || generation != _generation) return;
       setState(() {
-        _bots = bots;
+        _bots = list.bots;
+        _codes = list.openCodes;
+        _truncated = list.truncated;
         _loadError = null;
       });
     } catch (err) {
@@ -145,7 +150,12 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-    if (code == null || !mounted) return;
+    if (code == null) {
+      // A lost code, or the one holding the name, is in the list to cancel.
+      if (mounted && _nameError != null) await _load();
+      return;
+    }
+    if (!mounted) return;
     _name.clear();
     await _showCode(name, code);
     if (mounted) await _load();
@@ -195,6 +205,47 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
       if (mounted) setState(() => _busy = false);
     }
     // After a failure too: the list then shows what the server really holds.
+    if (mounted) await _load();
+  }
+
+  Future<void> _cancelCode(OpenServiceCode code) async {
+    if (_busy) return;
+    final l10n = context.l10n;
+    final confirmed = await confirmAction(
+      context,
+      title: l10n.botsCancelCodeTitle,
+      message: l10n.botsCancelCodeMessage(code.username),
+      confirmLabel: l10n.botsCancelCode,
+      cancelLabel: l10n.botsKeepCode,
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final done = await _withRecentAuth((client, token) async {
+        await client.cancelServiceCode(token, code.id);
+        return true;
+      });
+      if (done != null && mounted) {
+        // Shown even if the reload below fails.
+        setState(() {
+          _codes = <OpenServiceCode>[
+            for (final other in _codes)
+              if (other.id != code.id) other,
+          ];
+        });
+      }
+    } on ApiException catch (err) {
+      // Used, cancelled or expired meanwhile. Used matters most: the bot is
+      // then in the list below, where it can be revoked.
+      _showError(
+        err.statusCode == 404 ? UserFacingException(l10n.botsCodeGone) : err,
+      );
+    } catch (err) {
+      _showError(err);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
     if (mounted) await _load();
   }
 
@@ -314,13 +365,62 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
           title: l10n.botsEmptyTitle,
           message: l10n.botsEmptyMessage,
         ),
+      if (_codes.isNotEmpty) ...<Widget>[
+        SectionHeader(l10n.botsOpenCodes),
+        TileGroup(
+          children: <Widget>[
+            for (final code in _codes) _codeRow(context, code),
+          ],
+        ),
+      ],
       if (bots != null && bots.isNotEmpty) ...<Widget>[
         SectionHeader(l10n.botsList),
         TileGroup(
           children: <Widget>[for (final bot in bots) _row(context, bot)],
         ),
       ],
+      if (bots != null && _truncated)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: BoneSpacing.lg),
+          child: Text(l10n.botsListCut, key: const Key('bots-list-cut')),
+        ),
     ];
+  }
+
+  Widget _codeRow(BuildContext context, OpenServiceCode code) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final mine = code.ownerAccountId == widget.state.session?.accountId;
+    return StackedTrailingTile(
+      key: ValueKey<String>('bot-code-${code.id}'),
+      title: Text('@${code.username}'),
+      subtitle: Text(
+        <String>[
+          mine ? l10n.botsAddedByYou : l10n.botsAddedByOther,
+          l10n.botsCodeExpires(
+            formatDateTime(context, code.expiresAt.toLocal()),
+          ),
+        ].join(' · '),
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+      trailingWidth: measureTextWidth(
+            context,
+            l10n.botsCancelCode,
+            style: theme.textTheme.labelLarge,
+          ) +
+          32,
+      trailing: TextButton(
+        key: ValueKey<String>('bot-code-cancel-${code.id}'),
+        style: TextButton.styleFrom(foregroundColor: theme.colorScheme.error),
+        onPressed: _busy ? null : () => _cancelCode(code),
+        child: Text(
+          l10n.botsCancelCode,
+          semanticsLabel: l10n.botsCancelCodeNamed(code.username),
+        ),
+      ),
+    );
   }
 
   Widget _row(BuildContext context, ServiceAccount bot) {
@@ -347,10 +447,14 @@ class _ServiceAccountsScreenState extends State<ServiceAccountsScreen> {
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
-        if (bot.revoked || bot.suspended) ...<Widget>[
+        if (bot.revoked || bot.suspended || bot.ownerSuspended) ...<Widget>[
           const SizedBox(height: BoneSpacing.xs),
           StatusPill(
-            label: bot.revoked ? l10n.botsRevokedPill : l10n.botsStoppedPill,
+            label: bot.revoked
+                ? l10n.botsRevokedPill
+                : bot.suspended
+                    ? l10n.botsStoppedPill
+                    : l10n.botsOwnerStoppedPill,
             tone: bot.revoked ? StatusTone.neutral : StatusTone.warning,
           ),
         ],

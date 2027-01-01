@@ -21,3 +21,9 @@ publish = false
 [profile.release]
 panic = "unwind"
 overflow-checks = true
+
+# The post-quantum crypto is many times slower unoptimised, and the SDK tests
+# build groups of 140 devices. Dependencies only: the SDK crates stay plain
+# debug builds, and overflow checks stay on everywhere.
+[profile.dev.package."*"]
+opt-level = 2

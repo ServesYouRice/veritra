@@ -5334,7 +5334,7 @@ abstract class AppLocalizations {
   /// No description provided for @botsNameTaken.
   ///
   /// In en, this message translates to:
-  /// **'This name is taken, or an unused setup code is holding it. Choose another name.'**
+  /// **'This name is taken, or an unused setup code is holding it. Choose another name, or cancel the code below.'**
   String get botsNameTaken;
 
   /// No description provided for @botsCodeTitle.
@@ -5358,7 +5358,7 @@ abstract class AppLocalizations {
   /// No description provided for @botsCreateUnsure.
   ///
   /// In en, this message translates to:
-  /// **'No usable answer came from the server. If a setup code was made, it is lost, and it holds the name @{name} for 24 hours. It is safe to try the same name again: if it is taken, choose another.'**
+  /// **'No usable answer came from the server. If a setup code was made, it is lost, and it is listed below: cancel it there. It is safe to try the name @{name} again.'**
   String botsCreateUnsure(String name);
 
   /// No description provided for @botsCodeKeepOpen.
@@ -5450,6 +5450,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Suspended'**
   String get botsStoppedPill;
+
+  /// No description provided for @botsOwnerStoppedPill.
+  ///
+  /// In en, this message translates to:
+  /// **'Owner suspended'**
+  String get botsOwnerStoppedPill;
+
+  /// No description provided for @botsOpenCodes.
+  ///
+  /// In en, this message translates to:
+  /// **'Unused setup codes'**
+  String get botsOpenCodes;
+
+  /// No description provided for @botsCancelCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel code'**
+  String get botsCancelCode;
+
+  /// No description provided for @botsKeepCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Keep code'**
+  String get botsKeepCode;
+
+  /// Screen reader label of an unused setup code's Cancel button.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel the setup code for @{name}'**
+  String botsCancelCodeNamed(String name);
+
+  /// No description provided for @botsCancelCodeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel this setup code?'**
+  String get botsCancelCodeTitle;
+
+  /// No description provided for @botsCancelCodeMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'The code for @{name} will stop working at once, also for a program that is using it right now. The name is then free again.'**
+  String botsCancelCodeMessage(String name);
+
+  /// No description provided for @botsCodeGone.
+  ///
+  /// In en, this message translates to:
+  /// **'This code was already used, cancelled or expired. If it was used, its bot is in the list: revoke it if you do not know it.'**
+  String get botsCodeGone;
+
+  /// No description provided for @botsListCut.
+  ///
+  /// In en, this message translates to:
+  /// **'There are more bots or codes on this server than this list shows. Bots that can still sign in come first.'**
+  String get botsListCut;
 
   /// No description provided for @adminAccountsTab.
   ///
