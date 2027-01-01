@@ -17,7 +17,13 @@ const String uncheckedSendersPrefix = 'l1.unchecked_senders.';
 
 /// One message in [UncheckedSenders]: the device that wrote it, or that
 /// edited it at [editedAt].
-typedef UncheckedRow = ({String deviceId, String messageKey, int? editedAt});
+typedef UncheckedRow = ({
+  String deviceId,
+  String messageKey,
+  int? editedAt,
+  String? conversationId,
+  String? channelId,
+});
 
 /// The messages of one account that were judged by its stored list, because
 /// the list could not be read when they arrived. The next list that is read
@@ -37,6 +43,8 @@ class UncheckedSenders {
             deviceId: (row as List)[0] as String,
             messageKey: row[1] as String,
             editedAt: row[2] as int?,
+            conversationId: row[3] as String?,
+            channelId: row[4] as String?,
           ),
       ]);
     } on Object {
@@ -64,14 +72,23 @@ class UncheckedSenders {
   }
 
   String encode() => jsonEncode([
-        for (final row in rows) [row.deviceId, row.messageKey, row.editedAt],
+        for (final row in rows)
+          [
+            row.deviceId,
+            row.messageKey,
+            row.editedAt,
+            row.conversationId,
+            row.channelId,
+          ],
       ]);
 
   /// Whether [row] is why a message with these values reads as it does. An
-  /// edit the store refused (another kind of message, a deleted one) changed
-  /// nothing, so it marks nothing.
+  /// edit the store refused (another kind of message, a deleted one, one of
+  /// another conversation or channel) changed nothing, so it marks nothing.
   static bool wrote(
     UncheckedRow row, {
+    required String conversationId,
+    required String? channelId,
     required String kind,
     required int? editedAt,
     required int? deletedAt,
@@ -80,6 +97,8 @@ class UncheckedSenders {
     return at == null ||
         (kind == 'text' &&
             deletedAt == null &&
+            (row.conversationId ?? conversationId) == conversationId &&
+            row.channelId == channelId &&
             editedAt != null &&
             editedAt >= at);
   }

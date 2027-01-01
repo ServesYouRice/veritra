@@ -339,6 +339,8 @@ extension DeviceListSql on EncryptedLocalDatabase {
             if (written[message.key]!.any(
               (row) => UncheckedSenders.wrote(
                 row,
+                conversationId: message.conversationId,
+                channelId: message.channelId,
                 kind: message.kind,
                 editedAt: message.editedAt,
                 deletedAt: message.deletedAt,

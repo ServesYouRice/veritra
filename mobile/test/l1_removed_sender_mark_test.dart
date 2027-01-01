@@ -188,9 +188,11 @@ void main() {
       if (database != null) addTearDown(database.close);
       final memoryStore = MemoryLocalStore();
       // `c` was written by a device still listed, `d` by someone else. The
-      // edits of `e`, no text, and of `f`, never changed, were refused.
+      // edits of `e`, no text, and of `f`, never changed, were refused. So
+      // were those that named `g` in another conversation and `h` in a
+      // channel; both were edited by their own device afterwards.
       final rows = <MessageEffect>[
-        for (final key in ['a', 'b', 'c', 'd', 'f']) row(key),
+        for (final key in ['a', 'b', 'c', 'd', 'f', 'g', 'h']) row(key),
         const InsertMessageEffect(
           key: 'dev:e',
           conversationId: 'conv',
@@ -201,7 +203,7 @@ void main() {
           createdAt: 1,
           state: LocalMessageState.received,
         ),
-        for (final key in ['b', 'e'])
+        for (final key in ['b', 'e', 'g', 'h'])
           EditMessageEffect(
             targetKey: 'dev:$key',
             editorAccountId: 'bob',
@@ -210,8 +212,20 @@ void main() {
             conversationId: 'conv',
           ),
       ];
-      UncheckedRow wrote(String key, {String device = 'dev', int? edit}) =>
-          (deviceId: device, messageKey: 'dev:$key', editedAt: edit);
+      UncheckedRow wrote(
+        String key, {
+        String device = 'dev',
+        int? edit,
+        String conversation = 'conv',
+        String? channel,
+      }) =>
+          (
+            deviceId: device,
+            messageKey: 'dev:$key',
+            editedAt: edit,
+            conversationId: conversation,
+            channelId: channel,
+          );
       final record = UncheckedSenders(const []).adding([
         wrote('a'),
         wrote('b', edit: 5),
@@ -219,8 +233,10 @@ void main() {
         wrote('c', device: 'dev_listed'),
         wrote('e', edit: 5),
         wrote('f', edit: 5),
+        wrote('g', edit: 4, conversation: 'other'),
+        wrote('h', edit: 4, channel: 'chan'),
       ]).adding([wrote('a')]);
-      expect(record.rows, hasLength(6), reason: 'nothing twice');
+      expect(record.rows, hasLength(8), reason: 'nothing twice');
       const name = '${uncheckedSendersPrefix}bob';
       if (database != null) {
         await database.importC7History(
@@ -249,7 +265,7 @@ void main() {
         {
           'dev:a': true,
           'dev:b': true,
-          for (final key in ['c', 'd', 'e', 'f']) 'dev:$key': false,
+          for (final key in ['c', 'd', 'e', 'f', 'g', 'h']) 'dev:$key': false,
         },
       );
     });
@@ -259,7 +275,13 @@ void main() {
     var record = UncheckedSenders(const []);
     for (var i = 0; i < UncheckedSenders.limit + 5; i++) {
       record = record.adding([
-        (deviceId: 'dev', messageKey: 'k$i', editedAt: null),
+        (
+          deviceId: 'dev',
+          messageKey: 'k$i',
+          editedAt: null,
+          conversationId: null,
+          channelId: null,
+        ),
       ]);
     }
     final read = UncheckedSenders.decode(record.encode());

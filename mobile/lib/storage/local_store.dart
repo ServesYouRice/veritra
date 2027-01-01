@@ -2316,6 +2316,8 @@ class MemoryLocalStore implements LocalStore {
           message.senderRemoved == true ||
           !UncheckedSenders.wrote(
             row,
+            conversationId: message.conversationId,
+            channelId: message.channelId,
             kind: message.kind,
             editedAt: message.editedAt,
             deletedAt: message.deletedAt,

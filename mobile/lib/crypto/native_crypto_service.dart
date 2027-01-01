@@ -2427,9 +2427,21 @@ class NativeCryptoService
     final rows = <UncheckedRow>[
       for (final effect in effects)
         if (effect is InsertMessageEffect)
-          (deviceId: device, messageKey: effect.key, editedAt: null)
+          (
+            deviceId: device,
+            messageKey: effect.key,
+            editedAt: null,
+            conversationId: null,
+            channelId: null,
+          )
         else if (effect is EditMessageEffect)
-          (deviceId: device, messageKey: effect.targetKey, editedAt: effect.at),
+          (
+            deviceId: device,
+            messageKey: effect.targetKey,
+            editedAt: effect.at,
+            conversationId: effect.conversationId,
+            channelId: effect.channelId,
+          ),
     ];
     if (rows.isEmpty) return const <String, String?>{};
     final name = '$uncheckedSendersPrefix$account';
