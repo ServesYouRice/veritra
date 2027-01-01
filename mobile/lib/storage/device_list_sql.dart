@@ -150,11 +150,15 @@ extension DeviceListSql on EncryptedLocalDatabase {
     await customStatement('DELETE FROM local_device_list_keys');
     await customStatement('DELETE FROM local_device_list_conflicts');
     await customStatement('DELETE FROM local_approval_leaves');
-    const history = 'setting:$ownDeviceListHistoryPrefix';
-    await customStatement(
-      'DELETE FROM local_metadata '
-      "WHERE substr(name, 1, ${history.length}) = '$history'",
-    );
+    for (final prefix in const [
+      'setting:$ownDeviceListHistoryPrefix',
+      'setting:$uncheckedSendersPrefix',
+    ]) {
+      await customStatement(
+        'DELETE FROM local_metadata '
+        "WHERE substr(name, 1, ${prefix.length}) = '$prefix'",
+      );
+    }
   }
 
   Future<DeviceListPin?> readDeviceListPin(String accountId) async {
@@ -304,6 +308,50 @@ extension DeviceListSql on EncryptedLocalDatabase {
         'WHERE account_id = ?',
         [checkedAt, accountId],
       );
+
+  /// See [LocalStore.settleUncheckedSenders].
+  Future<Set<String>> settleUncheckedSenders(
+    String accountId, {
+    required bool Function(String deviceId) removed,
+  }) =>
+      transaction(() async {
+        final name = 'setting:$uncheckedSendersPrefix$accountId';
+        final stored = await (select(localMetadata)
+              ..where((t) => t.name.equals(name)))
+            .getSingleOrNull();
+        if (stored == null) return const <String>{};
+        final written = <String, List<UncheckedRow>>{};
+        for (final row in UncheckedSenders.decode(stored.value).rows) {
+          if (removed(row.deviceId)) {
+            (written[row.messageKey] ??= []).add(row);
+          }
+        }
+        final rows = [
+          for (final message in await (select(localMessages)
+                ..where(
+                  (t) =>
+                      t.key.isIn(written.keys) &
+                      t.senderAccountId.equals(accountId) &
+                      (t.senderRemoved.isNull() |
+                          t.senderRemoved.equals(false)),
+                ))
+              .get())
+            if (written[message.key]!.any(
+              (row) => UncheckedSenders.wrote(
+                row,
+                kind: message.kind,
+                editedAt: message.editedAt,
+                deletedAt: message.deletedAt,
+              ),
+            ))
+              message,
+        ];
+        await (update(localMessages)
+              ..where((t) => t.key.isIn([for (final row in rows) row.key])))
+            .write(const LocalMessagesCompanion(senderRemoved: Value(true)));
+        await (delete(localMetadata)..where((t) => t.name.equals(name))).go();
+        return {for (final row in rows) row.conversationId};
+      });
 
   /// Marks [accountId] as in conflict and keeps both statements as proof.
   Future<void> writeDeviceListConflict({

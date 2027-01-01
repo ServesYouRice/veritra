@@ -260,6 +260,7 @@
   "connectInviteLinkHint": "Paste the link you were sent",
   "connectInviteLinkRequired": "Paste the invite link you received.",
   "connectInviteLinkInvalid": "This is not a Veritra invite link. Check that you copied all of it.",
+  "connectInviteLinkForGroup": "This link is for a group or a community. Sign in to your account first, then choose “Join with a link”.",
   "connectInviteTypeInstead": "Type the server address and code instead",
   "connectInviteLinkInstead": "Paste an invite link instead",
   "connectJoinLinkDetail": "Paste the invite link you were sent, or scan its QR code.",

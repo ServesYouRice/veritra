@@ -841,6 +841,73 @@ void main() {
     skip: skip,
   );
 
+  test('audit: a refused sign-in ends the pass', () async {
+    final (:api, :state, :crypto) = await auditSetup(groups: 3);
+    api
+      ..refuse = {'dev_phone'}
+      ..refuseStatus = 401;
+    final created = api.bundles.length;
+    state.handleAppLifecycleState(AppLifecycleState.resumed);
+    await _until(() => api.claims.isNotEmpty);
+    await state.backgroundWorkIdle;
+    // Neither the device by itself nor the other two groups were asked for.
+    expect(api.claims, [
+      ['dev_phone'],
+    ]);
+    expect(api.bundles, hasLength(created));
+  }, skip: skip);
+
+  test('audit: a group with its own change still out is left alone', () async {
+    final (:api, :state, :crypto) = await auditSetup(interval: Duration.zero);
+    // The change is made here and does not reach the server.
+    api.bundlesLost = true;
+    await _catchUp(state);
+    expect(api.claims, hasLength(1));
+    expect(await crypto.localStore.pendingMlsMessages(), hasLength(1));
+    for (var i = 0; i < 2; i++) {
+      await _catchUp(state);
+      expect(api.claims, hasLength(1), reason: 'the change is still out');
+    }
+    expect(await crypto.localStore.pendingMlsMessages(), hasLength(1));
+  }, skip: skip);
+
+  test('audit: the record of a chat the user left is dropped', () async {
+    final (:api, :state, :crypto) = await auditSetup(
+      devices: const [],
+      tearDown: false,
+    );
+    final add = await _signDeviceAdd(bindings, api, crypto, 'dev_phone');
+    await stop(state);
+    await _publishDeviceAdd(api, crypto, add);
+    final since = DateTime.now()
+        .toUtc()
+        .subtract(const Duration(hours: 2))
+        .millisecondsSinceEpoch;
+    await crypto.localStore.saveSetting(
+      'l1.missing_joins',
+      jsonEncode({
+        'owner': '$_account\u0000$_own',
+        'joins': {
+          'conv_1': {_account: since},
+          'conv_left': {_account: since},
+        },
+      }),
+    );
+    // The commit is refused, so the record of the chat still held stays.
+    api.refuseBundles = true;
+    final running = await restart(api, crypto);
+    addTearDown(running.dispose);
+    await _catchUp(running);
+    final stored =
+        jsonDecode((await crypto.localStore.loadSetting('l1.missing_joins'))!)
+            as Map;
+    expect(stored['joins'], {
+      'conv_1': {_account: since},
+    });
+    expect(running.incompleteJoinAccounts('conv_1'), {_account});
+    expect(running.incompleteJoinAccounts('conv_left'), isEmpty);
+  }, skip: skip);
+
   test(
       'audit (review fix): a change listed at a stale epoch still gets '
       'discovery', () async {
@@ -5818,7 +5885,9 @@ class _AuditApi extends _DiscoveryApi {
   List<MlsPendingChange> pendingList = const <MlsPendingChange>[];
   List<ConversationMember>? memberList;
   Set<String> refuse = const <String>{};
+  int refuseStatus = 403;
   bool refuseBundles = false;
+  bool bundlesLost = false;
   int refusedBundles = 0;
   bool _servedStale = false;
 
@@ -5865,7 +5934,7 @@ class _AuditApi extends _DiscoveryApi {
     claims.add(deviceIds);
     staleReadBeforeClaim ??= _servedStale;
     if (deviceIds.any(refuse.contains)) {
-      throw ApiException(403, '{"error":"forbidden"}');
+      throw ApiException(refuseStatus, '{"error":"forbidden"}');
     }
     if (answer == 'partial') return const <DeviceKeyPackage>[];
     return [
@@ -5881,6 +5950,7 @@ class _AuditApi extends _DiscoveryApi {
     required String idempotencyKey,
     required MlsCommitBundle bundle,
   }) async {
+    if (bundlesLost) throw const SocketException('offline');
     if (refuseBundles && bundle.added.isNotEmpty) {
       refusedBundles++;
       throw ApiException(409, '{"error":"mls_epoch_conflict"}');

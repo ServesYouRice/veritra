@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/api_client.dart';
@@ -28,7 +29,7 @@ const _listId = 0xab;
 /// What this device holds about the sender's list.
 enum _Stored { listed, removed, alerted, notListed, none }
 
-enum _Read { fails, slow }
+enum _Read { fails, slow, answers }
 
 void main() {
   final skip = nativeCryptoSkip();
@@ -94,6 +95,112 @@ void main() {
       }, skip: skip);
     }
   }
+
+  // A message that only the stored list approved is looked at again once the
+  // list can be read.
+  const unchecked = '$uncheckedSendersPrefix$_bob';
+  for (final read in [_Read.fails, _Read.slow]) {
+    for (final later in [_Stored.removed, _Stored.listed]) {
+      test(
+          'a message shown while the list ${read.name}, later ${later.name}, '
+          '${later == _Stored.removed ? 'gets the mark' : 'stays as it is'}',
+          () async {
+        await withShortListWait(() async {
+          final chat = await _Chat.start(bindings);
+          await chat.holds(_Stored.listed);
+          chat.pins.invalidate(_bob);
+          chat.source.read = _Read.answers;
+          await chat.receive(
+            await chat.send(AppPayloadType.text, {'text': 'before'}),
+          );
+          expect(await chat.store.loadSetting(unchecked), isNull);
+
+          chat.pins.invalidate(_bob);
+          chat.source.read = read;
+          await chat.receive(
+            await chat.send(AppPayloadType.text, {'text': 'meanwhile'}),
+          );
+          Future<Map<String?, bool>> marks() async => {
+                for (final row in await chat.rows())
+                  row.body: row.senderRemoved ?? false,
+              };
+          expect(await marks(), {'before': false, 'meanwhile': false});
+          // Another failed read decides nothing.
+          chat.source.read = _Read.fails;
+          await chat.pins.refresh(_bob, force: true);
+          expect(await chat.store.loadSetting(unchecked), isNotNull);
+          expect(chat.marked, isEmpty);
+
+          await chat.holds(later);
+          chat.source.read = _Read.answers;
+          await chat.pins.refresh(_bob, force: true);
+          final removed = later == _Stored.removed;
+          expect(await marks(), {'before': false, 'meanwhile': removed});
+          expect(chat.marked, [
+            if (removed) {'conv_1'},
+          ]);
+          expect(await chat.store.loadSetting(unchecked), isNull);
+
+          // Settled for good: the next check has nothing to decide.
+          await chat.holds(_Stored.removed);
+          await chat.pins.refresh(_bob, force: true);
+          expect(await marks(), {'before': false, 'meanwhile': removed});
+        });
+      }, skip: skip);
+    }
+  }
+
+  test('a slow list read while the message is being stored counts', () async {
+    await withShortListWait(() async {
+      final chat = await _Chat.start(bindings);
+      await chat.holds(_Stored.listed);
+      chat.pins.invalidate(_bob);
+      chat.source.read = _Read.slow;
+      // The sender is judged by the stored list; then the answer comes.
+      chat.store.onLeavesSaved = () async {
+        chat.store.onLeavesSaved = null;
+        await chat.holds(_Stored.removed);
+        chat.source.answerNow();
+        while (!chat.pins.isFresh(_bob)) {
+          await Future<void>.delayed(Duration.zero);
+        }
+      };
+      await chat.receive(
+        await chat.send(AppPayloadType.text, {'text': 'words'}),
+      );
+      final row = (await chat.rows()).single;
+      expect(row.body, 'words');
+      expect(row.senderRemoved, isTrue);
+      expect(await chat.store.loadSetting(unchecked), isNull);
+    });
+  }, skip: skip);
+
+  test('an edit taken while the list fails marks the text it left', () async {
+    await withShortListWait(() async {
+      final chat = await _Chat.start(bindings);
+      await chat.holds(_Stored.listed);
+      chat.pins.invalidate(_bob);
+      chat.source.read = _Read.answers;
+      await chat.receive(
+        await chat.send(AppPayloadType.text, {'text': 'first'}),
+      );
+      chat.pins.invalidate(_bob);
+      chat.source.read = _Read.fails;
+      await chat.receive(
+        await chat.send(AppPayloadType.edit, {
+          'message_id': (await chat.rows()).single.key,
+          'text': 'second',
+        }),
+      );
+      Future<LocalMessage> edited() async =>
+          (await chat.rows()).singleWhere((row) => row.body == 'second');
+      expect((await edited()).senderRemoved, isNot(isTrue));
+      await chat.holds(_Stored.removed);
+      chat.source.read = _Read.answers;
+      await chat.pins.refresh(_bob, force: true);
+      expect((await edited()).senderRemoved, isTrue);
+    });
+  }, skip: skip);
 
   test('a conflict found during the wait counts', () async {
     await withShortListWait(() async {
@@ -246,7 +353,14 @@ enum _Kind {
 }
 
 class _Chat {
-  _Chat(this.sender, this.crypto, this.store, this.source, this.pins);
+  _Chat(
+    this.sender,
+    this.crypto,
+    this.store,
+    this.source,
+    this.pins,
+    this.marked,
+  );
 
   final NativeCryptoService sender;
   final NativeCryptoService crypto;
@@ -255,6 +369,7 @@ class _Chat {
   final DeviceListPins pins;
   final _Tokens tokens = _Tokens();
   final _Authority authority = _Authority();
+  final List<Set<String>> marked;
   int events = 0;
   int _ids = 0;
 
@@ -312,9 +427,15 @@ class _Chat {
       );
     }
     final source = _Source();
-    final pins = DeviceListPins(store: store, source: source, verifier: alice);
+    final marked = <Set<String>>[];
+    final pins = DeviceListPins(
+      store: store,
+      source: source,
+      verifier: alice,
+      onSendersMarked: marked.add,
+    );
     alice.deviceListPins = pins;
-    final chat = _Chat(bob, alice, store, source, pins);
+    final chat = _Chat(bob, alice, store, source, pins, marked);
     bob
       ..conversationAuthority = _Authority()
       ..sealedTokenSource = chat.tokens;
@@ -417,6 +538,13 @@ class _Chat {
 
 class _Store extends MemoryLocalStore {
   DeviceListPin? pin;
+  Future<void> Function()? onLeavesSaved;
+
+  @override
+  Future<void> saveApprovalLeaves(ApprovalLeafChange change) async {
+    await super.saveApprovalLeaves(change);
+    await onLeavesSaved?.call();
+  }
 
   @override
   Future<DeviceListPin?> loadDeviceListPin(String accountId) async =>
@@ -447,9 +575,23 @@ class _Source implements DeviceListSource {
     reads++;
     onRead?.call();
     if (read == _Read.fails) throw ApiException(503, '');
-    // Longer than any judgment waits, and never an answer.
-    return Completer<DeviceListPage?>().future;
+    if (read == _Read.answers) return _head;
+    // Longer than any judgment waits, and no answer but [answerNow]'s.
+    return (_waiting = Completer<DeviceListPage?>()).future;
   }
+
+  Completer<DeviceListPage?>? _waiting;
+
+  void answerNow() => _waiting!.complete(_head);
+
+  /// The stored head again: what the pin says is confirmed.
+  static final _head = DeviceListPage(
+    headVersion: 3,
+    statements: [
+      (version: 3, statement: Uint8List.fromList(const [1])),
+    ],
+    more: false,
+  );
 }
 
 class _Tokens implements SealedTokenSource {

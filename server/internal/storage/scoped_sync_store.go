@@ -196,7 +196,13 @@ func scanSyncEventRows(rows *sql.Rows) ([]domain.SyncEvent, error) {
 // do not say which conversation a pruned Welcome belonged to (conservative:
 // it can pause a conversation, never skip a gap). A cursor below the legacy
 // watermark, from before the marks existed, uses the legacy global test.
-// The second result is the highest mark that made it expired, or 0.
+// The second result is the event to go on from, or 0: the highest mark that
+// made the cursor expired, but never past the end of the device's own time in
+// the group when the pruned event was one that only devices in the group are
+// sent: the number of such an event from while the device was out would tell
+// it something about that time. Going on from the end of its window misses
+// nothing of them. Events that every member is sent, in the group or not
+// (roster_filtered 0), are named as they are.
 func (s *Store) scopedSyncCursorExpired(ctx context.Context, accountID, deviceID, conversationID string, afterID int64) (bool, int64, error) {
 	var legacyThrough, prunedThrough int64
 	err := s.db.QueryRowContext(ctx, `SELECT legacy_through, pruned_through FROM sync_prune_state WHERE id = 1`).Scan(&legacyThrough, &prunedThrough)
@@ -208,20 +214,28 @@ func (s *Store) scopedSyncCursorExpired(ctx context.Context, accountID, deviceID
 		return false, 0, nil
 	}
 	var marked int64
-	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(pruned_through), 0) FROM (
-		  SELECT pruned_through FROM sync_prune_account_marks
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(reach), 0) FROM (
+		  SELECT pruned_through AS reach FROM sync_prune_account_marks
 		  WHERE account_id = ?1 AND device_id IN ('', ?3) AND pruned_through > ?2
 		  UNION ALL
-		  SELECT k.pruned_through FROM sync_prune_conversation_marks k
-		  WHERE ?4 <> '' AND k.conversation_id = ?4 AND k.pruned_through > ?2
-		    AND (k.roster_filtered = 0
+		  SELECT CASE
+		    WHEN k.roster_filtered = 0
 		      OR NOT EXISTS (SELECT 1 FROM conversation_mls_groups jg WHERE jg.conversation_id = k.conversation_id)
-		      OR EXISTS (SELECT 1 FROM conversation_mls_devices jd
+		    THEN k.pruned_through
+		    ELSE MAX(
+		      COALESCE((SELECT MIN(k.pruned_through, COALESCE(jd.removed_after_event_id, k.pruned_through))
+		        FROM conversation_mls_devices jd
 		        WHERE jd.conversation_id = k.conversation_id AND jd.device_id = ?3
 		          AND k.pruned_through > jd.joined_after_event_id
 		          AND (jd.removed_after_event_id IS NULL
-		            OR (jd.removed_after_event_id > ?2 AND jd.removed_after_event_id > jd.joined_after_event_id)))
-		      OR `+mlsPastWindowExpired("?2", "?3")+`)
+		            OR (jd.removed_after_event_id > ?2 AND jd.removed_after_event_id > jd.joined_after_event_id))), 0),
+		      COALESCE((SELECT MAX(MIN(k.pruned_through, pd.removed_after_event_id))
+		        FROM conversation_mls_past_devices pd
+		        WHERE pd.conversation_id = k.conversation_id AND pd.device_id = ?3
+		          AND k.pruned_through > pd.joined_after_event_id AND pd.removed_after_event_id > ?2), 0))
+		    END
+		  FROM sync_prune_conversation_marks k
+		  WHERE ?4 <> '' AND k.conversation_id = ?4 AND k.pruned_through > ?2
 		)`, accountID, afterID, deviceID, conversationID).Scan(&marked); err != nil {
 		return false, 0, err
 	}

@@ -594,6 +594,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'This is not a Veritra invite link. Check that you copied all of it.';
 
   @override
+  String get connectInviteLinkForGroup =>
+      'This link is for a group or a community. Sign in to your account first, then choose “Join with a link”.';
+
+  @override
   String get connectInviteTypeInstead =>
       'Type the server address and code instead';
 

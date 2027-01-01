@@ -262,3 +262,55 @@ func TestAPrunedRemovalExpiresACursorAtTheRemovalNotice(t *testing.T) {
 		}
 	}
 }
+
+// The answer names where to go on from. For a device that was out when the
+// last pruned events were made, that is the end of its own window, never the
+// number of an event from while it was out.
+func TestThePrunedAnswerStaysInsideTheDevicesWindow(t *testing.T) {
+	w := newRejoinWorld(t)
+	joined := w.encrypted(0)
+	cursor := joined[len(joined)-1]
+	w.leave()
+	removal := w.commit("remove", false, true)
+	var outside int64
+	for _, key := range []string{"out-1", "out-2", "out-3"} {
+		outside = w.send(key)
+	}
+	w.rejoin()
+	added := w.commit("add", true, false)
+	pruneSyncEventsThrough(t, w.ctx, w.store, outside)
+
+	read := func(after int64) (SyncPage, error) {
+		return w.store.ListConversationSyncPage(w.ctx, w.bob.Account.ID, w.bob.Device.ID, w.conversation, after, 50, true)
+	}
+	page, err := read(cursor)
+	if !errors.Is(err, ErrSyncCursorExpired) {
+		t.Fatalf("cursor before the removal: err = %v, want %v", err, ErrSyncCursorExpired)
+	}
+	if page.PrunedThrough <= cursor || page.PrunedThrough > removal.Commit.SyncEventID {
+		t.Fatalf("pruned through %d, want above the cursor %d and at most the removal %d (pruned to %d)",
+			page.PrunedThrough, cursor, removal.Commit.SyncEventID, outside)
+	}
+	// One answer is enough: the stream goes on from it, up to the Welcome.
+	page, err = read(page.PrunedThrough)
+	if err != nil {
+		t.Fatalf("going on from the answer: %v", err)
+	}
+	if !slices.ContainsFunc(page.Events, func(event domain.SyncEvent) bool { return event.ID == added.Welcomes[0].SyncEventID }) {
+		t.Fatalf("the Welcome %d is not served after the answer: %+v", added.Welcomes[0].SyncEventID, page.Events)
+	}
+
+	// A member who stayed is still told the last pruned event.
+	page, err = w.store.ListConversationSyncPage(w.ctx, w.owner.Account.ID, w.owner.Device.ID, w.conversation, cursor, 50, true)
+	if !errors.Is(err, ErrSyncCursorExpired) || page.PrunedThrough != outside {
+		t.Fatalf("the owner is told %d (%v), want %d", page.PrunedThrough, err, outside)
+	}
+	// Pruned events after the return are named again.
+	later := w.send("later")
+	w.send("last")
+	pruneSyncEventsThrough(t, w.ctx, w.store, later)
+	page, err = read(cursor)
+	if !errors.Is(err, ErrSyncCursorExpired) || page.PrunedThrough != later {
+		t.Fatalf("after the return the phone is told %d (%v), want %d", page.PrunedThrough, err, later)
+	}
+}

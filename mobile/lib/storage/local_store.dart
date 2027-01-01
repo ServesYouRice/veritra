@@ -845,6 +845,15 @@ abstract class LocalStore {
   /// the stored pin is retired now.
   Future<bool> retireDeviceListPin(DeviceListPin pin);
   Future<void> touchDeviceListPin(String accountId, int checkedAt);
+
+  /// L1: [accountId]'s list was read. Its messages that arrived while the
+  /// list could not be ([UncheckedSenders]) are marked as sent from a removed
+  /// device where [removed] says so of the device, and the record ends, in
+  /// one step. Returns the conversations with a message newly marked.
+  Future<Set<String>> settleUncheckedSenders(
+    String accountId, {
+    required bool Function(String deviceId) removed,
+  });
   Future<void> saveDeviceListConflict({
     required String accountId,
     required int version,
@@ -1561,7 +1570,9 @@ class MemoryLocalStore implements LocalStore {
     _acceptedCommunityInfo.clear();
     _deviceListPins.clear();
     _settings.removeWhere(
-      (name, _) => name.startsWith(ownDeviceListHistoryPrefix),
+      (name, _) =>
+          name.startsWith(ownDeviceListHistoryPrefix) ||
+          name.startsWith(uncheckedSendersPrefix),
     );
     _profileKeys.clear();
     _profiles.clear();
@@ -2287,6 +2298,36 @@ class MemoryLocalStore implements LocalStore {
     final pin = _deviceListPins[accountId];
     if (pin == null) return;
     _deviceListPins[accountId] = pin.copyWith(checkedAt: checkedAt);
+  }
+
+  @override
+  Future<Set<String>> settleUncheckedSenders(
+    String accountId, {
+    required bool Function(String deviceId) removed,
+  }) async {
+    final record = UncheckedSenders.decode(
+      _settings.remove('$uncheckedSendersPrefix$accountId'),
+    );
+    final changed = <String>{};
+    for (final row in record.rows) {
+      final message = _history._messages[row.messageKey];
+      if (message == null ||
+          message.senderAccountId != accountId ||
+          message.senderRemoved == true ||
+          !UncheckedSenders.wrote(
+            row,
+            kind: message.kind,
+            editedAt: message.editedAt,
+            deletedAt: message.deletedAt,
+          ) ||
+          !removed(row.deviceId)) {
+        continue;
+      }
+      _history._messages[row.messageKey] =
+          message.copyWith(senderRemoved: const Value(true));
+      changed.add(message.conversationId);
+    }
+    return changed;
   }
 
   @override
@@ -3205,7 +3246,9 @@ class MemoryLocalStore implements LocalStore {
     _acceptedCommunityInfo.clear();
     _deviceListPins.clear();
     _settings.removeWhere(
-      (name, _) => name.startsWith(ownDeviceListHistoryPrefix),
+      (name, _) =>
+          name.startsWith(ownDeviceListHistoryPrefix) ||
+          name.startsWith(uncheckedSendersPrefix),
     );
     _deviceListConflicts.clear();
     _approvalLeaves.clear();
@@ -4623,6 +4666,13 @@ class SecureLocalStore implements LocalStore {
   @override
   Future<void> touchDeviceListPin(String accountId, int checkedAt) async =>
       (await _database()).touchDeviceListPin(accountId, checkedAt);
+
+  @override
+  Future<Set<String>> settleUncheckedSenders(
+    String accountId, {
+    required bool Function(String deviceId) removed,
+  }) async =>
+      (await _database()).settleUncheckedSenders(accountId, removed: removed);
 
   @override
   Future<void> saveDeviceListConflict({

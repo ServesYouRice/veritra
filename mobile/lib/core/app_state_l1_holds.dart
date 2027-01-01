@@ -261,6 +261,19 @@ extension AppStateL1Holds on AppState {
     }
   }
 
+  /// Shows the marks a device list put on messages that were already here.
+  /// A conversation that was not opened yet reads them when it is.
+  void _sendersMarked(Set<String> conversationIds) {
+    for (final id in conversationIds) {
+      if (!_history.containsKey(id)) continue;
+      unawaited(
+        refreshHistory(id).catchError((Object _) {
+          // Signed out or closed meanwhile: read again when it is opened.
+        }),
+      );
+    }
+  }
+
   /// "Check again": fetches the lists of the accounts holding
   /// [conversationId] past the usual one-minute limit (at most every few
   /// seconds) and judges the group again. A list that now approves or

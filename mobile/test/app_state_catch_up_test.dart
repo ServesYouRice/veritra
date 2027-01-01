@@ -627,10 +627,86 @@ void main() {
       expect(pause.kind, SyncFailureKind.mlsState);
       expect(pause.retryable, isTrue);
       expect(pause.failedEventId, 6);
-      expect(pause.resumeAfter, 5);
+      // Where the server sent it on to is not kept: the retry is told again.
+      expect(pause.resumeAfter, 4);
       harness.crypto.rejectedMls.clear();
       await harness.state.retryConversationPause('conv_1');
       expect(await store.loadConversationPause('conv_1'), isNull);
+      harness.dispose();
+    });
+
+    test('a server that always names one event more does not keep it busy',
+        () async {
+      // Below the event that failed the server refuses every cursor, each
+      // time as if one more event was pruned.
+      final api = _ScriptedApi()
+        ..conversationRoute = true
+        ..prunedBelow = 59
+        ..withheld.add(6)
+        ..events = <SyncEvent>[
+          _mlsEvent(4, 'mls_join'),
+          _mlsEvent(6, 'mls_removal'),
+          _mlsEvent(60, 'mls_again'),
+        ];
+      final store = MemoryLocalStore();
+      final harness = await _Harness.start(
+        api,
+        store: store,
+        configure: (state) => (state.cryptoService as _FakeMlsCrypto)
+            .needs['mls_again'] = 'mls_removal',
+      );
+      await harness.waitFor(
+        () async =>
+            (await store.loadConversationPause('conv_1'))?.generation == 2,
+      );
+      // A few answers are followed, then only the failed event is tried.
+      expect(api.replaysFrom, [4, 5, 6, 7, 8, 9, 10, 11, 12, 59]);
+      final pause = (await store.loadConversationPause('conv_1'))!;
+      expect(pause.failedEventId, 60);
+      expect(pause.retryable, isTrue);
+      harness.dispose();
+    });
+
+    test('a replay cut off after a pruned event starts again by itself',
+        () async {
+      final api = _ScriptedApi()
+        ..conversationRoute = true
+        ..namesPruned = true
+        ..prunedLater.add(5)
+        ..withheld.add(6)
+        ..cutOffAfterPruned = true
+        ..events = <SyncEvent>[
+          _mlsEvent(4, 'mls_join'),
+          _envelopeEvent(5, 'msg_gone'),
+          _mlsEvent(6, 'mls_removal'),
+          _mlsEvent(7, 'mls_again'),
+        ];
+      final store = MemoryLocalStore();
+      final harness = await _Harness.start(
+        api,
+        store: store,
+        configure: (state) => (state.cryptoService as _FakeMlsCrypto)
+            .needs['mls_again'] = 'mls_removal',
+      );
+      await harness.waitFor(() => api.replaysFailed > 0);
+      await harness.waitFor(() => harness.state.lastSyncedAt != null);
+      expect((await store.loadConversationPause('conv_1'))!.generation, 1);
+
+      // The connection is back. Nobody presses Retry.
+      api.cutOffAfterPruned = false;
+      harness.state.handleAppLifecycleState(AppLifecycleState.resumed);
+      await harness.waitFor(
+        () => store.hasProcessedMlsMessage('mls:7:mls_again'),
+      );
+      await harness.waitFor(
+        () => !harness.state.conversationSyncPaused('conv_1'),
+      );
+      expect(harness.crypto.order, [
+        'mls_join',
+        'msg_gone',
+        'mls_removal',
+        'mls_again',
+      ]);
       harness.dispose();
     });
 
@@ -1452,6 +1528,16 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
   /// does not.
   bool namesPruned = false;
 
+  /// The stream refuses every cursor below this, naming the event after it
+  /// as the last pruned one.
+  int prunedBelow = 0;
+
+  /// Loses the connection after the refusal for [prunedLater].
+  bool cutOffAfterPruned = false;
+
+  /// The cursor of every replay request, in order.
+  final List<int> replaysFrom = <int>[];
+
   /// When set, a replay is answered with this status.
   int? failReplaysWith;
   int replaysFailed = 0;
@@ -1479,7 +1565,16 @@ class _ScriptedApi extends ApiClient with LegacySyncPageFake {
     if (!conversationRoute) {
       throw ApiException(404, '{"error":"not_found"}');
     }
-    final failure = failReplaysWith;
+    if (limit > 1) replaysFrom.add(after);
+    if (after < prunedBelow) {
+      throw ApiException(
+        409,
+        '{"error":"conversation_recovery_required",'
+        '"pruned_through":${after + 1}}',
+      );
+    }
+    final cut = cutOffAfterPruned && prunedLater.every((id) => id <= after);
+    final failure = cut ? 503 : failReplaysWith;
     if (failure != null && limit > 1) {
       replaysFailed++;
       throw ApiException(failure, '{"error":"internal"}');

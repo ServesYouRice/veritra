@@ -2405,6 +2405,40 @@ class NativeCryptoService
     return row?.verdict ?? LeafVerdict.unapproved;
   }
 
+  /// The setting that remembers the rows [effects] leave as accepted without
+  /// a check of the sender's list ([UncheckedSenders]), or none when its
+  /// newest check read the list and still names the device.
+  Future<Map<String, String?>> _uncheckedSender(
+    ReceivedMessageEnvelope envelope,
+    List<MessageEffect> effects,
+  ) async {
+    final account = envelope.senderAccountId;
+    final device = envelope.senderDeviceId;
+    final pins = _deviceListPins;
+    if (pins == null) return const <String, String?>{};
+    if (pins.isFresh(account)) {
+      // A slow list can be read after the sender was judged and before this,
+      // while the rest of the group is judged. What it says then counts.
+      final pin = await localStore.loadDeviceListPin(account);
+      if (pin == null || !pin.removed(idBytes(device))) {
+        return const <String, String?>{};
+      }
+    }
+    final rows = <UncheckedRow>[
+      for (final effect in effects)
+        if (effect is InsertMessageEffect)
+          (deviceId: device, messageKey: effect.key, editedAt: null)
+        else if (effect is EditMessageEffect)
+          (deviceId: device, messageKey: effect.targetKey, editedAt: effect.at),
+    ];
+    if (rows.isEmpty) return const <String, String?>{};
+    final name = '$uncheckedSendersPrefix$account';
+    final record = UncheckedSenders.decode(await localStore.loadSetting(name));
+    return <String, String?>{
+      name: record.adding(rows).encode(),
+    };
+  }
+
   /// The keyed adds the pins approve, each with the key the pin lists (never
   /// one the server sent). Packages of devices not approved now are left
   /// out; reconcile offers them again later.
@@ -5977,6 +6011,11 @@ class NativeCryptoService
               },
           ];
         }
+        // An approval that only the stored list gave is looked at again once
+        // the list can be read.
+        final unchecked = senderVerdict == LeafVerdict.approved
+            ? await _uncheckedSender(envelope, effects)
+            : const <String, String?>{};
         // C4: the owner's posts are its activity; a first message also
         // starts this device's clocks for a group it holds a record for.
         final observation = await _applicationObservation(
@@ -6009,10 +6048,15 @@ class NativeCryptoService
             // an invalid placeholder) is dropped by the store, not an error.
             frankReveals: reveal == null ? const <FrankReveal>[] : [reveal],
             communityInfo: info,
-            c7Settings: settings,
+            c7Settings: <String, String?>{...settings, ...unchecked},
             governanceObservation: observation,
           ),
         );
+        // The list may have been read while this was being stored.
+        if (unchecked.isNotEmpty) {
+          await _deviceListPins
+              ?.settleUncheckedSenders(envelope.senderAccountId);
+        }
         if (alert != null) {
           await _applyDeviceListAlert(
             envelope.conversationId,

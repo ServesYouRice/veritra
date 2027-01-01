@@ -29,6 +29,7 @@ cd server && PRIVATE_MESSENGER_ENV=development go run ./cmd/messenger-server ser
 | `GET /healthz` | ✅ `200` `{"status":"ok"}` |
 | `GET /api/v1/setup/status` | ✅ `"setup_required":true` |
 | `GET /setup` | ✅ a notice only; setup needs an app |
+| `GET /`, `/invite`, `/join` | ✅ a short page that says to use the app |
 | `doctor` | ✅ `storage: ok` |
 | Data directory | ✅ database, `blobs/` and writer locks |
 

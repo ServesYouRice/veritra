@@ -176,6 +176,100 @@ void main() {
     });
   }
 
+  for (final memory in [true, false]) {
+    test(
+        '${memory ? 'memory' : 'SQLite'}: a list read later marks the '
+        'messages of a removed device, once', () async {
+      final EncryptedLocalDatabase? database = memory
+          ? null
+          : EncryptedLocalDatabase(
+              NativeDatabase(File('${(await tempDir()).path}/l.db')),
+            );
+      if (database != null) addTearDown(database.close);
+      final memoryStore = MemoryLocalStore();
+      // `c` was written by a device still listed, `d` by someone else. The
+      // edits of `e`, no text, and of `f`, never changed, were refused.
+      final rows = <MessageEffect>[
+        for (final key in ['a', 'b', 'c', 'd', 'f']) row(key),
+        const InsertMessageEffect(
+          key: 'dev:e',
+          conversationId: 'conv',
+          senderAccountId: 'bob',
+          senderDeviceId: 'dev',
+          kind: LocalMessageKind.attachment,
+          body: '{}',
+          createdAt: 1,
+          state: LocalMessageState.received,
+        ),
+        for (final key in ['b', 'e'])
+          EditMessageEffect(
+            targetKey: 'dev:$key',
+            editorAccountId: 'bob',
+            body: 'rewritten',
+            at: 5,
+            conversationId: 'conv',
+          ),
+      ];
+      UncheckedRow wrote(String key, {String device = 'dev', int? edit}) =>
+          (deviceId: device, messageKey: 'dev:$key', editedAt: edit);
+      final record = UncheckedSenders(const []).adding([
+        wrote('a'),
+        wrote('b', edit: 5),
+        wrote('gone'),
+        wrote('c', device: 'dev_listed'),
+        wrote('e', edit: 5),
+        wrote('f', edit: 5),
+      ]).adding([wrote('a')]);
+      expect(record.rows, hasLength(6), reason: 'nothing twice');
+      const name = '${uncheckedSendersPrefix}bob';
+      if (database != null) {
+        await database.importC7History(
+          rows,
+          c7Settings: {name: record.encode()},
+        );
+      } else {
+        await memoryStore.importC7History(
+          rows,
+          c7Settings: {name: record.encode()},
+        );
+      }
+      bool removed(String device) => device == 'dev';
+      Future<Set<String>> settle(String account) => database != null
+          ? database.settleUncheckedSenders(account, removed: removed)
+          : memoryStore.settleUncheckedSenders(account, removed: removed);
+
+      expect(await settle('carol'), isEmpty, reason: 'not their list');
+      expect(await settle('bob'), {'conv'});
+      expect(await settle('bob'), isEmpty);
+      final messages = database != null
+          ? await database.readMessages('conv')
+          : await memoryStore.loadMessages('conv');
+      expect(
+        {for (final m in messages) m.key: m.senderRemoved ?? false},
+        {
+          'dev:a': true,
+          'dev:b': true,
+          for (final key in ['c', 'd', 'e', 'f']) 'dev:$key': false,
+        },
+      );
+    });
+  }
+
+  test('the record of unchecked messages is bounded and survives damage', () {
+    var record = UncheckedSenders(const []);
+    for (var i = 0; i < UncheckedSenders.limit + 5; i++) {
+      record = record.adding([
+        (deviceId: 'dev', messageKey: 'k$i', editedAt: null),
+      ]);
+    }
+    final read = UncheckedSenders.decode(record.encode());
+    expect(read.rows, hasLength(UncheckedSenders.limit));
+    expect(read.rows.first.messageKey, 'k5', reason: 'the newest are kept');
+    for (final damaged in [null, '', '{', '[1]', '[["a","b"]]']) {
+      expect(UncheckedSenders.decode(damaged).rows, isEmpty);
+    }
+  });
+
   test('snapshots carry the mark only when set, and read it back', () {
     LocalMessage message(String key, {bool? removed}) => LocalMessage(
           key: 'dev:$key',

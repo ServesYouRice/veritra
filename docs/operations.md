@@ -288,7 +288,8 @@ there do not use up each other's requests. A token that does not resolve
 it shares with anonymous requests and credential attempts, as before; past
 the 240 such a token is answered 429 rather than 401. The public routes,
 which never look a token up (`/livez`, `/healthz`, `/readyz`,
-`/api/v1/health`, `/setup`, `/api/v1/setup/status`), always use the 240,
+`/api/v1/health`, `/api/v1/setup/status`, and the pages for a browser `/`,
+`/setup`, `/invite` and `/join`), always use the 240,
 with or without a token: a junk token there buys nothing. A token on a
 path with no route is charged to the 240 after its 404, which costs no
 more than a 429 would. Credential and enrollment routes

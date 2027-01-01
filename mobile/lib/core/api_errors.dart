@@ -252,7 +252,6 @@ const Map<String, ApiErrorKind> apiErrorKinds = <String, ApiErrorKind>{
   'storage_unavailable': ApiErrorKind.unavailable,
   'blob_storage_unavailable': ApiErrorKind.unavailable,
   'push_provider_unavailable': ApiErrorKind.unavailable,
-  'setup_ui_unavailable': ApiErrorKind.unavailable,
   'password_hashing_busy': ApiErrorKind.unavailable,
   'session_check_unavailable': ApiErrorKind.unavailable,
   // M6 service accounts (D139, D142).

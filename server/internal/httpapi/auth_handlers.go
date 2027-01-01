@@ -18,7 +18,6 @@ import (
 	"private-messenger/server/internal/domain"
 	"private-messenger/server/internal/realtime"
 	"private-messenger/server/internal/storage"
-	"private-messenger/server/websetup"
 )
 
 func (a *API) health(w http.ResponseWriter, r *http.Request) {
@@ -43,16 +42,6 @@ func (a *API) readiness(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) liveness(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "alive"})
-}
-
-func (a *API) setupPage(w http.ResponseWriter, r *http.Request) {
-	page, err := websetup.FS.ReadFile("index.html")
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "setup_ui_unavailable")
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write(page)
 }
 
 func (a *API) setupStatus(w http.ResponseWriter, r *http.Request) {

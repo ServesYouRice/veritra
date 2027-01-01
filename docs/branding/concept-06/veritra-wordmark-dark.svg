@@ -16,7 +16,7 @@
           transform="rotate(35 340.5 238)"/>
   </g>
   <!-- Wordmark (system sans; replace with brand type later). letter-spacing
-       6.24 is 0.06em at this size — the value server/websetup/index.html sets
+       6.24 is 0.06em at this size — the value server/websetup/layout.html sets
        on .wordmark, so the page and this file track identically. -->
   <text x="240" y="145" font-family="ui-sans-serif, system-ui, 'Segoe UI', Helvetica, Arial, sans-serif"
         font-size="104" font-weight="700" letter-spacing="6.24" fill="#F3EFFA">veritra</text>

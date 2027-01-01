@@ -1131,6 +1131,12 @@ abstract class AppLocalizations {
   /// **'This is not a Veritra invite link. Check that you copied all of it.'**
   String get connectInviteLinkInvalid;
 
+  /// No description provided for @connectInviteLinkForGroup.
+  ///
+  /// In en, this message translates to:
+  /// **'This link is for a group or a community. Sign in to your account first, then choose “Join with a link”.'**
+  String get connectInviteLinkForGroup;
+
   /// No description provided for @connectInviteTypeInstead.
   ///
   /// In en, this message translates to:
