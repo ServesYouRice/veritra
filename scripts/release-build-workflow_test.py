@@ -25,8 +25,13 @@ style these files use). The policy:
 - the composite action creates checked-<commit> from a digest, never a tag,
   with --prefer-index=false so the digest stays the same;
 - the manual "full" path passes require-image: "true";
-- release-build.yml's concurrency group includes github.ref, and every run:
-  step with a pipe uses shell: bash (pipefail).
+- release-build.yml's concurrency group includes github.ref and github.sha and
+  cancels nothing, so repeating an old run cannot stop the newest build, and
+  no job has a concurrency group of its own;
+- a run from another branch than main fails (the not-main job);
+- release-build.yml's jobs name ubuntu-26.04, not a moving label, and the
+  image artifact is kept seven days;
+- every run: step with a pipe uses shell: bash (pipefail).
 
 Each case below also breaks a copy of the files on purpose and requires the
 policy to catch it, so the checks are shown to fail, not only to pass.
@@ -48,6 +53,7 @@ ACTION = ROOT / ".github/actions/release-checked/action.yml"
 DATE_CHECK = "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
 FORBIDDEN_TRIGGERS = ("pull_request", "pull_request_target", "workflow_run")
 PACKAGE_WRITERS = {"release-build.yml": {"upload", "checked"}, "ci.yml": {"release-checked"}}
+RUNNER = "ubuntu-26.04"
 PINNED = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}")
 # A run: line in the upload job that would run code from the repository.
 REPOSITORY_CODE = re.compile(r"scripts/|\.github/|(^|[\s;&|(])\./|\b(sh|bash|python3?|go|cargo|make|node|npm|npx)\s")
@@ -308,10 +314,36 @@ def violations(release: str, ci: str, action: str) -> list[str]:
     if 'require-image: "true"' not in "\n".join(significant(release_jobs.get("checked", []))):
         found.append('release-build.yml checked job does not pass require-image: "true"')
 
-    # A run started from another branch cannot cancel a build of main.
-    group = children(significant(release_lines), "concurrency", 0)
-    if group is None or "github.ref" not in "\n".join(group[1]):
-        found.append("release-build.yml concurrency group does not include github.ref")
+    # A run started from another branch, or an old run repeated, cannot cancel
+    # the newest build of main.
+    concurrency = children(significant(release_lines), "concurrency", 0)
+    group = children(concurrency[1], "group", 2) if concurrency is not None else None
+    expressions = group[0] if group is not None else ""
+    for name in ("github.ref", "github.sha"):
+        if not re.search(rf"\$\{{\{{ {re.escape(name)} \}}\}}", expressions):
+            found.append(f"release-build.yml concurrency group does not include {name}")
+    cancel = children(concurrency[1], "cancel-in-progress", 2) if concurrency is not None else None
+    if cancel is None or cancel[0] != "false":
+        found.append("release-build.yml concurrency cancels a running build")
+    for name, lines in release_jobs.items():
+        if children(significant(lines), "concurrency", 4) is not None:
+            found.append(f"release-build.yml: job {name} has its own concurrency group")
+
+    # A run from another branch fails instead of ending green with no image.
+    refusals = run_blocks(significant(release_jobs.get("not-main", [])))
+    if not refusals or refusals[-1].strip().splitlines()[-1].strip() != "exit 1":
+        found.append("release-build.yml: a run from another branch does not fail")
+    if any(re.match(r"^\s*(- )?continue-on-error:", line) for line in release_lines):
+        found.append("release-build.yml has continue-on-error")
+
+    # A named runner image, and an artifact that outlives a weekend.
+    for name, lines in release_jobs.items():
+        runner = children(significant(lines), "runs-on", 4)
+        if runner is None or runner[0] != RUNNER:
+            found.append(f"release-build.yml: job {name} does not run on {RUNNER}")
+    kept = [m.group(1) for line in release_lines if (m := re.match(r"^\s*retention-days:\s*(\S+)\s*$", line))]
+    if kept != ["7"]:
+        found.append("release-build.yml does not keep the image artifact seven days")
 
     # Pipes run under pipefail.
     for name, lines in release_jobs.items():
@@ -394,12 +426,12 @@ def test_unpinned_actions_are_refused() -> None:
 def test_top_level_permissions_stay_read_only() -> None:
     broken(
         "write-all",
-        lambda r, c, a: (replaced(r, "permissions:\n  contents: read\n\n# The newest", "permissions: write-all\n\n# The newest"), c, a),
+        lambda r, c, a: (replaced(r, "permissions:\n  contents: read\n\n# Every commit", "permissions: write-all\n\n# Every commit"), c, a),
         "top-level permissions are 'write-all'",
     )
     broken(
         "packages at the top",
-        lambda r, c, a: (replaced(r, "permissions:\n  contents: read\n\n# The newest", "permissions:\n  contents: read\n  packages: write\n\n# The newest"), c, a),
+        lambda r, c, a: (replaced(r, "permissions:\n  contents: read\n\n# Every commit", "permissions:\n  contents: read\n  packages: write\n\n# Every commit"), c, a),
         "top-level permissions are",
     )
 
@@ -464,8 +496,8 @@ def test_no_expression_inside_shell_text() -> None:
 def test_every_job_is_gated_on_main() -> None:
     broken(
         "guard removed from build",
-        lambda r, c, a: (replaced(r, "    if: github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.full)\n    runs-on: ubuntu-latest\n    timeout-minutes: 45",
-                                  "    if: \"!(github.event_name == 'workflow_dispatch' && inputs.full)\"\n    runs-on: ubuntu-latest\n    timeout-minutes: 45"), c, a),
+        lambda r, c, a: (replaced(r, "    if: github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.full)\n    runs-on: ubuntu-26.04\n    timeout-minutes: 45",
+                                  "    if: \"!(github.event_name == 'workflow_dispatch' && inputs.full)\"\n    runs-on: ubuntu-26.04\n    timeout-minutes: 45"), c, a),
         "job build does not start with the main guard",
     )
 
@@ -598,9 +630,50 @@ def test_concurrency_and_pipefail() -> None:
         "concurrency group does not include github.ref",
     )
     broken(
+        "commit left out of the group",
+        lambda r, c, a: (replaced(r, "-${{ github.ref }}-${{ github.sha }}", "-${{ github.ref }}"), c, a),
+        "concurrency group does not include github.sha",
+    )
+    broken(
+        "older builds cancelled",
+        lambda r, c, a: (replaced(r, "  cancel-in-progress: false\n", "  cancel-in-progress: true\n"), c, a),
+        "concurrency cancels a running build",
+    )
+    broken(
+        "a group on one job",
+        lambda r, c, a: (replaced(r, "  upload:\n    needs: build\n", "  upload:\n    concurrency: upload\n    needs: build\n"), c, a),
+        "job upload has its own concurrency group",
+    )
+    broken(
         "pipe without pipefail",
         lambda r, c, a: (replaced(r, "        id: load\n        shell: bash\n", "        id: load\n"), c, a),
         "a step of job upload pipes without shell: bash",
+    )
+
+
+def test_a_run_from_another_branch_fails() -> None:
+    broken(
+        "green without an image",
+        lambda r, c, a: (replaced(r, "so nothing was built.\"\n          exit 1\n", "so nothing was built.\"\n"), c, a),
+        "a run from another branch does not fail",
+    )
+    broken(
+        "failure ignored",
+        lambda r, c, a: (replaced(r, "      - name: Refuse the run\n", "      - name: Refuse the run\n        continue-on-error: true\n"), c, a),
+        "release-build.yml has continue-on-error",
+    )
+
+
+def test_runner_and_retention() -> None:
+    broken(
+        "a moving runner label",
+        lambda r, c, a: (replaced(r, "runs-on: ubuntu-26.04", "runs-on: ubuntu-latest"), c, a),
+        "job not-main does not run on ubuntu-26.04",
+    )
+    broken(
+        "artifact kept one day",
+        lambda r, c, a: (replaced(r, "retention-days: 7", "retention-days: 1"), c, a),
+        "does not keep the image artifact seven days",
     )
 
 
@@ -622,6 +695,8 @@ TESTS = (
     test_committer_date_is_checked,
     test_checked_tag_is_never_moved,
     test_concurrency_and_pipefail,
+    test_a_run_from_another_branch_fails,
+    test_runner_and_retention,
 )
 
 

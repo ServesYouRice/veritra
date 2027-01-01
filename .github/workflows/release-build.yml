@@ -46,27 +46,32 @@ on:
 permissions:
   contents: read
 
-# The newest merge wins: a newer build cancels an older one still running.
-# The ref is part of the group, so a run started from another branch cannot
-# cancel a build of main.
+# Every commit has its own group and nothing is cancelled: repeating an old run
+# cannot stop the build of the newest commit. Two runs for the same commit wait
+# for each other; the second finds the image uploaded and leaves it alone. The
+# ref is part of the group too, so a run started from another branch never
+# waits in front of main's.
 concurrency:
-  group: ${{ (github.event_name == 'workflow_dispatch' && inputs.full) && 'release-build-checked' || 'release-build-build' }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ (github.event_name == 'workflow_dispatch' && inputs.full) && 'release-build-checked' || 'release-build-build' }}-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
 
 jobs:
-  # A run started by hand from another branch does nothing.
+  # A run started by hand from another branch builds nothing, and fails so that
+  # nobody takes a green run for a built image.
   not-main:
     if: github.ref != 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions: {}
     steps:
-      - name: Say why nothing runs
-        run: echo "::notice::Release builds run only on main; $GITHUB_REF is not main, so nothing was done."
+      - name: Refuse the run
+        run: |
+          echo "::error::Release builds run only on main; $GITHUB_REF is not main, so nothing was built."
+          exit 1
 
   build:
     if: github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.full)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
       contents: read
@@ -128,7 +133,8 @@ jobs:
         with:
           name: server-image
           path: ${{ runner.temp }}/image/server-image.tar.gz
-          retention-days: 1
+          # A week, so a failed upload job can be run again without a new build.
+          retention-days: 7
           if-no-files-found: error
           compression-level: 0
 
@@ -138,7 +144,7 @@ jobs:
   upload:
     needs: build
     if: github.ref == 'refs/heads/main' && !(github.event_name == 'workflow_dispatch' && inputs.full)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -146,7 +152,7 @@ jobs:
     steps:
       # main must contain the commit. A later merge does not stop the upload:
       # tags sort by commit time, so an older commit uploaded late is normally
-      # not the newest, and the concurrency group cancels an older build anyway.
+      # not the newest.
       - name: Require the commit to be on main
         shell: bash
         env:
@@ -285,7 +291,7 @@ jobs:
 
   evidence:
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.full
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -305,7 +311,7 @@ jobs:
   checked:
     needs: evidence
     if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && inputs.full
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read
