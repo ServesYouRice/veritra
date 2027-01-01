@@ -1202,52 +1202,6 @@ pub unsafe extern "C" fn pm_crypto_group_join(
     })
 }
 
-/// Adds one verified key package and returns the commit and Welcome.
-/// Deprecated, tests only: it merges before the server accepts the commit,
-/// so a lost epoch race forks this device. The app stages through
-/// [`pm_crypto_group_stage_commit`].
-///
-/// # Safety
-/// `handle` must be live, slices readable, and both outputs writable.
-#[no_mangle]
-pub unsafe extern "C" fn pm_crypto_group_add_member(
-    handle: *mut PmCryptoHandle,
-    group_id: PmByteSlice,
-    key_package: PmByteSlice,
-    expected_account_id: PmByteSlice,
-    expected_device_id: PmByteSlice,
-    out_commit: *mut PmOwnedBuffer,
-    out_welcome: *mut PmOwnedBuffer,
-) -> i32 {
-    ffi_call(|| {
-        if out_commit.is_null() || out_welcome.is_null() {
-            return Err(PM_CRYPTO_INVALID_ARGUMENT);
-        }
-        let group_id = unsafe { borrowed(group_id, MAX_ID_BYTES)? };
-        let key_package = unsafe { borrowed(key_package, MAX_KEY_PACKAGE_BYTES)? };
-        let expected_account_id = unsafe { borrowed(expected_account_id, MAX_ID_BYTES)? };
-        let expected_device_id = unsafe { borrowed(expected_device_id, MAX_ID_BYTES)? };
-        let messages = unsafe {
-            with_device(handle, |device| {
-                let mut group = device.load_group(group_id).map_err(|_| PM_CRYPTO_ERROR)?;
-                let messages = device
-                    .add_member(
-                        &mut group,
-                        key_package,
-                        expected_account_id,
-                        expected_device_id,
-                    )
-                    .map_err(|_| PM_CRYPTO_ERROR)?;
-                device
-                    .merge_pending_commit(&mut group)
-                    .map_err(|_| PM_CRYPTO_ERROR)?;
-                Ok(messages)
-            })?
-        };
-        unsafe { two_outputs(out_commit, messages.commit, out_welcome, messages.welcome) }
-    })
-}
-
 /// Parsed form of the membership change list passed to
 /// [`pm_crypto_group_stage_commit`]:
 ///
@@ -1526,42 +1480,6 @@ pub unsafe extern "C" fn pm_crypto_group_process_commit(
     })
 }
 
-/// Rotates this member's leaf and returns the committed update message.
-/// It merges at once, before any server has accepted the commit, so a
-/// commit that loses the epoch race forks this device from the group. The
-/// app does not call it; it stages self-updates through
-/// [`pm_crypto_group_stage_commit`] with an empty change list.
-///
-/// # Safety
-/// `handle` must be live, `group_id` readable, and `out_commit` writable.
-#[no_mangle]
-pub unsafe extern "C" fn pm_crypto_group_self_update(
-    handle: *mut PmCryptoHandle,
-    group_id: PmByteSlice,
-    out_commit: *mut PmOwnedBuffer,
-) -> i32 {
-    ffi_call(|| {
-        // Checked before the merge, so a refused output never advances the group.
-        if out_commit.is_null() {
-            return Err(PM_CRYPTO_INVALID_ARGUMENT);
-        }
-        let group_id = unsafe { borrowed(group_id, MAX_ID_BYTES)? };
-        let commit = unsafe {
-            with_device(handle, |device| {
-                let mut group = device.load_group(group_id).map_err(|_| PM_CRYPTO_ERROR)?;
-                let commit = device
-                    .self_update(&mut group)
-                    .map_err(|_| PM_CRYPTO_ERROR)?;
-                device
-                    .merge_pending_commit(&mut group)
-                    .map_err(|_| PM_CRYPTO_ERROR)?;
-                Ok(commit)
-            })?
-        };
-        unsafe { output(out_commit, commit) }
-    })
-}
-
 /// Derives a server-independent safety transcript for the current group.
 ///
 /// # Safety
@@ -1590,49 +1508,6 @@ pub unsafe extern "C" fn pm_crypto_group_safety_number(
             output(out_hash, verification.transcript_hash)?;
             output(out_digits, verification.sas.into_bytes())
         }
-    })
-}
-
-/// Removes every leaf carrying the account/device credential and returns the
-/// committed removal. Deprecated, tests only: it merges before the server
-/// accepts the commit, so a lost epoch race forks this device. The app
-/// stages through [`pm_crypto_group_stage_commit`].
-///
-/// # Safety
-/// `handle` must be live, slices readable, and `out_commit` writable.
-#[no_mangle]
-pub unsafe extern "C" fn pm_crypto_group_remove_member(
-    handle: *mut PmCryptoHandle,
-    group_id: PmByteSlice,
-    account_id: PmByteSlice,
-    device_id: PmByteSlice,
-    out_commit: *mut PmOwnedBuffer,
-) -> i32 {
-    ffi_call(|| {
-        // Checked before the merge, so a refused output never advances the group.
-        if out_commit.is_null() {
-            return Err(PM_CRYPTO_INVALID_ARGUMENT);
-        }
-        let group_id = unsafe { borrowed(group_id, MAX_ID_BYTES)? };
-        let account_id = unsafe { borrowed(account_id, MAX_ID_BYTES)? };
-        let device_id = unsafe { borrowed(device_id, MAX_ID_BYTES)? };
-        let commit = unsafe {
-            with_device(handle, |device| {
-                let mut group = device.load_group(group_id).map_err(|_| PM_CRYPTO_ERROR)?;
-                // Every leaf carrying this identity goes.
-                let leaves = device
-                    .member_indices(&group, account_id, device_id)
-                    .map_err(|_| PM_CRYPTO_ERROR)?;
-                let commit = device
-                    .remove_members(&mut group, &leaves)
-                    .map_err(|_| PM_CRYPTO_ERROR)?;
-                device
-                    .merge_pending_commit(&mut group)
-                    .map_err(|_| PM_CRYPTO_ERROR)?;
-                Ok(commit)
-            })?
-        };
-        unsafe { output(out_commit, commit) }
     })
 }
 
@@ -2666,6 +2541,67 @@ mod tests {
         value
     }
 
+    /// A change list without signing keys (version 1), as
+    /// [`pm_crypto_group_stage_commit`] takes it: each add is `(key package,
+    /// account, device)`.
+    fn change_list(adds: &[(&[u8], &[u8], &[u8])], removes: &[(&[u8], &[u8])]) -> Vec<u8> {
+        let mut out = vec![MEMBERSHIP_CHANGES_VERSION];
+        let id = |out: &mut Vec<u8>, id: &[u8]| {
+            out.extend_from_slice(&(id.len() as u16).to_be_bytes());
+            out.extend_from_slice(id);
+        };
+        out.extend_from_slice(&(adds.len() as u16).to_be_bytes());
+        for (key_package, account, device) in adds {
+            out.extend_from_slice(&(key_package.len() as u32).to_be_bytes());
+            out.extend_from_slice(key_package);
+            id(&mut out, account);
+            id(&mut out, device);
+        }
+        out.extend_from_slice(&(removes.len() as u16).to_be_bytes());
+        for (account, device) in removes {
+            id(&mut out, account);
+            id(&mut out, device);
+        }
+        out
+    }
+
+    /// Stages one commit and merges it, as the app does when the server
+    /// accepts it. Returns the commit and the Welcome, which is empty when
+    /// nothing is added.
+    pub(super) fn commit_accepted(
+        handle: *mut PmCryptoHandle,
+        group: &[u8],
+        adds: &[(&[u8], &[u8], &[u8])],
+        removes: &[(&[u8], &[u8])],
+    ) -> (Vec<u8>, Vec<u8>) {
+        let (mut commit, mut welcome, mut epoch) =
+            (PmOwnedBuffer::default(), PmOwnedBuffer::default(), 0u64);
+        assert_eq!(
+            unsafe {
+                pm_crypto_group_stage_commit(
+                    handle,
+                    slice(group),
+                    slice(&change_list(adds, removes)),
+                    &mut commit,
+                    &mut welcome,
+                    &mut epoch,
+                )
+            },
+            PM_CRYPTO_OK
+        );
+        assert_eq!(
+            unsafe { pm_crypto_group_merge_pending_commit(handle, slice(group)) },
+            PM_CRYPTO_OK
+        );
+        assert_eq!(welcome.data.is_null(), adds.is_empty());
+        let welcome = if adds.is_empty() {
+            Vec::new()
+        } else {
+            unsafe { take(welcome) }
+        };
+        (unsafe { take(commit) }, welcome)
+    }
+
     const SECRET: u8 = 0xa7;
 
     fn secret_with_spare_capacity(len: usize) -> Vec<u8> {
@@ -2786,23 +2722,8 @@ mod tests {
             unsafe { pm_crypto_group_create(alice, slice(b"conv_big")) },
             PM_CRYPTO_OK
         );
-        let (mut commit, mut welcome) = (PmOwnedBuffer::default(), PmOwnedBuffer::default());
-        assert_eq!(
-            unsafe {
-                pm_crypto_group_add_member(
-                    alice,
-                    slice(b"conv_big"),
-                    slice(&package),
-                    slice(b"acct_b"),
-                    slice(b"dev_b"),
-                    &mut commit,
-                    &mut welcome,
-                )
-            },
-            PM_CRYPTO_OK
-        );
-        let _ = unsafe { take(commit) };
-        let welcome = unsafe { take(welcome) };
+        let (_, welcome) =
+            commit_accepted(alice, b"conv_big", &[(&package, b"acct_b", b"dev_b")], &[]);
         assert_eq!(
             unsafe { pm_crypto_group_join(bob, slice(b"conv_big"), slice(&welcome)) },
             PM_CRYPTO_OK
@@ -3041,24 +2962,12 @@ mod tests {
             unsafe { pm_crypto_group_create(alice, slice(b"conv_test")) },
             PM_CRYPTO_OK
         );
-        let mut commit = PmOwnedBuffer::default();
-        let mut welcome = PmOwnedBuffer::default();
-        assert_eq!(
-            unsafe {
-                pm_crypto_group_add_member(
-                    alice,
-                    slice(b"conv_test"),
-                    slice(&bob_package),
-                    slice(b"acct_bob"),
-                    slice(b"dev_bob"),
-                    &mut commit,
-                    &mut welcome,
-                )
-            },
-            PM_CRYPTO_OK
+        let (commit, welcome) = commit_accepted(
+            alice,
+            b"conv_test",
+            &[(&bob_package, b"acct_bob", b"dev_bob")],
+            &[],
         );
-        let commit = unsafe { take(commit) };
-        let welcome = unsafe { take(welcome) };
         assert!(!commit.is_empty());
         assert_eq!(
             unsafe { pm_crypto_group_join(bob, slice(b"conv_test"), slice(&welcome)) },
@@ -3094,20 +3003,7 @@ mod tests {
         );
         assert_eq!(unsafe { take(plaintext) }, b"authenticated payload");
 
-        let mut removal = PmOwnedBuffer::default();
-        assert_eq!(
-            unsafe {
-                pm_crypto_group_remove_member(
-                    alice,
-                    slice(b"conv_test"),
-                    slice(b"acct_bob"),
-                    slice(b"dev_bob"),
-                    &mut removal,
-                )
-            },
-            PM_CRYPTO_OK
-        );
-        let removal = unsafe { take(removal) };
+        let (removal, _) = commit_accepted(alice, b"conv_test", &[], &[(b"acct_bob", b"dev_bob")]);
         assert_eq!(
             unsafe { pm_crypto_group_process_commit(bob, slice(b"conv_test"), slice(&removal)) },
             PM_CRYPTO_OK
@@ -3132,7 +3028,7 @@ mod tests {
     }
 
     #[test]
-    fn eager_commits_refuse_a_null_output_before_merging() {
+    fn a_staged_commit_refuses_a_null_output_before_staging() {
         let mut alice = ptr::null_mut();
         let mut bob = ptr::null_mut();
         assert_eq!(
@@ -3153,23 +3049,9 @@ mod tests {
             unsafe { pm_crypto_group_create(alice, slice(b"conv_null")) },
             PM_CRYPTO_OK
         );
-        let (mut commit, mut welcome) = (PmOwnedBuffer::default(), PmOwnedBuffer::default());
-        assert_eq!(
-            unsafe {
-                pm_crypto_group_add_member(
-                    alice,
-                    slice(b"conv_null"),
-                    slice(&package),
-                    slice(b"acct_b"),
-                    slice(b"dev_b"),
-                    &mut commit,
-                    &mut welcome,
-                )
-            },
-            PM_CRYPTO_OK
-        );
-        let _ = unsafe { take(commit) };
-        let _ = unsafe { take(welcome) };
+        let (_, welcome) =
+            commit_accepted(alice, b"conv_null", &[(&package, b"acct_b", b"dev_b")], &[]);
+        drop(welcome);
         let epoch = |handle| {
             let (mut epoch, mut pending) = (0u64, 0u8);
             assert_eq!(
@@ -3182,26 +3064,50 @@ mod tests {
         };
         let before = epoch(alice);
 
-        // A NULL output must fail before the group advances, or the caller
-        // gets an error and no commit while this device moved on alone.
-        assert_eq!(
-            unsafe { pm_crypto_group_self_update(alice, slice(b"conv_null"), ptr::null_mut()) },
-            PM_CRYPTO_INVALID_ARGUMENT
-        );
-        assert_eq!(epoch(alice), before);
-        assert_eq!(
-            unsafe {
-                pm_crypto_group_remove_member(
-                    alice,
-                    slice(b"conv_null"),
-                    slice(b"acct_b"),
-                    slice(b"dev_b"),
-                    ptr::null_mut(),
-                )
-            },
-            PM_CRYPTO_INVALID_ARGUMENT
-        );
-        assert_eq!(epoch(alice), before);
+        // A NULL output must fail before anything is staged, or the caller
+        // gets an error and no commit while this device holds one. A
+        // self-update (the empty list) and a removal alike.
+        for changes in [
+            change_list(&[], &[]),
+            change_list(&[], &[(b"acct_b", b"dev_b")]),
+        ] {
+            for missing in 0..3 {
+                let (mut commit, mut welcome, mut staged_at) =
+                    (PmOwnedBuffer::default(), PmOwnedBuffer::default(), 7u64);
+                assert_eq!(
+                    unsafe {
+                        pm_crypto_group_stage_commit(
+                            alice,
+                            slice(b"conv_null"),
+                            slice(&changes),
+                            if missing == 0 {
+                                ptr::null_mut()
+                            } else {
+                                &mut commit
+                            },
+                            if missing == 1 {
+                                ptr::null_mut()
+                            } else {
+                                &mut welcome
+                            },
+                            if missing == 2 {
+                                ptr::null_mut()
+                            } else {
+                                &mut staged_at
+                            },
+                        )
+                    },
+                    PM_CRYPTO_INVALID_ARGUMENT
+                );
+                assert!(commit.data.is_null() && welcome.data.is_null());
+                assert_eq!(staged_at, 7);
+                assert_eq!(epoch(alice), before);
+            }
+        }
+        // With every output, the same removal stages and waits for the merge.
+        let (removal, _) = commit_accepted(alice, b"conv_null", &[], &[(b"acct_b", b"dev_b")]);
+        assert!(!removal.is_empty());
+        assert_eq!(epoch(alice), (before.0 + 1, 0));
         unsafe {
             pm_crypto_device_destroy(alice);
             pm_crypto_device_destroy(bob);

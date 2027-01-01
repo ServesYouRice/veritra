@@ -413,24 +413,8 @@ fn a_welcome_for_a_key_package_this_device_lacks_has_its_own_code() {
         PM_CRYPTO_OK
     );
     let package = unsafe { take(package) };
-    let mut commit = PmOwnedBuffer::default();
-    let mut welcome = PmOwnedBuffer::default();
-    assert_eq!(
-        unsafe {
-            pm_crypto_group_add_member(
-                alice,
-                slice(b"conv_1"),
-                slice(&package),
-                slice(b"acct_b"),
-                slice(b"dev_b"),
-                &mut commit,
-                &mut welcome,
-            )
-        },
-        PM_CRYPTO_OK
-    );
-    drop(unsafe { take(commit) });
-    let welcome = unsafe { take(welcome) };
+    let (_, welcome) =
+        super::tests::commit_accepted(alice, b"conv_1", &[(&package, b"acct_b", b"dev_b")], &[]);
     assert_eq!(
         unsafe { pm_crypto_group_join(carol, slice(b"conv_1"), slice(&welcome)) },
         PM_CRYPTO_WELCOME_KEY_PACKAGE_UNAVAILABLE

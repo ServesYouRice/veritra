@@ -10,7 +10,7 @@
  * are refused. Every MLS signature key that crosses the ABI is ML-DSA-87,
  * 2592 bytes, and every signature made with it 4627 bytes (docs/crypto.md,
  * D145, for each changed format). */
-#define PM_CRYPTO_ABI_VERSION (30u)
+#define PM_CRYPTO_ABI_VERSION (31u)
 #define PM_CRYPTO_OK (0)
 #define PM_CRYPTO_INVALID_ARGUMENT (-2)
 #define PM_CRYPTO_ERROR (-3)
@@ -291,19 +291,6 @@ int32_t pm_crypto_group_join(PmCryptoHandle *handle,
                              PmByteSlice expected_group_id,
                              PmByteSlice welcome);
 /*
- * Deprecated, tests only. Merges its commit at once, before the server has
- * accepted it, so a commit that loses the epoch race forks this device. Not
- * used by the app; use pm_crypto_group_stage_commit, then
- * pm_crypto_group_merge_pending_commit after the server accepts it.
- */
-int32_t pm_crypto_group_add_member(PmCryptoHandle *handle,
-                                   PmByteSlice group_id,
-                                   PmByteSlice key_package,
-                                   PmByteSlice expected_account_id,
-                                   PmByteSlice expected_device_id,
-                                   PmOwnedBuffer *out_commit,
-                                   PmOwnedBuffer *out_welcome);
-/*
  * ABI 6 (card I51): one staged, unmerged commit adding and removing devices.
  * changes: version:u8(=1) add_count:u16 {kp_len:u32 kp account_len:u16
  * account device_len:u16 device}* remove_count:u16 {account_len:u16 account
@@ -339,27 +326,10 @@ int32_t pm_crypto_group_epoch(PmCryptoHandle *handle, PmByteSlice group_id,
 int32_t pm_crypto_group_process_commit(PmCryptoHandle *handle,
                                        PmByteSlice group_id,
                                        PmByteSlice commit);
-/*
- * Deprecated, tests only. Merges its update commit at once, before the
- * server has accepted it, so a commit that loses the epoch race forks this
- * device. Not used by the app; use pm_crypto_group_stage_commit with an
- * empty change list.
- */
-int32_t pm_crypto_group_self_update(PmCryptoHandle *handle,
-                                    PmByteSlice group_id,
-                                    PmOwnedBuffer *out_commit);
 int32_t pm_crypto_group_safety_number(PmCryptoHandle *handle,
                                       PmByteSlice group_id,
                                       PmOwnedBuffer *out_hash,
                                       PmOwnedBuffer *out_digits);
-/*
- * Deprecated, tests only. Merges its removal commit at once, before the
- * server has accepted it, so a commit that loses the epoch race forks this
- * device. Not used by the app; use pm_crypto_group_stage_commit.
- */
-int32_t pm_crypto_group_remove_member(
-    PmCryptoHandle *handle, PmByteSlice group_id, PmByteSlice account_id,
-    PmByteSlice device_id, PmOwnedBuffer *out_commit);
 /*
  * Plaintext is at most 1 MiB (1048576 bytes); ciphertext accepted by decrypt
  * is at most 1 MiB + 4096 bytes. Encrypt never returns ciphertext above the
@@ -456,9 +426,7 @@ int32_t pm_crypto_l2_frank_dv_verify(PmByteSlice seed,
  * commit is processed and are zero/null on failure. The merge variant
  * refuses (PM_CRYPTO_ERROR) a group with nothing staged. The app wipes the
  * root once it has derived per-channel keys. No other exporter output
- * leaves the core. Only the staged path reports: the older
- * pm_crypto_group_remove_member and pm_crypto_group_self_update merge at
- * once and report nothing. */
+ * leaves the core. */
 int32_t pm_crypto_group_c7_process_commit(PmCryptoHandle *handle,
                                           PmByteSlice group_id,
                                           PmByteSlice commit, uint8_t *out_flags,

@@ -26,7 +26,7 @@ device/buffer calls. Native libraries are packaged for Android/iOS, while the
 production service remains behind the release gate.
 
 The public header is `crypto/rust/include/veritra_crypto.h`, which pins
-`PM_CRYPTO_ABI_VERSION` at 30. Among other things it defines:
+`PM_CRYPTO_ABI_VERSION` at 31. Among other things it defines:
 
 - account/device-bound opaque handles with exactly-once destruction
 - library-owned, zero-on-free output buffers
@@ -524,8 +524,8 @@ receivers skip as they skip a lost message (well within OpenMLS's
 forward distance). Add-only commits cost about 7 ms to stage at 1,000
 leaves (C0), so the extra stage is small. If padding cannot reach a bucket
 after six stages, which no tested size does, the commit goes with the
-64-byte pad: padding never blocks a membership change. The deprecated
-`pm_crypto_group_add_member` (tests only) is not padded.
+64-byte pad: padding never blocks a membership change. Since ABI 31 no
+call of the library adds a device without this padding.
 
 **What it buys.** Sizes of key packages and Welcomes no longer show
 credential lengths, the C4 record size or the exact tree size. The server
@@ -1442,6 +1442,18 @@ device key, the code-signing certificate or the recovery key).
 The crypto surface (ABI v5, payload semantics, local schema v7) froze after
 Stage 1. Every later change is listed here for the G25 reviewer.
 
+- **The calls that merged before the server answered are gone (2027-01-01,
+  crypto ABI 31; no payload, vector, sealed state, local schema or server
+  migration change):** `pm_crypto_group_add_member`,
+  `pm_crypto_group_self_update` and `pm_crypto_group_remove_member` committed
+  and merged in one step, so a commit that lost the epoch race would have
+  forked the device. Only tests called them. They are removed from the
+  library, the header and the Dart binding (`!= 31`); tests stage
+  (`pm_crypto_group_stage_commit`) and merge
+  (`pm_crypto_group_merge_pending_commit`), as the app does. Every other
+  signature is unchanged, and ABI 30 state opens as before. The Rust core
+  keeps the same-named `MlsDevice` methods, which never merged by themselves,
+  for its own tests; nothing in the C ABI reaches them.
 - **Leave, moved channels and removed devices (2027-01-01; local schema 46;
   no ABI, payload, vector or server migration change):**
   - **A real leave survives the account's other device.** Members drop an
@@ -3246,9 +3258,7 @@ key and its device are kept in the setting
     device returns OK with `REMOVED_SELF` and no root; the group store is
     dropped as before (D70). The merge call refuses a group with nothing
     staged. All outputs are checked before processing and are zero on
-    failure. Only the staged path reports: `pm_crypto_group_remove_member`
-    and `pm_crypto_group_self_update` merge at once and report nothing, so
-    the app must not use them for C7 groups. No other exporter output
+    failure. No other exporter output
     leaves the core and there is no stand-alone exporter call.
   - **Derive, commit, seal, open.** `pm_crypto_c7_derive` is HKDF-SHA256
     (salt = label, ikm = the 32-byte key, info up to 1024 bytes, 32 bytes
@@ -3862,8 +3872,8 @@ key and its device are kept in the setting
     identity. Earlier ABI 9 builds refuse an empty list, so a mismatched
     library fails closed (the app backs off and sends nothing). The Dart
     `selfUpdate` wrapper of `pm_crypto_group_self_update`, which merges
-    before any server answer and can fork the group, is removed; the
-    symbol stays in the library, documented as not for app use.
+    before any server answer and can fork the group, is removed (the
+    symbol too, in ABI 31).
   - **Server.** A commit bundle with a commit and no Added or Removed
     devices is an update-only commit. It needs an active group device of
     a member account, as every commit does, and is checked in this order:

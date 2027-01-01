@@ -842,10 +842,9 @@ impl MlsDevice {
         })
     }
 
-    /// Builds and stages an update commit; the FFI caller merges it at once.
-    /// The app never uses this path, because merging before the server
-    /// accepts the commit can fork the group. Periodic updates go through
-    /// [`Self::stage_self_update`].
+    /// Builds and stages an update commit, for the core's own tests and cost
+    /// measurements. The C ABI does not reach it (since ABI 31); the app's
+    /// periodic updates go through [`Self::stage_self_update`].
     pub fn self_update(&self, group: &mut MlsGroup) -> Result<Vec<u8>, MlsError> {
         let id = group.group_id().as_slice().to_vec();
         let bundle = self.in_group(&id, || {
