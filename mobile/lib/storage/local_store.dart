@@ -3733,7 +3733,11 @@ class _MemoryMessageHistory {
               target.deletedAt != null) {
             continue;
           }
-          final text = textAfterEdit(effect.body, effect.expiresAt);
+          // A live edit whose post is here applies as it always did; expiry
+          // only tells for one that waited, or came on a page.
+          final text = history
+              ? textAfterEdit(effect.body, effect.expiresAt)
+              : effect.body;
           _messages[effect.targetKey] = target.copyWith(
             body: Value(text),
             editedAt: Value(effect.at),

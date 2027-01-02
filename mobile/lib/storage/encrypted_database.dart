@@ -3506,7 +3506,11 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
           }
           // An edit this device knows of already, and one made since, stay.
           if (history && (target.editedAt ?? 0) > effect.at) continue;
-          final text = textAfterEdit(effect.body, effect.expiresAt);
+          // A live edit whose post is here applies as it always did; expiry
+          // only tells for one that waited, or came on a page.
+          final text = history
+              ? textAfterEdit(effect.body, effect.expiresAt)
+              : effect.body;
           final changed = await (update(localMessages)
                 ..where(
                   (table) =>

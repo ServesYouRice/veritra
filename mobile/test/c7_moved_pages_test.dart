@@ -314,11 +314,12 @@ void main() {
         await store.restart();
         await store.page([_post(), _edit('v0', 1500)]);
         await expectHidden('p');
-        // The same stream on one page, and live.
+        // The same stream on one page.
         await store.page([_post('q'), _edit('v2', 2000, 'q', past)]);
         await expectHidden('q');
+        // Live, with its post here, a late edit never takes the text away.
         await store.live([_post('r'), _edit('v2', 2000, 'r', past)]);
-        await expectHidden('r');
+        expect((await store.post('r')).body, 'v2');
         // While it waited in the journal, from a page and live; then the
         // post comes, or a copy of it.
         await store.page([_edit('v2', 2000, 's', soon)], left: _nothing);
@@ -667,13 +668,15 @@ void main() {
         type: AppPayloadType.edit,
         actionId: 'e',
         body: {'message_id': 'dev_x:p', 'text': 'v2'},
+        expiresAtMs: 5000,
       ),
       conversationId: _conversation,
       senderAccountId: 'acct_x',
       senderDeviceId: 'dev_x',
       createdAt: 1,
       state: LocalMessageState.received,
-      expiresAt: 5000,
+      // The server's own, shorter one is not the author's.
+      expiresAt: 4000,
     );
     final edit = effects.whereType<EditMessageEffect>().single;
     expect(edit.expiresAt, 5000);

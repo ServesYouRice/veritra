@@ -7686,7 +7686,8 @@ List<MessageEffect> messageEffectsFor(
           conversationId: conversationId,
           channelId: payload.channelId,
           formatJson: decoration.isEmpty ? null : jsonEncode(decoration),
-          expiresAt: expiresAt,
+          // Only what the author signed: the server must not end a text.
+          expiresAt: payload.expiresAtMs,
         ),
       ],
     AppPayloadType.delete => <MessageEffect>[

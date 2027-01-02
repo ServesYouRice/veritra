@@ -2138,8 +2138,10 @@ Stage 1. Every later change is listed here for the G25 reviewer.
       expiry its author signed has passed (`expires_at`; also in the
       deferred-effects journal, a new column there). That there was an edit
       stays known, and its post then shows as edited without a text, never
-      the text the edit replaced. An edit that comes expired, live or on a
-      page, leaves the same; one applied in time stays as long as its post.
+      the text the edit replaced. An edit that comes expired on a page
+      leaves the same. One applied in time stays as long as its post, and so
+      does a live one whose post is here, whatever its expiry. The server's
+      own expiry never counts for an edit.
       Leaving or being removed from a group drops its rows in the same
       transaction, with the moves into it still to import; the rows of a
       channel that moves on go too, since the move reads its pages from the
