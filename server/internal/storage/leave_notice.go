@@ -128,3 +128,58 @@ func checkLeaveNoticeTx(ctx context.Context, tx *sql.Tx, envelope domain.Message
 	}
 	return nil
 }
+
+// ErrLeaveNoticeStale refuses a leave whose notice no longer proves it.
+var ErrLeaveNoticeStale = errors.New("leave notice stale")
+
+// LeaveNotice names the member_leave a device sent before it asks to leave:
+// the envelope's own idempotency key. The zero value names none (an app that
+// sends no proof, or an older one), and the leave is not checked.
+type LeaveNotice struct {
+	DeviceID       string
+	IdempotencyKey string
+}
+
+// checkLeaveNoticeFreshTx refuses a leave when another commit of the leaving
+// account entered the group after its notice. Members drop an account's leave
+// proof when one of its own leaves commits after the proof arrived (that is
+// how a cancelled leave is voided), so a commit of the account's other device
+// in that moment would leave the members unable to accept its removal. The
+// check runs in the transaction that ends the membership: a later commit of
+// the account is refused, since it is no longer a member. The app then sends
+// its notice again and repeats the leave.
+//
+// A notice the server does not hold, or one that is no leave notice of this
+// device in this conversation, is stale too: nothing shows that the members
+// have a proof.
+func checkLeaveNoticeFreshTx(ctx context.Context, tx *sql.Tx, conversationID, accountID string, notice LeaveNotice) error {
+	if notice.IdempotencyKey == "" {
+		return nil
+	}
+	var messageID string
+	err := tx.QueryRowContext(ctx, `SELECT id FROM message_envelopes
+		WHERE sender_device_id = ? AND idempotency_key = ? AND conversation_id = ? AND sender_account_id = ?
+		  AND json_extract(crypto_metadata_json, '$.c4_leave') = 1`,
+		notice.DeviceID, notice.IdempotencyKey, conversationID, accountID).Scan(&messageID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrLeaveNoticeStale
+	}
+	if err != nil {
+		return err
+	}
+	// Event ids are the order every member applies them in. Only the events
+	// after the account's own last commit are read.
+	var fresh bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sync_events
+		WHERE conversation_id = ?1 AND event_type = 'message.envelope.created'
+		  AND id > COALESCE((SELECT MAX(sync_event_id) FROM conversation_mls_messages
+			WHERE conversation_id = ?1 AND sender_account_id = ?2 AND kind = 'commit'), 0)
+		  AND json_extract(payload_json, '$.message_id') = ?3)`,
+		conversationID, accountID, messageID).Scan(&fresh); err != nil {
+		return err
+	}
+	if !fresh {
+		return ErrLeaveNoticeStale
+	}
+	return nil
+}

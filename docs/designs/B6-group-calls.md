@@ -113,8 +113,7 @@ A voice room you can drop into at any time does not fit `call_sessions`
    Joins that arrive close together go in one commit.
    **Every call-group commit is staged:** stage, post, merge on 200,
    discard on 409 and work out again what still needs committing. The
-   immediate-merge calls (`pm_crypto_group_remove_member`, `_self_update`)
-   are never used for call groups.
+   library has no call that merges at once (removed in ABI 31).
 5. The server accepts a Welcome only together with its winning commit (the
    existing commit bundle, `mls_handlers.go`). The joiner processes only
    that Welcome; everyone else processes the commit.

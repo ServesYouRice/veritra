@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:private_messenger/crypto/mls_limits.dart';
 
+import 'native_test_env.dart' show AcceptedCommits;
+
 void main() {
   final configured = Platform.environment['VERITRA_CRYPTO_LIBRARY'];
   // An empty value counts as missing, so it never reaches the loader.

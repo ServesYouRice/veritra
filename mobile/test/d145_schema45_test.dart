@@ -173,8 +173,8 @@ void main() {
       () async {
     final db = EncryptedLocalDatabase(NativeDatabase.memory());
     addTearDown(db.close);
-    expect(EncryptedLocalDatabase.currentSchemaVersion, 45);
-    expect(await version(db), 45);
+    expect(EncryptedLocalDatabase.currentSchemaVersion, 46);
+    expect(await version(db), 46);
 
     expect(
       await db.writeDeviceListPin(
@@ -242,7 +242,7 @@ void main() {
     final file = await schema44();
     final db = EncryptedLocalDatabase(NativeDatabase(file));
     addTearDown(db.close);
-    expect(await version(db), 45);
+    expect(await version(db), 46);
     for (final table in const [
       'local_device_list_heads',
       'local_device_list_keys',
@@ -303,7 +303,7 @@ void main() {
 
     final db = EncryptedLocalDatabase(NativeDatabase(file));
     addTearDown(db.close);
-    expect(await version(db), 45);
+    expect(await version(db), 46);
     expect(await count(db, 'local_approval_leaves'), 0);
     expect((await db.readMessage('dev_b:m1'))!.body, 'kept words');
   });

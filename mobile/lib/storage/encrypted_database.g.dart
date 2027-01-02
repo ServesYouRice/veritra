@@ -5232,12 +5232,40 @@ class $LocalMessageReactionsTable extends LocalMessageReactions
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _senderRemovedMeta = const VerificationMeta(
+    'senderRemoved',
+  );
+  @override
+  late final GeneratedColumn<bool> senderRemoved = GeneratedColumn<bool>(
+    'sender_removed',
+    aliasedName,
+    true,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("sender_removed" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _c7FormerMeta = const VerificationMeta(
+    'c7Former',
+  );
+  @override
+  late final GeneratedColumn<int> c7Former = GeneratedColumn<int>(
+    'c7_former',
+    aliasedName,
+    true,
+    check: () => c7Former.isIn(const <int>[1, 2]),
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
         targetKey,
         reactorAccountId,
         reaction,
         updatedAt,
+        senderRemoved,
+        c7Former,
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -5286,6 +5314,21 @@ class $LocalMessageReactionsTable extends LocalMessageReactions
     } else if (isInserting) {
       context.missing(_updatedAtMeta);
     }
+    if (data.containsKey('sender_removed')) {
+      context.handle(
+        _senderRemovedMeta,
+        senderRemoved.isAcceptableOrUnknown(
+          data['sender_removed']!,
+          _senderRemovedMeta,
+        ),
+      );
+    }
+    if (data.containsKey('c7_former')) {
+      context.handle(
+        _c7FormerMeta,
+        c7Former.isAcceptableOrUnknown(data['c7_former']!, _c7FormerMeta),
+      );
+    }
     return context;
   }
 
@@ -5311,6 +5354,14 @@ class $LocalMessageReactionsTable extends LocalMessageReactions
         DriftSqlType.int,
         data['${effectivePrefix}updated_at'],
       )!,
+      senderRemoved: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}sender_removed'],
+      ),
+      c7Former: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}c7_former'],
+      ),
     );
   }
 
@@ -5326,11 +5377,22 @@ class LocalMessageReaction extends DataClass
   final String reactorAccountId;
   final String reaction;
   final int updatedAt;
+
+  /// L1 (schema 46): whether the reaction came from a device its account's
+  /// approved-device list had removed, recorded when it arrived as
+  /// [LocalMessages.senderRemoved] is. Null for an unmarked one.
+  final bool? senderRemoved;
+
+  /// C7 (schema 46): the reaction was imported and came from a device no
+  /// longer in the group, as [LocalMessages.c7Former]; null for any other.
+  final int? c7Former;
   const LocalMessageReaction({
     required this.targetKey,
     required this.reactorAccountId,
     required this.reaction,
     required this.updatedAt,
+    this.senderRemoved,
+    this.c7Former,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -5339,6 +5401,12 @@ class LocalMessageReaction extends DataClass
     map['reactor_account_id'] = Variable<String>(reactorAccountId);
     map['reaction'] = Variable<String>(reaction);
     map['updated_at'] = Variable<int>(updatedAt);
+    if (!nullToAbsent || senderRemoved != null) {
+      map['sender_removed'] = Variable<bool>(senderRemoved);
+    }
+    if (!nullToAbsent || c7Former != null) {
+      map['c7_former'] = Variable<int>(c7Former);
+    }
     return map;
   }
 
@@ -5348,6 +5416,12 @@ class LocalMessageReaction extends DataClass
       reactorAccountId: Value(reactorAccountId),
       reaction: Value(reaction),
       updatedAt: Value(updatedAt),
+      senderRemoved: senderRemoved == null && nullToAbsent
+          ? const Value.absent()
+          : Value(senderRemoved),
+      c7Former: c7Former == null && nullToAbsent
+          ? const Value.absent()
+          : Value(c7Former),
     );
   }
 
@@ -5361,6 +5435,8 @@ class LocalMessageReaction extends DataClass
       reactorAccountId: serializer.fromJson<String>(json['reactorAccountId']),
       reaction: serializer.fromJson<String>(json['reaction']),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
+      senderRemoved: serializer.fromJson<bool?>(json['senderRemoved']),
+      c7Former: serializer.fromJson<int?>(json['c7Former']),
     );
   }
   @override
@@ -5371,6 +5447,8 @@ class LocalMessageReaction extends DataClass
       'reactorAccountId': serializer.toJson<String>(reactorAccountId),
       'reaction': serializer.toJson<String>(reaction),
       'updatedAt': serializer.toJson<int>(updatedAt),
+      'senderRemoved': serializer.toJson<bool?>(senderRemoved),
+      'c7Former': serializer.toJson<int?>(c7Former),
     };
   }
 
@@ -5379,12 +5457,17 @@ class LocalMessageReaction extends DataClass
     String? reactorAccountId,
     String? reaction,
     int? updatedAt,
+    Value<bool?> senderRemoved = const Value.absent(),
+    Value<int?> c7Former = const Value.absent(),
   }) =>
       LocalMessageReaction(
         targetKey: targetKey ?? this.targetKey,
         reactorAccountId: reactorAccountId ?? this.reactorAccountId,
         reaction: reaction ?? this.reaction,
         updatedAt: updatedAt ?? this.updatedAt,
+        senderRemoved:
+            senderRemoved.present ? senderRemoved.value : this.senderRemoved,
+        c7Former: c7Former.present ? c7Former.value : this.c7Former,
       );
   LocalMessageReaction copyWithCompanion(LocalMessageReactionsCompanion data) {
     return LocalMessageReaction(
@@ -5394,6 +5477,10 @@ class LocalMessageReaction extends DataClass
           : this.reactorAccountId,
       reaction: data.reaction.present ? data.reaction.value : this.reaction,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+      senderRemoved: data.senderRemoved.present
+          ? data.senderRemoved.value
+          : this.senderRemoved,
+      c7Former: data.c7Former.present ? data.c7Former.value : this.c7Former,
     );
   }
 
@@ -5403,14 +5490,22 @@ class LocalMessageReaction extends DataClass
           ..write('targetKey: $targetKey, ')
           ..write('reactorAccountId: $reactorAccountId, ')
           ..write('reaction: $reaction, ')
-          ..write('updatedAt: $updatedAt')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('senderRemoved: $senderRemoved, ')
+          ..write('c7Former: $c7Former')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(targetKey, reactorAccountId, reaction, updatedAt);
+  int get hashCode => Object.hash(
+        targetKey,
+        reactorAccountId,
+        reaction,
+        updatedAt,
+        senderRemoved,
+        c7Former,
+      );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -5418,7 +5513,9 @@ class LocalMessageReaction extends DataClass
           other.targetKey == this.targetKey &&
           other.reactorAccountId == this.reactorAccountId &&
           other.reaction == this.reaction &&
-          other.updatedAt == this.updatedAt);
+          other.updatedAt == this.updatedAt &&
+          other.senderRemoved == this.senderRemoved &&
+          other.c7Former == this.c7Former);
 }
 
 class LocalMessageReactionsCompanion
@@ -5427,12 +5524,16 @@ class LocalMessageReactionsCompanion
   final Value<String> reactorAccountId;
   final Value<String> reaction;
   final Value<int> updatedAt;
+  final Value<bool?> senderRemoved;
+  final Value<int?> c7Former;
   final Value<int> rowid;
   const LocalMessageReactionsCompanion({
     this.targetKey = const Value.absent(),
     this.reactorAccountId = const Value.absent(),
     this.reaction = const Value.absent(),
     this.updatedAt = const Value.absent(),
+    this.senderRemoved = const Value.absent(),
+    this.c7Former = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   LocalMessageReactionsCompanion.insert({
@@ -5440,6 +5541,8 @@ class LocalMessageReactionsCompanion
     required String reactorAccountId,
     required String reaction,
     required int updatedAt,
+    this.senderRemoved = const Value.absent(),
+    this.c7Former = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : targetKey = Value(targetKey),
         reactorAccountId = Value(reactorAccountId),
@@ -5450,6 +5553,8 @@ class LocalMessageReactionsCompanion
     Expression<String>? reactorAccountId,
     Expression<String>? reaction,
     Expression<int>? updatedAt,
+    Expression<bool>? senderRemoved,
+    Expression<int>? c7Former,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -5457,6 +5562,8 @@ class LocalMessageReactionsCompanion
       if (reactorAccountId != null) 'reactor_account_id': reactorAccountId,
       if (reaction != null) 'reaction': reaction,
       if (updatedAt != null) 'updated_at': updatedAt,
+      if (senderRemoved != null) 'sender_removed': senderRemoved,
+      if (c7Former != null) 'c7_former': c7Former,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -5466,6 +5573,8 @@ class LocalMessageReactionsCompanion
     Value<String>? reactorAccountId,
     Value<String>? reaction,
     Value<int>? updatedAt,
+    Value<bool?>? senderRemoved,
+    Value<int?>? c7Former,
     Value<int>? rowid,
   }) {
     return LocalMessageReactionsCompanion(
@@ -5473,6 +5582,8 @@ class LocalMessageReactionsCompanion
       reactorAccountId: reactorAccountId ?? this.reactorAccountId,
       reaction: reaction ?? this.reaction,
       updatedAt: updatedAt ?? this.updatedAt,
+      senderRemoved: senderRemoved ?? this.senderRemoved,
+      c7Former: c7Former ?? this.c7Former,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -5492,6 +5603,12 @@ class LocalMessageReactionsCompanion
     if (updatedAt.present) {
       map['updated_at'] = Variable<int>(updatedAt.value);
     }
+    if (senderRemoved.present) {
+      map['sender_removed'] = Variable<bool>(senderRemoved.value);
+    }
+    if (c7Former.present) {
+      map['c7_former'] = Variable<int>(c7Former.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -5505,6 +5622,8 @@ class LocalMessageReactionsCompanion
           ..write('reactorAccountId: $reactorAccountId, ')
           ..write('reaction: $reaction, ')
           ..write('updatedAt: $updatedAt, ')
+          ..write('senderRemoved: $senderRemoved, ')
+          ..write('c7Former: $c7Former, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -10455,6 +10574,8 @@ typedef $$LocalMessageReactionsTableCreateCompanionBuilder
   required String reactorAccountId,
   required String reaction,
   required int updatedAt,
+  Value<bool?> senderRemoved,
+  Value<int?> c7Former,
   Value<int> rowid,
 });
 typedef $$LocalMessageReactionsTableUpdateCompanionBuilder
@@ -10463,6 +10584,8 @@ typedef $$LocalMessageReactionsTableUpdateCompanionBuilder
   Value<String> reactorAccountId,
   Value<String> reaction,
   Value<int> updatedAt,
+  Value<bool?> senderRemoved,
+  Value<int?> c7Former,
   Value<int> rowid,
 });
 
@@ -10492,6 +10615,16 @@ class $$LocalMessageReactionsTableFilterComposer
 
   ColumnFilters<int> get updatedAt => $composableBuilder(
         column: $table.updatedAt,
+        builder: (column) => ColumnFilters(column),
+      );
+
+  ColumnFilters<bool> get senderRemoved => $composableBuilder(
+        column: $table.senderRemoved,
+        builder: (column) => ColumnFilters(column),
+      );
+
+  ColumnFilters<int> get c7Former => $composableBuilder(
+        column: $table.c7Former,
         builder: (column) => ColumnFilters(column),
       );
 }
@@ -10524,6 +10657,16 @@ class $$LocalMessageReactionsTableOrderingComposer
         column: $table.updatedAt,
         builder: (column) => ColumnOrderings(column),
       );
+
+  ColumnOrderings<bool> get senderRemoved => $composableBuilder(
+        column: $table.senderRemoved,
+        builder: (column) => ColumnOrderings(column),
+      );
+
+  ColumnOrderings<int> get c7Former => $composableBuilder(
+        column: $table.c7Former,
+        builder: (column) => ColumnOrderings(column),
+      );
 }
 
 class $$LocalMessageReactionsTableAnnotationComposer
@@ -10548,6 +10691,14 @@ class $$LocalMessageReactionsTableAnnotationComposer
 
   GeneratedColumn<int> get updatedAt =>
       $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+
+  GeneratedColumn<bool> get senderRemoved => $composableBuilder(
+        column: $table.senderRemoved,
+        builder: (column) => column,
+      );
+
+  GeneratedColumn<int> get c7Former =>
+      $composableBuilder(column: $table.c7Former, builder: (column) => column);
 }
 
 class $$LocalMessageReactionsTableTableManager extends RootTableManager<
@@ -10593,6 +10744,8 @@ class $$LocalMessageReactionsTableTableManager extends RootTableManager<
               Value<String> reactorAccountId = const Value.absent(),
               Value<String> reaction = const Value.absent(),
               Value<int> updatedAt = const Value.absent(),
+              Value<bool?> senderRemoved = const Value.absent(),
+              Value<int?> c7Former = const Value.absent(),
               Value<int> rowid = const Value.absent(),
             }) =>
                 LocalMessageReactionsCompanion(
@@ -10600,6 +10753,8 @@ class $$LocalMessageReactionsTableTableManager extends RootTableManager<
               reactorAccountId: reactorAccountId,
               reaction: reaction,
               updatedAt: updatedAt,
+              senderRemoved: senderRemoved,
+              c7Former: c7Former,
               rowid: rowid,
             ),
             createCompanionCallback: ({
@@ -10607,6 +10762,8 @@ class $$LocalMessageReactionsTableTableManager extends RootTableManager<
               required String reactorAccountId,
               required String reaction,
               required int updatedAt,
+              Value<bool?> senderRemoved = const Value.absent(),
+              Value<int?> c7Former = const Value.absent(),
               Value<int> rowid = const Value.absent(),
             }) =>
                 LocalMessageReactionsCompanion.insert(
@@ -10614,6 +10771,8 @@ class $$LocalMessageReactionsTableTableManager extends RootTableManager<
               reactorAccountId: reactorAccountId,
               reaction: reaction,
               updatedAt: updatedAt,
+              senderRemoved: senderRemoved,
+              c7Former: c7Former,
               rowid: rowid,
             ),
             withReferenceMapper: (p0) => p0

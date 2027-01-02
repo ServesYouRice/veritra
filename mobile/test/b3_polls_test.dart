@@ -197,6 +197,12 @@ void main() {
       });
       expect(applyPollVote(closed, 'bob', [0]), isNull);
       expect(applyPollVote(closed, 'alice', []), isNull);
+      // One known to be cast before the close counts, and it stays closed.
+      final late = parsePollBody(
+        applyPollVote(closed, 'bob', [0], beforeClose: true),
+      )!;
+      expect(late.votes['bob'], [0]);
+      expect(late.closed, isTrue);
       expect(applyPollClose(closed), isNull);
       expect(parsePollBody(voted)!.closed, isFalse);
     });

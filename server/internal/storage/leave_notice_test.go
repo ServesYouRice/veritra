@@ -169,3 +169,169 @@ func TestLeaveNoticeInAnAdminsOnlyGroupAndNotInADM(t *testing.T) {
 		t.Fatalf("dm leave notice: %v", err)
 	}
 }
+
+// postLive posts as the message route does, with its sync event.
+func (f layoutFixture) postLive(ctx context.Context, conversationID string, who AccountDevice, key string, metadata json.RawMessage) error {
+	_, _, _, err := f.store.SaveMessageEnvelopeWithSyncEvent(ctx, domain.MessageEnvelope{
+		ConversationID: conversationID, SenderAccountID: who.Account.ID, SenderDeviceID: who.Device.ID,
+		IdempotencyKey: key, Ciphertext: []byte("x"), CryptoProtocol: "mls-openmls-todo", CryptoMetadata: metadata,
+	})
+	return err
+}
+
+// commitFrom stores a commit of who in conversationID the way the bundle
+// route does (insertMLSMessage), without a group's roster.
+func commitFrom(t *testing.T, ctx context.Context, store *Store, conversationID string, accountID, deviceID, key string) {
+	t.Helper()
+	tx, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := insertMLSMessage(ctx, tx, mlsMessageRow{
+		conversationID: conversationID, senderAccountID: accountID, senderDeviceID: deviceID,
+		kind: "commit", payload: []byte("commit"), idempotencyKey: key, createdAt: time.Now().UTC(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// secondDevice gives an account another device row.
+func secondDevice(t *testing.T, ctx context.Context, store *Store, accountID string) string {
+	t.Helper()
+	id, err := domain.NewID("dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO devices(id, account_id, name, key_package, created_at) VALUES(?, ?, 'second', X'01', ?)`, id, accountID, nowString()); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func leaveGroup(t *testing.T, ctx context.Context, f layoutFixture, members ...AccountDevice) domain.Conversation {
+	t.Helper()
+	group, err := f.store.CreateConversation(ctx, CreateConversationInput{Kind: "group", CreatedBy: f.owner.Account.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range members {
+		if err := f.store.AddConversationMember(ctx, group.ID, member.Account.ID, domain.RoleAdmin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return group
+}
+
+// A commit of the leaver's other device between its notice and its leave
+// makes every member drop the proof, so the leave is refused until the notice
+// is sent again. Nothing of a refused leave is kept.
+func TestLeaveIsRefusedWhenTheAccountCommittedAfterItsNotice(t *testing.T) {
+	ctx := context.Background()
+	f := newLayoutFixture(t, ctx)
+	group := leaveGroup(t, ctx, f, f.member, f.outsider)
+	other := secondDevice(t, ctx, f.store, f.member.Account.ID)
+	member := f.member
+	notice := leaveMetadata(nil, true)
+	leave := func(key string) error {
+		_, err := f.store.LeaveConversation(ctx, group.ID, member.Account.ID, LeaveNotice{DeviceID: member.Device.ID, IdempotencyKey: key})
+		return err
+	}
+	// The account's own commit before the notice, and another member's after
+	// it, void nothing.
+	commitFrom(t, ctx, f.store, group.ID, member.Account.ID, other, "before")
+	if err := f.postLive(ctx, group.ID, member, "leave1", notice); err != nil {
+		t.Fatal(err)
+	}
+	commitFrom(t, ctx, f.store, group.ID, f.outsider.Account.ID, f.outsider.Device.ID, "theirs")
+	commitFrom(t, ctx, f.store, group.ID, member.Account.ID, other, "between")
+	before := memberCount(t, ctx, f.store, group.ID)
+	if err := leave("leave1"); !errors.Is(err, ErrLeaveNoticeStale) {
+		t.Fatalf("leave after the other device's commit: %v", err)
+	}
+	if got := memberCount(t, ctx, f.store, group.ID); got != before {
+		t.Fatalf("a refused leave changed the members: %d, had %d", got, before)
+	}
+	// The repeated notice proves it again; the old one still does not.
+	if err := f.postLive(ctx, group.ID, member, "leave2", notice); err != nil {
+		t.Fatal(err)
+	}
+	if err := leave("leave1"); !errors.Is(err, ErrLeaveNoticeStale) {
+		t.Fatalf("leave with the old notice: %v", err)
+	}
+	if err := leave("leave2"); err != nil {
+		t.Fatalf("leave with the repeated notice: %v", err)
+	}
+	if got := memberCount(t, ctx, f.store, group.ID); got != before-1 {
+		t.Fatalf("members after the leave = %d, want %d", got, before-1)
+	}
+}
+
+// Only this device's own leave notice in this conversation counts, and an
+// app that names none leaves as before.
+func TestLeaveNoticeMustBeTheLeaversOwn(t *testing.T) {
+	ctx := context.Background()
+	f := newLayoutFixture(t, ctx)
+	group := leaveGroup(t, ctx, f, f.member, f.outsider)
+	elsewhere := leaveGroup(t, ctx, f, f.member)
+	notice := leaveMetadata(nil, true)
+	for _, post := range []struct {
+		conversation, key string
+		who               AccountDevice
+		metadata          json.RawMessage
+	}{
+		{group.ID, "plain", f.member, json.RawMessage(`{}`)},
+		{group.ID, "theirs", f.outsider, notice},
+		{elsewhere.ID, "elsewhere", f.member, notice},
+	} {
+		if err := f.postLive(ctx, post.conversation, post.who, post.key, post.metadata); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, named := range []LeaveNotice{
+		{DeviceID: f.member.Device.ID, IdempotencyKey: "unknown"},
+		{DeviceID: f.member.Device.ID, IdempotencyKey: "plain"},
+		{DeviceID: f.member.Device.ID, IdempotencyKey: "theirs"},
+		{DeviceID: f.outsider.Device.ID, IdempotencyKey: "theirs"},
+		{DeviceID: f.member.Device.ID, IdempotencyKey: "elsewhere"},
+	} {
+		if _, err := f.store.LeaveConversation(ctx, group.ID, f.member.Account.ID, named); !errors.Is(err, ErrLeaveNoticeStale) {
+			t.Fatalf("leave naming %q: %v", named.IdempotencyKey, err)
+		}
+	}
+	if _, err := f.store.LeaveConversation(ctx, group.ID, f.member.Account.ID, LeaveNotice{}); err != nil {
+		t.Fatalf("leave without a notice: %v", err)
+	}
+}
+
+// The same for a community, whose notice is sent in the shared group.
+func TestCommunityLeaveChecksTheNoticeInTheSharedGroup(t *testing.T) {
+	ctx := context.Background()
+	f := newLayoutFixture(t, ctx)
+	other := secondDevice(t, ctx, f.store, f.member.Account.ID)
+	notice := leaveMetadata(f.metadata(f.open.ID, 1), true)
+	leave := func(key string) error {
+		_, err := f.store.LeaveCommunity(ctx, f.community.ID, f.member.Account.ID, LeaveNotice{DeviceID: f.member.Device.ID, IdempotencyKey: key})
+		return err
+	}
+	if err := f.postLive(ctx, f.shared, f.member, "leave1", notice); err != nil {
+		t.Fatal(err)
+	}
+	commitFrom(t, ctx, f.store, f.shared, f.member.Account.ID, other, "between")
+	before := memberCount(t, ctx, f.store, f.shared)
+	if err := leave("leave1"); !errors.Is(err, ErrLeaveNoticeStale) {
+		t.Fatalf("leave after the other device's commit: %v", err)
+	}
+	if got := memberCount(t, ctx, f.store, f.shared); got != before {
+		t.Fatalf("a refused leave changed the members: %d, had %d", got, before)
+	}
+	if err := f.postLive(ctx, f.shared, f.member, "leave2", notice); err != nil {
+		t.Fatal(err)
+	}
+	if err := leave("leave2"); err != nil {
+		t.Fatalf("leave with the repeated notice: %v", err)
+	}
+}

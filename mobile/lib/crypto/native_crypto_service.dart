@@ -3195,7 +3195,15 @@ class NativeCryptoService
             '1',
           );
           deleted = _requiredDevice().deleteGroup(conversationId);
-          if (deleted) await _commitLocalMutation(previous);
+          if (deleted) {
+            await _commitLocalMutation(
+              previous,
+              c7Settings: await _c7Wipe(
+                conversationId,
+                await _c7LoadGroup(conversationId),
+              ),
+            );
+          }
         } catch (_) {
           await _restorePrevious(previous);
           rethrow;
@@ -3791,6 +3799,11 @@ class NativeCryptoService
       _ownCommitEffects(String groupId, MlsCommitBundle bundle) {
     GovernanceState? record;
     Set<String>? roster;
+    // The accounts this commit brought in: none of their devices was there
+    // before it. Another device of an account already in the group is no
+    // re-add, and leaves its leave proof standing, as on every receiver
+    // ([_judgeIncomingCommit]).
+    var joined = <String>{for (final add in bundle.added) add.accountId};
     try {
       final state = _requiredDevice().groupRoleState(groupId);
       final bytes = state.record;
@@ -3807,10 +3820,24 @@ class NativeCryptoService
     if (record == null) {
       return (observation: null, settings: updated);
     }
+    if (joined.isNotEmpty) {
+      try {
+        final addedDevices = <String>{
+          for (final add in bundle.added) add.deviceId,
+        };
+        joined = joined.difference(<String>{
+          for (final gone in bundle.removed) gone.accountId,
+          for (final leaf in _requiredDevice().groupMembers(groupId))
+            if (!addedDevices.contains(_utf8OrNull(leaf.deviceId)))
+              _utf8OrNull(leaf.accountId) ?? '',
+        });
+      } on Object {
+        // Unreadable: every added account's proof goes, as for a re-add.
+      }
+    }
     final settings = <String, String?>{
       ...updated,
-      for (final add in bundle.added)
-        ..._leaveProofsCleared(groupId, add.accountId),
+      for (final account in joined) ..._leaveProofsCleared(groupId, account),
       for (final remove in bundle.removed)
         if (roster != null && !roster.contains(remove.accountId))
           ..._leaveProofsCleared(groupId, remove.accountId),
@@ -6012,13 +6039,15 @@ class NativeCryptoService
         // and has been removed from its account's list since is still shown,
         // marked "sent from a device <name> removed". The verdict is recorded
         // now, at entry: once the removal commit lands the leaf is gone and
-        // cannot be judged again. Its edits mark the text they leave.
+        // cannot be judged again. Its edits mark the text they leave, and
+        // its reactions carry the mark themselves.
         if (senderVerdict == LeafVerdict.removed) {
           effects = <MessageEffect>[
             for (final effect in effects)
               switch (effect) {
                 InsertMessageEffect() => effect.markedSenderRemoved(),
                 EditMessageEffect() => effect.markedSenderRemoved(),
+                ReactionEffect() => effect.markedSenderRemoved(),
                 _ => effect,
               },
           ];
@@ -7134,11 +7163,15 @@ class NativeCryptoService
     return next;
   }
 
-  Future<void> _commitLocalMutation(StoredCryptoState previous) async {
+  Future<void> _commitLocalMutation(
+    StoredCryptoState previous, {
+    Map<String, String?> c7Settings = const <String, String?>{},
+  }) async {
     await localStore.commitLocalMlsState(
       expectedCounter: previous.counter,
       expectedCursor: await localStore.loadSyncCursor(),
       state: _sealNext(previous),
+      c7Settings: c7Settings,
     );
   }
 
@@ -7653,6 +7686,8 @@ List<MessageEffect> messageEffectsFor(
           conversationId: conversationId,
           channelId: payload.channelId,
           formatJson: decoration.isEmpty ? null : jsonEncode(decoration),
+          // Only what the author signed: the server must not end a text.
+          expiresAt: payload.expiresAtMs,
         ),
       ],
     AppPayloadType.delete => <MessageEffect>[
@@ -7721,6 +7756,7 @@ List<MessageEffect> messageEffectsFor(
           choices: (body['choices'] as List).cast<int>(),
           conversationId: conversationId,
           channelId: payload.channelId,
+          at: createdAt,
         ),
       ],
     AppPayloadType.pollClose => <MessageEffect>[
@@ -7730,6 +7766,7 @@ List<MessageEffect> messageEffectsFor(
           closerAccountId: senderAccountId,
           conversationId: conversationId,
           channelId: payload.channelId,
+          at: createdAt,
         ),
       ],
     AppPayloadType.callSignal => throw const FormatException(
@@ -8153,13 +8190,27 @@ extension _C7Engine on NativeCryptoService {
     return out;
   }
 
-  Map<String, String?> _c7Wipe(String conversationId, C7GroupState group) =>
-      <String, String?>{
-        c7GroupSetting(conversationId): null,
-        c7ImportSetting(conversationId): null,
-        for (final channel in group.channels)
-          c7ChannelSetting(conversationId, channel): null,
-      };
+  /// Deletes the C7 state of a group this device left, with what the store
+  /// remembers of its earlier posts. A move into it whose posts are still to
+  /// be imported is forgotten: they cannot be fetched now, and after a re-add
+  /// its record gives the wrap again.
+  Future<Map<String, String?>> _c7Wipe(
+    String conversationId,
+    C7GroupState group,
+  ) async {
+    final moves = await _c7LoadMoves();
+    final kept = <C7Move>[
+      for (final move in moves)
+        if (move.toConversationId != conversationId || !move.importDue) move,
+    ];
+    return <String, String?>{
+      c7GroupSetting(conversationId): null,
+      c7ImportSetting(conversationId): null,
+      if (kept.length != moves.length) c7MovesSetting: C7Move.encodeAll(kept),
+      for (final channel in group.channels)
+        c7ChannelSetting(conversationId, channel): null,
+    };
+  }
 
   int _c7NowMs() => _clock().toUtc().millisecondsSinceEpoch;
 
@@ -8303,7 +8354,7 @@ extension _C7Engine on NativeCryptoService {
     if (!c7SealedBodies) return _c7None;
     final old = await _c7LoadGroup(conversationId);
     return <String, String?>{
-      ..._c7Wipe(conversationId, old),
+      ...await _c7Wipe(conversationId, old),
       c7GroupSetting(conversationId): C7GroupState.joined(
         joinEpoch,
         requestDueAtMs: _c7NowMs() + c7RequestDelay.inMilliseconds,
@@ -9598,6 +9649,11 @@ extension _C7Engine on NativeCryptoService {
     // [move] only names which move to import.
     final known = (await _c7LoadMoves()).where(move.same).firstOrNull;
     if (known == null || !known.importDue) return 0;
+    // The page was fetched for another state of the import (a page another
+    // pass stored meanwhile): its place in the stream is not the next one.
+    final progress = known.progress;
+    final pagesBefore = progress?.pages ?? 0;
+    if ((move.progress?.pages ?? 0) != pagesBefore) return 0;
     final to = known.toConversationId;
     final from = known.fromConversationId;
     final channelId = known.channelId;
@@ -9618,11 +9674,14 @@ extension _C7Engine on NativeCryptoService {
     if (home.mode != c7ModeFull) {
       // Review M-B: done; nothing of the move's period is kept to open.
       final moves = await _c7LoadMoves();
-      await localStore.saveSetting(
-        c7MovesSetting,
-        C7Move.encodeAll(<C7Move>[
-          for (final m in moves) m.same(move) ? m.copyWith(imported: true) : m,
-        ]),
+      await localStore.importC7History(
+        const <MessageEffect>[],
+        c7Settings: <String, String?>{
+          c7MovesSetting: C7Move.encodeAll(<C7Move>[
+            for (final m in moves)
+              m.same(move) ? m.copyWith(imported: true) : m,
+          ]),
+        },
       );
       return 0;
     }
@@ -9634,19 +9693,21 @@ extension _C7Engine on NativeCryptoService {
     };
     final proven = <String, bool>{};
     final c7keys = C7Keys(bindings);
-    final walked = c7WalkMoved(
-      bindings: bindings,
-      start: C7Gen(
-        epoch: wrapEpoch,
-        groupId: from,
-        key: wrapKey,
-        close: wrapClose + 1,
-      ),
-      syncs: groupLevel.rows,
-      communityId: community,
-      fromConversationId: from,
-      channelId: channelId,
-    );
+    final walked = progress != null
+        ? (gens: progress.gens, candidates: progress.candidates)
+        : c7WalkMoved(
+            bindings: bindings,
+            start: C7Gen(
+              epoch: wrapEpoch,
+              groupId: from,
+              key: wrapKey,
+              close: wrapClose + 1,
+            ),
+            syncs: groupLevel.rows,
+            communityId: community,
+            fromConversationId: from,
+            channelId: channelId,
+          );
     final posts = <_C7Post>[];
     final actions = <List<MessageEffect>>[];
     for (final row in channel.rows.reversed) {
@@ -9699,12 +9760,27 @@ extension _C7Engine on NativeCryptoService {
       );
     }
     final (ordered, imported) = _c7OrderImport(posts, actions);
+    final pages = pagesBefore + 1;
+    final done = channel.complete ||
+        channel.cursors.isEmpty ||
+        pages >= c7MovedPageLimit;
+    final next = done
+        ? known.copyWith(imported: true)
+        : known.copyWith(
+            progress: C7MoveProgress(
+              pages: pages,
+              cursors: channel.cursors,
+              gens: walked.gens,
+              candidates: walked.candidates,
+            ),
+          );
     final moves = await _c7LoadMoves();
     await localStore.importC7History(
       ordered,
+      movedFrom: from,
       c7Settings: <String, String?>{
         c7MovesSetting: C7Move.encodeAll(<C7Move>[
-          for (final m in moves) m.same(move) ? m.copyWith(imported: true) : m,
+          for (final m in moves) m.same(move) ? next : m,
         ]),
       },
     );
@@ -9868,27 +9944,17 @@ extension _C7Engine on NativeCryptoService {
       return;
     }
     final key = messageKey(row.senderDeviceId, row.actionId);
-    if (!isPost) {
-      actions.add(<MessageEffect>[
-        for (final effect in effects)
-          if (effect is! ProfileKeyEffect) effect,
-      ]);
-      return;
-    }
-    // The post's own row only: no profile key rides in from history.
-    for (final effect in effects) {
-      if (effect is! InsertMessageEffect || effect.key != key) continue;
-      var insert = effect.withC7Gen(c7GenTag(opened.gen.key!));
-      // A former member's post is marked on its row (schema 42), so the
-      // mark travels with it into K1 backups and K2 bundles. The server
-      // named its account; the name is shown only when this device's signed
-      // device list of that account lists, or once listed, the device with
-      // the key that verified it (owner answer "Hide unproven names",
-      // review M2).
-      if (listed != null) {
+    // What a former member's device sent is marked on its row (schema 42;
+    // a reaction's own, schema 46), so the mark travels with it into K1
+    // backups and K2 bundles. The server named its account; the name is
+    // shown only when this device's signed device list of that account
+    // lists, or once listed, the device with the key that verified it (owner
+    // answer "Hide unproven names", review M2).
+    final bool? named = listed == null
+        ? null
         // Judged before the serialized section (review L-10); a device it
         // missed reads only the stored pin here.
-        final named = proven[row.senderDeviceId] ??=
+        : proven[row.senderDeviceId] ??=
             proofs[_c7ProofKey(account, row.senderDeviceId, opened.signer)] ??
                 await _c7FormerProven(
                   account,
@@ -9896,8 +9962,25 @@ extension _C7Engine on NativeCryptoService {
                   opened.signer,
                   network: false,
                 );
-        insert = insert.markedC7Former(named: named);
-      }
+    if (!isPost) {
+      actions.add(<MessageEffect?>[
+        for (final effect in effects)
+          switch (effect) {
+            ProfileKeyEffect() => null,
+            EditMessageEffect() when named != null =>
+              effect.markedC7Former(named: named),
+            ReactionEffect() when named != null =>
+              effect.markedC7Former(named: named),
+            _ => effect,
+          },
+      ].nonNulls.toList());
+      return;
+    }
+    // The post's own row only: no profile key rides in from history.
+    for (final effect in effects) {
+      if (effect is! InsertMessageEffect || effect.key != key) continue;
+      var insert = effect.withC7Gen(c7GenTag(opened.gen.key!));
+      if (named != null) insert = insert.markedC7Former(named: named);
       if (payload.type == AppPayloadType.attachmentManifest) {
         // Owner answer Q2: never offered, so never stored.
         insert = insert.withBody(c7HiddenAttachmentBody);
@@ -9939,7 +10022,11 @@ extension _C7Engine on NativeCryptoService {
         if (!deleted.contains(post.key)) post.row,
       for (final action in actions)
         for (final effect in action)
-          if (!deleted.contains(targetOf(effect))) effect,
+          // The delete itself goes on: a copy of the post may be here, or
+          // come later from another own device.
+          if (effect is DeleteMessageEffect ||
+              !deleted.contains(targetOf(effect)))
+            effect,
     ];
     return (ordered, posts.where((post) => !deleted.contains(post.key)).length);
   }

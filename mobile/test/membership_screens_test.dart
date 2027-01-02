@@ -1105,8 +1105,9 @@ class _Api extends ApiClient {
   Future<CommunityRemoval> removeCommunityMember(
     String token,
     String communityId,
-    String accountId,
-  ) async {
+    String accountId, {
+    String? leaveNotice,
+  }) async {
     if (failWrites) throw ApiException(500, '{"error":"internal"}');
     removed.add('$communityId:$accountId');
     gone.add(accountId);

@@ -266,8 +266,9 @@ class _Api extends ApiClient with LegacySyncPageFake {
   Future<int?> removeConversationMember(
     String token,
     String conversationId,
-    String accountId,
-  ) async {
+    String accountId, {
+    String? leaveNotice,
+  }) async {
     await _network();
     if (accountId == 'me') {
       members.remove(conversationId);

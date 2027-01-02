@@ -231,6 +231,7 @@ void main() {
     final reactions = history.reactionsFor('dev_a:1', ownAccountId: 'acct_c');
     expect(reactions.single.count, 2);
     expect(reactions.single.mine, isTrue);
+    expect(reactions.single.removed, isFalse);
   });
 }
 

@@ -175,32 +175,14 @@ typedef _HandleTwoSlicesOutputDart = int Function(
   _PmByteSlice,
   Pointer<_PmOwnedBuffer>,
 );
-typedef _AddMemberNative = Int32 Function(
-  Pointer<_PmCryptoHandle>,
-  _PmByteSlice,
-  _PmByteSlice,
-  _PmByteSlice,
-  _PmByteSlice,
-  Pointer<_PmOwnedBuffer>,
-  Pointer<_PmOwnedBuffer>,
-);
-typedef _AddMemberDart = int Function(
-  Pointer<_PmCryptoHandle>,
-  _PmByteSlice,
-  _PmByteSlice,
-  _PmByteSlice,
-  _PmByteSlice,
-  Pointer<_PmOwnedBuffer>,
-  Pointer<_PmOwnedBuffer>,
-);
-typedef _RemoveMemberNative = Int32 Function(
+typedef _MemberSignatureKeyNative = Int32 Function(
   Pointer<_PmCryptoHandle>,
   _PmByteSlice,
   _PmByteSlice,
   _PmByteSlice,
   Pointer<_PmOwnedBuffer>,
 );
-typedef _RemoveMemberDart = int Function(
+typedef _MemberSignatureKeyDart = int Function(
   Pointer<_PmCryptoHandle>,
   _PmByteSlice,
   _PmByteSlice,
@@ -945,8 +927,8 @@ class NativeCryptoBindings {
             .lookupFunction<_HandleSliceOutputNative, _HandleSliceOutputDart>(
           'pm_crypto_c4_sign_leave',
         ),
-        _memberSignatureKey =
-            library.lookupFunction<_RemoveMemberNative, _RemoveMemberDart>(
+        _memberSignatureKey = library
+            .lookupFunction<_MemberSignatureKeyNative, _MemberSignatureKeyDart>(
           'pm_crypto_group_member_signature_key',
         ),
         _createKeyPackage =
@@ -964,19 +946,12 @@ class NativeCryptoBindings {
             .lookupFunction<_HandleTwoSlicesNative, _HandleTwoSlicesDart>(
           'pm_crypto_group_join',
         ),
-        _groupAdd = library.lookupFunction<_AddMemberNative, _AddMemberDart>(
-          'pm_crypto_group_add_member',
-        ),
         _groupCommit = library
             .lookupFunction<_HandleTwoSlicesNative, _HandleTwoSlicesDart>(
           'pm_crypto_group_process_commit',
         ),
         _groupSafety = library.lookupFunction<_HandleSliceTwoOutputsNative,
             _HandleSliceTwoOutputsDart>('pm_crypto_group_safety_number'),
-        _groupRemove =
-            library.lookupFunction<_RemoveMemberNative, _RemoveMemberDart>(
-          'pm_crypto_group_remove_member',
-        ),
         _groupStageCommit =
             library.lookupFunction<_StageCommitNative, _StageCommitDart>(
           'pm_crypto_group_stage_commit',
@@ -1059,7 +1034,7 @@ class NativeCryptoBindings {
             .lookupFunction<_AttachmentChunkNative, _AttachmentChunkDart>(
           'pm_crypto_attachment_decrypt_chunk',
         ) {
-    if (_abiVersion() != 30) {
+    if (_abiVersion() != 31) {
       throw const NativeCryptoException(NativeCryptoError.abiMismatch);
     }
     _k2Controls = {
@@ -1152,7 +1127,7 @@ class NativeCryptoBindings {
   final _HandleSliceOutputDart _groupRoleState;
   final _StageProvenDart _groupStageProven;
   final _HandleSliceOutputDart _c4SignLeave;
-  final _RemoveMemberDart _memberSignatureKey;
+  final _MemberSignatureKeyDart _memberSignatureKey;
 
   /// K0 recovery key entropy length (ABI 11).
   static const recoveryKeyEntropyBytes = 30;
@@ -1994,10 +1969,8 @@ class NativeCryptoBindings {
   final _SealDart _seal;
   final _HandleSliceDart _groupCreate;
   final _HandleTwoSlicesDart _groupJoin;
-  final _AddMemberDart _groupAdd;
   final _HandleTwoSlicesDart _groupCommit;
   final _HandleSliceTwoOutputsDart _groupSafety;
-  final _RemoveMemberDart _groupRemove;
   final _StageCommitDart _groupStageCommit;
   final _HandleSliceDart _groupMergePending;
   final _HandleSliceDart _groupClearPending;
@@ -2877,40 +2850,6 @@ class NativeCryptoDevice implements Finalizable {
     );
   }
 
-  ({List<int> commit, List<int> welcome}) addMember(
-    String groupId,
-    List<int> keyPackage,
-    String expectedAccountId,
-    String expectedDeviceId,
-  ) {
-    _bindings._bounded(groupId.codeUnits, 128);
-    _bindings._bounded(keyPackage, 48 * 1024);
-    _bindings._bounded(expectedAccountId.codeUnits, 128);
-    _bindings._bounded(expectedDeviceId.codeUnits, 128);
-    return _bindings._withByteLists(
-      [
-        groupId.codeUnits,
-        keyPackage,
-        expectedAccountId.codeUnits,
-        expectedDeviceId.codeUnits,
-      ],
-      (slices) {
-        final result = _bindings._twoOutputs(
-          (commit, welcome) => _bindings._groupAdd(
-            _liveHandle,
-            slices[0],
-            slices[1],
-            slices[2],
-            slices[3],
-            commit,
-            welcome,
-          ),
-        );
-        return (commit: result.first, welcome: result.second);
-      },
-    );
-  }
-
   /// Stages one unmerged commit adding [adds] and removing [removes]
   /// (ABI 6). [welcome] is empty when nothing is added; [epoch] is the epoch
   /// the commit was built on.
@@ -3040,24 +2979,6 @@ class NativeCryptoDevice implements Finalizable {
         digits: utf8.decode(values.second, allowMalformed: false),
       );
     });
-  }
-
-  List<int> removeMember(String groupId, String accountId, String deviceId) {
-    _bindings._bounded(groupId.codeUnits, 128);
-    _bindings._bounded(accountId.codeUnits, 128);
-    _bindings._bounded(deviceId.codeUnits, 128);
-    return _bindings._withByteLists(
-      [groupId.codeUnits, accountId.codeUnits, deviceId.codeUnits],
-      (slices) => _bindings._output(
-        (out) => _bindings._groupRemove(
-          _liveHandle,
-          slices[0],
-          slices[1],
-          slices[2],
-          out,
-        ),
-      ),
-    );
   }
 
   /// Throws [NativeCryptoError.plaintextTooLarge] above

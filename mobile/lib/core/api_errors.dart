@@ -72,6 +72,8 @@ const Map<String, ApiErrorKind> apiErrorKinds = <String, ApiErrorKind>{
   'timed_out': ApiErrorKind.permission,
   'slow_mode': ApiErrorKind.rateLimited,
   'leave_notice_limited': ApiErrorKind.rateLimited,
+  'leave_notice_stale': ApiErrorKind.conflict,
+  'invalid_leave_notice': ApiErrorKind.invalidRequest,
   // L2-3 sealed sender (D123; the app does not call these routes yet).
   'invalid_sealed_epoch': ApiErrorKind.invalidRequest,
   'invalid_sealed_request': ApiErrorKind.invalidRequest,

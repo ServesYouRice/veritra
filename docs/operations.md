@@ -786,6 +786,11 @@ way to release a commit the workflow did not build.
 
 Limits of the workflow:
 
+- Every commit builds on its own; nothing cancels another build, so
+  repeating an old run never stops the newest one. The built image stays
+  attached to its run for seven days: if only the upload failed, run the
+  failed jobs again within that time.
+- A run started from another branch than `main` builds nothing and fails.
 - "full" works on `main`'s newest commit only. If that commit has no image
   (for example after a documents-only merge), it fails and says so: run the
   workflow once without "full", then again with "full".

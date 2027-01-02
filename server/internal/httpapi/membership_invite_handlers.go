@@ -242,6 +242,28 @@ func (a *API) decideJoinRequest(w http.ResponseWriter, r *http.Request, principa
 	writeJSON(w, http.StatusOK, response)
 }
 
+// maxLeaveNoticeKey bounds ?leave_notice=; an envelope's idempotency key is
+// far shorter.
+const maxLeaveNoticeKey = 256
+
+// leaveNoticeFromRequest reads ?leave_notice= of a leave: the idempotency key
+// of the member_leave this device sent just before (C4, docs/crypto.md
+// "Cancelled leave"). Absent, the leave is not checked. It belongs only to a
+// device's own leave.
+func leaveNoticeFromRequest(w http.ResponseWriter, r *http.Request, principal domain.Principal, targetAccountID string) (storage.LeaveNotice, bool) {
+	query := r.URL.Query()
+	if !query.Has("leave_notice") {
+		return storage.LeaveNotice{}, true
+	}
+	key := query.Get("leave_notice")
+	if key == "" || len(key) > maxLeaveNoticeKey || len(query["leave_notice"]) != 1 ||
+		targetAccountID != principal.AccountID || principal.DeviceID == "" {
+		writeError(w, http.StatusBadRequest, "invalid_leave_notice")
+		return storage.LeaveNotice{}, false
+	}
+	return storage.LeaveNotice{DeviceID: principal.DeviceID, IdempotencyKey: key}, true
+}
+
 // removeCommunityMember serves DELETE /communities/{id}/members/{account|me}.
 func (a *API) removeCommunityMember(w http.ResponseWriter, r *http.Request, principal domain.Principal, communityID, accountParam string) {
 	targetAccountID := strings.TrimSpace(accountParam)
@@ -252,7 +274,17 @@ func (a *API) removeCommunityMember(w http.ResponseWriter, r *http.Request, prin
 		writeError(w, http.StatusBadRequest, "invalid_account_id")
 		return
 	}
-	removal, err := a.Store.RemoveCommunityMember(r.Context(), communityID, principal.AccountID, targetAccountID)
+	notice, ok := leaveNoticeFromRequest(w, r, principal, targetAccountID)
+	if !ok {
+		return
+	}
+	var removal storage.CommunityRemoval
+	var err error
+	if targetAccountID == principal.AccountID {
+		removal, err = a.Store.LeaveCommunity(r.Context(), communityID, principal.AccountID, notice)
+	} else {
+		removal, err = a.Store.RemoveCommunityMember(r.Context(), communityID, principal.AccountID, targetAccountID)
+	}
 	if err != nil {
 		handleStorageError(w, err)
 		return

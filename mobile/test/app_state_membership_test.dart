@@ -1191,8 +1191,9 @@ class _Api extends ApiClient {
   Future<CommunityRemoval> removeCommunityMember(
     String token,
     String communityId,
-    String accountId,
-  ) async {
+    String accountId, {
+    String? leaveNotice,
+  }) async {
     if (removeStatus != 200) {
       throw ApiException(removeStatus, '{"error":"last_owner_required"}');
     }

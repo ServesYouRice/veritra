@@ -176,6 +176,132 @@ void main() {
     });
   }
 
+  ReactionEffect react(String account, String reaction) => ReactionEffect(
+        targetKey: 'dev:a',
+        reactorAccountId: account,
+        reaction: reaction,
+        at: 2,
+        conversationId: 'conv',
+      );
+
+  test('schema 45 upgrades to 46 with the reaction marks, reactions kept',
+      () async {
+    final file = File('${(await tempDir()).path}/local.db');
+    var database = EncryptedLocalDatabase(NativeDatabase(file));
+    await database.writeSessionJson('{"account_id":"me"}');
+    EditMessageEffect waits(String key, {int? expires}) => EditMessageEffect(
+          targetKey: 'dev:$key',
+          editorAccountId: 'bob',
+          body: 'waits',
+          at: 1,
+          conversationId: 'conv',
+          expiresAt: expires,
+        );
+    await database
+        .applyMessageEffects([row('a'), react('bob', 'x'), waits('b')]);
+    await database
+        .customStatement('DROP INDEX local_history_deferred_expires_at');
+    await database.customStatement(
+      'ALTER TABLE local_history_deferred_effects DROP COLUMN expires_at',
+    );
+    for (final column in ['sender_removed', 'c7_former']) {
+      await database.customStatement(
+        'ALTER TABLE local_message_reactions DROP COLUMN $column',
+      );
+    }
+    await database.customStatement('DROP TABLE local_history_actions');
+    await database.customStatement('DROP TABLE local_history_action_use');
+    await database.customStatement('PRAGMA user_version = 45');
+    await database.close();
+
+    database = EncryptedLocalDatabase(NativeDatabase(file));
+    addTearDown(database.close);
+    final kept = (await database.readReactions('conv')).single;
+    expect(kept.reaction, 'x');
+    expect(kept.senderRemoved, isNull);
+    await database
+        .applyMessageEffects([react('carol', 'y').markedSenderRemoved()]);
+    expect(
+      {
+        for (final r in await database.readReactions('conv'))
+          r.reactorAccountId: r.senderRemoved,
+      },
+      {'bob': null, 'carol': true},
+    );
+    await expectLater(
+      database.customStatement(
+        'UPDATE local_message_reactions SET sender_removed = 2',
+      ),
+      throwsA(anything),
+    );
+    await expectLater(
+      database.customStatement(
+        'UPDATE local_message_reactions SET c7_former = 3',
+      ),
+      throwsA(anything),
+    );
+    expect(await database.historyActionsForTesting(), isEmpty);
+    expect(
+      await database
+          .customSelect('SELECT * FROM local_history_action_use')
+          .get(),
+      isEmpty,
+    );
+    // The waiting edit is kept, and the next one's expiry is known.
+    expect(await database.nextExpiry(), isNull);
+    await database.applyMessageEffects([waits('c', expires: 5)]);
+    expect(await database.nextExpiry(), 5);
+    await database.purgeExpired();
+    expect(
+      {
+        for (final e in (await database.readHistoryNamespace()).deferred.values)
+          e.targetKey: e.body,
+      },
+      {'dev:b': 'waits', 'dev:c': ''},
+    );
+    expect(
+      (await database.customSelect('PRAGMA user_version').getSingle())
+          .read<int>('user_version'),
+      46,
+    );
+  });
+
+  for (final memory in [true, false]) {
+    test(
+        '${memory ? 'memory' : 'SQLite'}: a reaction carries its own mark, '
+        'and the next one from that account replaces it', () async {
+      final store = MemoryLocalStore();
+      final EncryptedLocalDatabase? database = memory
+          ? null
+          : EncryptedLocalDatabase(
+              NativeDatabase(File('${(await tempDir()).path}/l.db')),
+            );
+      if (database != null) addTearDown(database.close);
+      Future<void> apply(List<MessageEffect> effects) => database == null
+          ? store.importC7History(effects)
+          : database.applyMessageEffects(effects);
+      Future<Map<String, (String, bool?)>> marks() async => {
+            for (final r in database == null
+                ? await store.loadReactions('conv')
+                : await database.readReactions('conv'))
+              r.reactorAccountId: (r.reaction, r.senderRemoved),
+          };
+      await apply([
+        row('a'),
+        react('bob', 'x').markedSenderRemoved(),
+        react('carol', 'x'),
+      ]);
+      expect(await marks(), {'bob': ('x', true), 'carol': ('x', null)});
+      await apply([react('bob', 'y')]);
+      expect(await marks(), {'bob': ('y', null), 'carol': ('x', null)});
+      // The message under them is not marked by its reactions.
+      final message = database == null
+          ? (await store.loadMessages('conv')).single
+          : (await database.readMessages('conv')).single;
+      expect(message.senderRemoved, isNot(isTrue));
+    });
+  }
+
   for (final memory in [true, false]) {
     test(
         '${memory ? 'memory' : 'SQLite'}: a list read later marks the '
@@ -312,7 +438,21 @@ void main() {
       createdAt: 2,
       conversations: const [HistoryConversation('conv', 'dm')],
       messages: [message('plain'), message('marked', removed: true)],
-      reactions: const [],
+      reactions: const [
+        LocalMessageReaction(
+          targetKey: 'dev:plain',
+          reactorAccountId: 'bob',
+          reaction: 'x',
+          updatedAt: 1,
+          senderRemoved: true,
+        ),
+        LocalMessageReaction(
+          targetKey: 'dev:plain',
+          reactorAccountId: 'carol',
+          reaction: 'x',
+          updatedAt: 1,
+        ),
+      ],
       pins: const [],
       starred: const {},
       preferences: const [],
@@ -331,6 +471,20 @@ void main() {
       read.firstWhere((m) => m.key == 'dev:plain').senderRemoved,
       isNot(isTrue),
     );
+    // The same for a reaction (schema 46).
+    final reactions = (root['reactions'] as List).cast<Map<String, dynamic>>();
+    expect(reactions.first['senderRemoved'], isTrue);
+    expect(reactions.last.containsKey('senderRemoved'), isFalse);
+    expect(
+      HistorySnapshot.decode(bytes).reactions.map((r) => r.senderRemoved),
+      [true, null],
+    );
+    reactions.first['senderRemoved'] = 1;
+    expect(
+      () => HistorySnapshot.decode(utf8.encode(jsonEncode(root))),
+      throwsFormatException,
+    );
+    reactions.first['senderRemoved'] = true;
     // Only `true` is a valid value.
     marked['senderRemoved'] = false;
     expect(

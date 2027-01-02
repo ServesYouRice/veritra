@@ -79,10 +79,13 @@ relisted server envelope's time.
 Authenticated edits/deletes received before their target are kept in a private
 typed journal, scoped to account, conversation, channel, target and actor. It
 coalesces the latest edit or terminal deletion in local receive order, bounded
-to 4,096 records / 4 MiB with explicit overflow failure. Matching actor/scope
+to 4,096 records / 4 MiB; past that the actor that holds the most gives up its
+oldest edit, or with none left its oldest deletion. Matching actor/scope
 effects apply atomically before imported rows/extras/FTS. A copied identity
 cannot discard mismatched live intents; only an authenticated direct target can
 establish that mismatch. Deletion intents remain terminal across later imports.
+An edit whose signed expiry passed while it waited loses its text but stays,
+so its post comes edited and without the text it replaced.
 The journal is backup-only state, never an exported command or MLS replay.
 Restored own bubbles display copied-history provenance and do not receive live
 delivery/read ticks.

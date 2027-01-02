@@ -1816,18 +1816,26 @@ class ApiClient {
     return status is String ? status : '';
   }
 
+  static String _leaveNoticeQuery(String? notice) =>
+      notice == null ? '' : '?leave_notice=${Uri.encodeQueryComponent(notice)}';
+
   /// Leaves a community when [accountId] is `me`, or removes a member. The
   /// server drops access to every channel at once; MLS removal follows
   /// through each channel's reconcile and is not implied by the response.
+  ///
+  /// [leaveNotice] goes with a leave as in [removeConversationMember]; the
+  /// notice was sent in the community's shared group.
   Future<CommunityRemoval> removeCommunityMember(
     String token,
     String communityId,
-    String accountId,
-  ) async {
+    String accountId, {
+    String? leaveNotice,
+  }) async {
     final json = await _jsonRequest(
       'DELETE',
       '${_targetPath(InviteTargetKind.community, communityId)}'
-          '/members/${Uri.encodeComponent(accountId)}',
+          '/members/${Uri.encodeComponent(accountId)}'
+          '${_leaveNoticeQuery(leaveNotice)}',
       token: token,
     );
     return _decode(() => CommunityRemoval.fromJson(json));
@@ -2879,15 +2887,23 @@ class ApiClient {
   /// null when it reports none (an older server) or an unusable value. The
   /// app dates a leave by it (D70): every Welcome stored for the leaver
   /// before the leave has a lower id.
+  ///
+  /// [leaveNotice] is the idempotency key of the `member_leave` this device
+  /// sent just before its own leave (C4). The server refuses the leave with
+  /// 409 `leave_notice_stale`, changing nothing, when a commit of this
+  /// account entered the group after that notice: members then no longer
+  /// hold it as a proof. An older server ignores it.
   Future<int?> removeConversationMember(
     String token,
     String conversationId,
-    String accountId,
-  ) async {
+    String accountId, {
+    String? leaveNotice,
+  }) async {
     final json = await _jsonRequest(
       'DELETE',
       '/api/v1/conversations/${Uri.encodeComponent(conversationId)}'
-          '/members/${Uri.encodeComponent(accountId)}',
+          '/members/${Uri.encodeComponent(accountId)}'
+          '${_leaveNoticeQuery(leaveNotice)}',
       token: token,
     );
     final id = json['event_id'];

@@ -235,7 +235,17 @@ func (a *API) conversationSubroute(w http.ResponseWriter, r *http.Request, princ
 			writeError(w, http.StatusBadRequest, "invalid_account_id")
 			return
 		}
-		events, err := a.Store.RemoveConversationMember(r.Context(), conversationID, principal.AccountID, targetAccountID)
+		notice, ok := leaveNoticeFromRequest(w, r, principal, targetAccountID)
+		if !ok {
+			return
+		}
+		var events storage.MembershipRemovalEvents
+		var err error
+		if targetAccountID == principal.AccountID {
+			events, err = a.Store.LeaveConversation(r.Context(), conversationID, principal.AccountID, notice)
+		} else {
+			events, err = a.Store.RemoveConversationMember(r.Context(), conversationID, principal.AccountID, targetAccountID)
+		}
 		if err != nil {
 			handleStorageError(w, err)
 			return

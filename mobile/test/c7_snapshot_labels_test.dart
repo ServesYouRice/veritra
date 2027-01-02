@@ -130,6 +130,23 @@ void main() {
           conversationId: conversation,
           channelId: channel,
         ),
+        ReactionEffect(
+          targetKey: 'dev_bob:text',
+          reactorAccountId: 'acct_bob',
+          reaction: 'B',
+          at: 5,
+          conversationId: conversation,
+          channelId: channel,
+          c7Former: C7FormerMark.unnamed,
+        ),
+        ReactionEffect(
+          targetKey: 'dev_bob:text',
+          reactorAccountId: 'acct_eve',
+          reaction: 'E',
+          at: 5,
+          conversationId: conversation,
+          channelId: channel,
+        ),
       ]);
       final bytes = await source.exportHistorySnapshot();
       // K1 backups take the same export with disappearing messages left out.
@@ -146,6 +163,14 @@ void main() {
       // An unmarked row stays readable by an importer from before 42.
       expect(raw('text').containsKey('c7Former'), isFalse);
       expect(raw('file')['body'], c7HiddenAttachmentBody);
+      expect(
+        {
+          for (final r in (jsonDecode(utf8.decode(bytes))['reactions'] as List)
+              .cast<Map<String, dynamic>>())
+            r['reactorAccountId']: r.containsKey('c7Former'),
+        },
+        {'acct_bob': true, 'acct_eve': false},
+      );
 
       final target = await openStore(sqlite, 'dev_new');
       await target.importHistorySnapshot(bytes, context(snapshot));
@@ -156,6 +181,13 @@ void main() {
       expect(restored['dev_bob:named']!.c7Former, C7FormerMark.named);
       expect(restored['dev_bob:former']!.body, 'edited');
       expect(restored['dev_bob:text']!.c7Former, isNull);
+      expect(
+        {
+          for (final r in await target.loadReactions(conversation))
+            r.reactorAccountId: r.c7Former,
+        },
+        {'acct_bob': C7FormerMark.unnamed, 'acct_eve': null},
+      );
       expect(restored['dev_bob:file']!.body, c7HiddenAttachmentBody);
       expect(restored['dev_bob:file']!.kind, LocalMessageKind.attachment);
     });
@@ -181,19 +213,32 @@ void main() {
       createdAt: 2,
       conversations: const [HistoryConversation('conv', 'dm')],
       messages: [message('marked', former: C7FormerMark.unnamed)],
-      reactions: const [],
+      reactions: const [
+        LocalMessageReaction(
+          targetKey: 'dev:marked',
+          reactorAccountId: 'bob',
+          reaction: 'x',
+          updatedAt: 2,
+          c7Former: C7FormerMark.named,
+        ),
+      ],
       pins: const [],
       starred: const {},
       preferences: const [],
     ).encode();
     final root = jsonDecode(utf8.decode(bytes)) as Map<String, dynamic>;
-    final marked = (root['messages'] as List).single as Map<String, dynamic>;
-    for (final bad in <Object>[false, true, 'yes', 0, 3, '2']) {
-      marked['c7Former'] = bad;
-      expect(
-        () => HistorySnapshot.decode(utf8.encode(jsonEncode(root))),
-        throwsFormatException,
-      );
+    for (final rows in ['messages', 'reactions']) {
+      final marked = (root[rows] as List).single as Map<String, dynamic>;
+      final good = marked['c7Former'];
+      for (final bad in <Object>[false, true, 'yes', 0, 3, '2']) {
+        marked['c7Former'] = bad;
+        expect(
+          () => HistorySnapshot.decode(utf8.encode(jsonEncode(root))),
+          throwsFormatException,
+        );
+      }
+      marked['c7Former'] = good;
+      HistorySnapshot.decode(utf8.encode(jsonEncode(root)));
     }
   });
 

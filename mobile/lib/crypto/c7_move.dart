@@ -13,12 +13,84 @@ import 'c7_sync.dart';
 import 'crypto_service.dart' show C7HistoryRow;
 import 'native_crypto_bindings.dart';
 
-/// The setting that holds every [C7Move] this device knows.
-const String c7MovesSetting = 'c7.moves';
+// The stores read the setting too (`historyScopeOf`).
+export '../storage/history_actions.dart' show c7MovesSetting;
 
 /// At most this many moves are kept; the oldest go first, but a move still
 /// owed or still to import is never dropped (review L-7).
 const int c7MoveLimit = 64;
+
+/// At most this many pages of one move's earlier posts are imported
+/// (`c7FirstPagePosts` posts each), so a server that never ends the stream
+/// cannot keep a device fetching.
+const int c7MovedPageLimit = 200;
+
+/// At most this many pages of the old conversation's group-level stream are
+/// read for the walk, once, before the first page of posts.
+const int c7MovedWalkPages = 4;
+
+/// How many message ids a page leaves as places to go on from: the oldest
+/// first, then newer ones in case the server no longer holds it (a post
+/// deleted or expired between two pages).
+const int c7MovedCursorCount = 8;
+
+/// How far the import of a move's earlier posts has come. Written in the
+/// transaction that stores each page, so a restart goes on with the next
+/// page and no page is counted twice.
+final class C7MoveProgress {
+  C7MoveProgress({
+    required this.pages,
+    required List<String> cursors,
+    required List<C7Gen> gens,
+    required List<C7Gen> candidates,
+  })  : cursors = List<String>.unmodifiable(cursors),
+        gens = List<C7Gen>.unmodifiable(gens),
+        candidates = List<C7Gen>.unmodifiable(candidates);
+
+  /// Pages imported so far.
+  final int pages;
+
+  /// Where the next page starts, best first ([C7HistoryPage.cursors]).
+  final List<String> cursors;
+
+  /// What the walk over the old group's stored slots gave ([c7WalkMoved]),
+  /// so later pages need neither the slots nor the walk again.
+  final List<C7Gen> gens;
+  final List<C7Gen> candidates;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+        'pages': pages,
+        'cursors': cursors,
+        'gens': <Object?>[for (final gen in gens) gen.toJson()],
+        if (candidates.isNotEmpty)
+          'candidates': <Object?>[for (final gen in candidates) gen.toJson()],
+      };
+
+  /// Anything malformed reads as no progress: the import starts over, and
+  /// posts already stored are not stored twice.
+  static C7MoveProgress? tryParse(Object? raw) {
+    if (raw is! Map) return null;
+    try {
+      final pages = raw['pages'] as int;
+      final cursors = (raw['cursors'] as List).cast<String>().toList();
+      final gens = <C7Gen>[
+        for (final gen in raw['gens'] as List) C7Gen.fromJson(gen),
+      ];
+      if (pages < 1 || cursors.isEmpty || gens.isEmpty) return null;
+      return C7MoveProgress(
+        pages: pages,
+        cursors: cursors,
+        gens: gens,
+        candidates: <C7Gen>[
+          for (final gen in (raw['candidates'] as List?) ?? const <Object?>[])
+            C7Gen.fromJson(gen),
+        ],
+      );
+    } on Object {
+      return null;
+    }
+  }
+}
 
 /// One move of [channelId] from [fromConversationId] to
 /// [toConversationId], as the server's `conversation.channel_moved` event
@@ -33,6 +105,7 @@ final class C7Move {
     this.wrapKey,
     this.wrapClose,
     this.imported = false,
+    this.progress,
   });
 
   final String channelId;
@@ -54,8 +127,12 @@ final class C7Move {
   /// old-group post of a later epoch is taken.
   final int? wrapClose;
 
-  /// The old group's posts were imported under [wrapKey].
+  /// The old group's posts were imported under [wrapKey], every page.
   final bool imported;
+
+  /// The pages imported so far while more remain; null before the first page
+  /// and once [imported].
+  final C7MoveProgress? progress;
 
   bool get importDue => wrapKey != null && !imported;
 
@@ -70,6 +147,7 @@ final class C7Move {
     Uint8List? wrapKey,
     int? wrapClose,
     bool? imported,
+    C7MoveProgress? progress,
   }) =>
       C7Move(
         channelId: channelId,
@@ -80,6 +158,7 @@ final class C7Move {
         wrapKey: wrapKey ?? this.wrapKey,
         wrapClose: wrapClose ?? this.wrapClose,
         imported: imported ?? this.imported,
+        progress: imported ?? this.imported ? null : progress ?? this.progress,
       );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -91,6 +170,7 @@ final class C7Move {
         if (wrapKey != null) 'wrap_key': base64Encode(wrapKey!),
         if (wrapClose != null) 'wrap_close': wrapClose,
         if (imported) 'imported': true,
+        if (progress case final progress?) 'progress': progress.toJson(),
       };
 
   static C7Move? tryParse(Object? raw) {
@@ -129,6 +209,9 @@ final class C7Move {
       wrapKey: wrapKey,
       wrapClose: close as int?,
       imported: raw['imported'] == true,
+      progress: key == null || raw['imported'] == true
+          ? null
+          : C7MoveProgress.tryParse(raw['progress']),
     );
   }
 
