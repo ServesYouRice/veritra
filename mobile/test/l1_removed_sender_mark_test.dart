@@ -188,7 +188,22 @@ void main() {
       () async {
     final file = File('${(await tempDir()).path}/local.db');
     var database = EncryptedLocalDatabase(NativeDatabase(file));
-    await database.applyMessageEffects([row('a'), react('bob', 'x')]);
+    await database.writeSessionJson('{"account_id":"me"}');
+    EditMessageEffect waits(String key, {int? expires}) => EditMessageEffect(
+          targetKey: 'dev:$key',
+          editorAccountId: 'bob',
+          body: 'waits',
+          at: 1,
+          conversationId: 'conv',
+          expiresAt: expires,
+        );
+    await database
+        .applyMessageEffects([row('a'), react('bob', 'x'), waits('b')]);
+    await database
+        .customStatement('DROP INDEX local_history_deferred_expires_at');
+    await database.customStatement(
+      'ALTER TABLE local_history_deferred_effects DROP COLUMN expires_at',
+    );
     for (final column in ['sender_removed', 'c7_former']) {
       await database.customStatement(
         'ALTER TABLE local_message_reactions DROP COLUMN $column',
@@ -225,6 +240,18 @@ void main() {
       throwsA(anything),
     );
     expect(await database.historyActionsForTesting(), isEmpty);
+    // The waiting edit is kept, and the next one's expiry is known.
+    expect(await database.nextExpiry(), isNull);
+    await database.applyMessageEffects([waits('c', expires: 5)]);
+    expect(await database.nextExpiry(), 5);
+    await database.purgeExpired();
+    expect(
+      [
+        for (final e in (await database.readHistoryNamespace()).deferred.values)
+          e.targetKey,
+      ],
+      ['dev:b'],
+    );
     expect(
       (await database.customSelect('PRAGMA user_version').getSingle())
           .read<int>('user_version'),

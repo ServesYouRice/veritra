@@ -794,6 +794,107 @@ void main() {
   }, skip: skip);
 
   test(
+      'a full journal of waiting edits and deletes does not stop receiving: '
+      'the sender who fills it makes the room', () async {
+    final m = await movedToOpen();
+    await m.carol.store.saveSession(
+      Session(
+        baseUrl: 'https://localhost:8443',
+        token: 'token',
+        accountId: m.carol.accountId,
+        deviceId: m.carol.deviceId,
+      ),
+    );
+    m.carol.store.applyLiveEffectsForTesting(<MessageEffect>[
+      for (var i = 0; i < DeferredJournal.entryLimit; i++)
+        DeleteMessageEffect(
+          targetKey: 'dev_x:$i',
+          deleterAccountId: 'acct_x',
+          conversationId: 'conv_other',
+          at: i,
+        ),
+    ]);
+    // A real delete of a post this device does not hold, then a message.
+    Future<void> send(AppPayloadType type, Map<String, Object?> body) async {
+      final sent = await m.alice.service.encryptChannelPayload(
+        _shared,
+        type,
+        body,
+        channelId: _channel,
+        layoutGeneration: 1,
+      );
+      await m.alice.store.removePendingEnvelope(sent.idempotencyKey);
+      await m.carol.receive(m.alice, sent);
+    }
+
+    await send(
+      AppPayloadType.delete,
+      <String, Object?>{'message_id': '${m.alice.deviceId}:unknown'},
+    );
+    await send(AppPayloadType.text, <String, Object?>{'text': 'after it'});
+    expect(
+      (await m.carol.store.loadMessages(_shared)).map((r) => r.body),
+      contains('after it'),
+    );
+    final journal = (await m.carol.store.loadHistoryNamespace()).deferred;
+    expect(journal, hasLength(DeferredJournal.entryLimit));
+    final targets = {for (final e in journal.values) e.targetKey};
+    expect(targets, contains('${m.alice.deviceId}:unknown'));
+    expect(targets, isNot(contains('dev_x:0')));
+  }, skip: skip);
+
+  for (final removed in [true, false]) {
+    test(
+        'a group this device ${removed ? 'was removed from' : 'left'} takes '
+        'the move into it along, with what was read of its earlier posts',
+        () async {
+      late final MessageEnvelope edit;
+      final m = await movedToOpen(
+        more: (alice, bob, secret) async {
+          edit = await bob.service.encryptPayload(
+            _private,
+            AppPayloadType.edit,
+            <String, Object?>{
+              'message_id': '${bob.deviceId}:${secret.idempotencyKey}',
+              'text': 'waits for its post',
+            },
+          );
+          await bob.store.removePendingEnvelope(edit.idempotencyKey);
+          await alice.receive(bob, edit);
+        },
+      );
+      final service = m.carol.service;
+      await service.c7ImportMoved(
+        (await service.c7MovedImportsDue()).single,
+        channel: C7HistoryPage(
+          <C7HistoryRow>[_served(edit, m.bob, 'p2')],
+          complete: false,
+          cursors: const <String>['hist_p2'],
+        ),
+        groupLevel: const C7HistoryPage(<C7HistoryRow>[], complete: true),
+        keys: m.keys,
+      );
+      expect(m.carol.store.historyActionsForTesting(), hasLength(1));
+      if (removed) {
+        await m.alice.service.stageMembershipChange(
+          _shared,
+          removes: [
+            (accountId: m.carol.accountId, deviceId: m.carol.deviceId),
+          ],
+        );
+        await _accept(m.alice, const [], [m.carol], conversation: _shared);
+      } else {
+        expect(await service.deleteConversationState(_shared), isTrue);
+      }
+      expect(m.carol.store.historyActionsForTesting(), isEmpty);
+      expect(
+        C7Move.decodeAll(await m.carol.store.loadSetting(c7MovesSetting)),
+        isEmpty,
+      );
+    }, skip: skip);
+  }
+
+  test(
       'a reaction and an edit of a device no longer in the group are marked '
       'as its posts are, also over two pages', () async {
     final rows = <C7HistoryRow>[];

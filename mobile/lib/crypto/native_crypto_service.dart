@@ -3195,7 +3195,15 @@ class NativeCryptoService
             '1',
           );
           deleted = _requiredDevice().deleteGroup(conversationId);
-          if (deleted) await _commitLocalMutation(previous);
+          if (deleted) {
+            await _commitLocalMutation(
+              previous,
+              c7Settings: await _c7Wipe(
+                conversationId,
+                await _c7LoadGroup(conversationId),
+              ),
+            );
+          }
         } catch (_) {
           await _restorePrevious(previous);
           rethrow;
@@ -7155,11 +7163,15 @@ class NativeCryptoService
     return next;
   }
 
-  Future<void> _commitLocalMutation(StoredCryptoState previous) async {
+  Future<void> _commitLocalMutation(
+    StoredCryptoState previous, {
+    Map<String, String?> c7Settings = const <String, String?>{},
+  }) async {
     await localStore.commitLocalMlsState(
       expectedCounter: previous.counter,
       expectedCursor: await localStore.loadSyncCursor(),
       state: _sealNext(previous),
+      c7Settings: c7Settings,
     );
   }
 
@@ -7674,6 +7686,7 @@ List<MessageEffect> messageEffectsFor(
           conversationId: conversationId,
           channelId: payload.channelId,
           formatJson: decoration.isEmpty ? null : jsonEncode(decoration),
+          expiresAt: expiresAt,
         ),
       ],
     AppPayloadType.delete => <MessageEffect>[
@@ -8176,13 +8189,27 @@ extension _C7Engine on NativeCryptoService {
     return out;
   }
 
-  Map<String, String?> _c7Wipe(String conversationId, C7GroupState group) =>
-      <String, String?>{
-        c7GroupSetting(conversationId): null,
-        c7ImportSetting(conversationId): null,
-        for (final channel in group.channels)
-          c7ChannelSetting(conversationId, channel): null,
-      };
+  /// Deletes the C7 state of a group this device left, with what the store
+  /// remembers of its earlier posts. A move into it whose posts are still to
+  /// be imported is forgotten: they cannot be fetched now, and after a re-add
+  /// its record gives the wrap again.
+  Future<Map<String, String?>> _c7Wipe(
+    String conversationId,
+    C7GroupState group,
+  ) async {
+    final moves = await _c7LoadMoves();
+    final kept = <C7Move>[
+      for (final move in moves)
+        if (move.toConversationId != conversationId || !move.importDue) move,
+    ];
+    return <String, String?>{
+      c7GroupSetting(conversationId): null,
+      c7ImportSetting(conversationId): null,
+      if (kept.length != moves.length) c7MovesSetting: C7Move.encodeAll(kept),
+      for (final channel in group.channels)
+        c7ChannelSetting(conversationId, channel): null,
+    };
+  }
 
   int _c7NowMs() => _clock().toUtc().millisecondsSinceEpoch;
 
@@ -8326,7 +8353,7 @@ extension _C7Engine on NativeCryptoService {
     if (!c7SealedBodies) return _c7None;
     final old = await _c7LoadGroup(conversationId);
     return <String, String?>{
-      ..._c7Wipe(conversationId, old),
+      ...await _c7Wipe(conversationId, old),
       c7GroupSetting(conversationId): C7GroupState.joined(
         joinEpoch,
         requestDueAtMs: _c7NowMs() + c7RequestDelay.inMilliseconds,
@@ -9749,6 +9776,7 @@ extension _C7Engine on NativeCryptoService {
     final moves = await _c7LoadMoves();
     await localStore.importC7History(
       ordered,
+      movedFrom: from,
       c7Settings: <String, String?>{
         c7MovesSetting: C7Move.encodeAll(<C7Move>[
           for (final m in moves) m.same(move) ? next : m,

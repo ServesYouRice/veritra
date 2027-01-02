@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:private_messenger/core/models.dart';
+import 'package:private_messenger/crypto/app_payload.dart';
+import 'package:private_messenger/crypto/native_crypto_service.dart';
 import 'package:private_messenger/crypto/poll.dart';
 import 'package:private_messenger/storage/encrypted_database.dart';
 import 'package:private_messenger/storage/history_actions.dart';
@@ -230,6 +232,185 @@ void main() {
         await store.live([_react('B', 9000)]);
         expect((await store.reactionRows()).single.c7Former, isNull);
       });
+
+      test(
+          'an edit that the last page applied is not kept in the journal, so '
+          'a later delete leaves no text', () async {
+        await store.page([_edit('SECRET', 3000)]);
+        await store.page([_post()], left: _nothing);
+        expect((await store.post()).body, 'SECRET');
+        expect((await store.journal()).deferred, isEmpty);
+        await store.live([_delete(9000)]);
+        expect((await store.post()).body, isNull);
+        expect((await store.journal()).deferred, isEmpty);
+      });
+
+      test('no text waits for a post its author deleted', () async {
+        // Deleted on the same page, on a newer one, and live, before and
+        // after the edit was read.
+        await store.page([_edit('SECRET', 2000), _delete(3000)]);
+        await store.page([_edit('SECRET', 1500)]);
+        await store.page([_edit('SECRET', 2000, 'q')]);
+        expect(await store.waitingText(), contains('SECRET'));
+        await store.live([_delete(9000, 'q')]);
+        await store.restart();
+        await store.page([_edit('SECRET', 1500, 'q')]);
+        expect(await store.waitingText(), isNot(contains('SECRET')));
+        // Nor after the last page, and the posts come deleted.
+        await store.page([_post('q')], left: _nothing);
+        expect(await store.waitingText(), isNot(contains('SECRET')));
+        await store.live([_post()]);
+        for (final id in ['p', 'q']) {
+          expect((await store.post(id)).body, isNull);
+          expect((await store.post(id)).deletedAt, isNotNull);
+        }
+      });
+
+      test('the text of a waiting edit goes when it expires', () async {
+        final soon = DateTime.now().millisecondsSinceEpoch + 60000;
+        final later = DateTime.fromMillisecondsSinceEpoch(soon, isUtc: true);
+        await store.page([
+          _edit('SECRET', 2000, 'p', soon),
+          _edit('SECRET', 2000, 'q', soon + 60000),
+        ]);
+        await store.restart();
+        expect(await store.nextExpiry(), later);
+        await store.purge(later);
+        // An older edit of it does not come back either.
+        await store.page([_edit('older', 1000)]);
+        expect(
+          {for (final a in await store.remembered()) a.targetKey: a.effect}
+              .map((key, effect) => MapEntry(key, effect != null)),
+          {'dev_x:p': false, 'dev_x:q': true},
+        );
+        // In the journal too, from a page and live.
+        await store.page(const [], left: _nothing);
+        await store.live([_edit('SECRET', 2000, 'r', soon + 60000)]);
+        expect((await store.journal()).deferred, hasLength(2));
+        final last = later.add(const Duration(minutes: 1));
+        expect(await store.nextExpiry(), last);
+        await store.purge(last);
+        expect(await store.waitingText(), isEmpty);
+        expect(await store.nextExpiry(), isNull);
+      });
+
+      test('leaving the group forgets what its pages said', () async {
+        for (final left in [_moving, _paging]) {
+          await store
+              .page([_edit('SECRET', 2000), _delete(1, 'q')], left: left);
+          expect(await store.remembered(), hasLength(2));
+          await store.wipe();
+          expect(await store.remembered(), isEmpty);
+          expect((await store.journal()).deferred, isEmpty);
+        }
+      });
+
+      test('a channel that moves on takes none of it along', () async {
+        await store.page([_edit('v2', 2000), _post('q')]);
+        await store.moveAway();
+        expect(await store.remembered(), isEmpty);
+      });
+
+      test('the marks of a waiting edit outlast the stream and the journal',
+          () async {
+        await store.live([_edit('v2', 2000).markedSenderRemoved()]);
+        await store.page([_post()]);
+        expect((await store.post()).senderRemoved, isTrue);
+        await store.page(
+          [_edit('v2', 2000, 'q').markedC7Former(named: false)],
+          left: _nothing,
+        );
+        await store.restart();
+        await store.live([_post('q')]);
+        final row = await store.post('q');
+        expect((row.body, row.c7Former), ('v2', C7FormerMark.unnamed));
+      });
+
+      test('votes older than the close reach a poll that is already here',
+          () async {
+        await store.live([_poll()]);
+        // Only its author closes it.
+        await store.page([
+          _close(5000),
+          _vote([1], 6000),
+          _close(1, by: 'acct_z'),
+        ]);
+        await store.page([
+          _vote([1], 1500),
+          _vote([0], 2000),
+        ]);
+        await store.page([
+          _vote([1], 1000),
+          _vote([1], 1000, by: 'acct_z'),
+        ]);
+        final poll = parsePollBody((await store.post('poll')).body)!;
+        expect(poll.votes, {
+          'acct_y': [0],
+          'acct_z': [1],
+        });
+        expect(poll.closed, isTrue);
+      });
+
+      test(
+          'the stream\'s order counts, also where the server\'s clock went back',
+          () async {
+        await store
+            .page([_post(), _edit('first', 2001), _edit('second', 2000)]);
+        expect((await store.post()).body, 'second');
+        await store.page([_edit('second', 2000, 'q')]);
+        await store.page([_post('q'), _edit('first', 2001, 'q')]);
+        expect((await store.post('q')).body, 'second');
+      });
+
+      test('between the old stream and the channel\'s own the time decides',
+          () async {
+        final both = {..._moving, ..._paging};
+        await store.page([_edit('before', 2000)], left: both, from: 'old');
+        await store.page([_edit('after', 3000)], left: both);
+        await store
+            .page([_post(), _edit('first', 1000)], left: both, from: 'old');
+        expect((await store.post()).body, 'after');
+        await store.page([_edit('after', 3000, 'q')], left: both);
+        await store.page([_edit('before', 2000, 'q')], left: both, from: 'old');
+        await store.page([_post('q')], left: both, from: 'old');
+        expect((await store.post('q')).body, 'after');
+      });
+
+      test('a moderator\'s delete without reach does not hide an older one',
+          () async {
+        DeleteMessageEffect moderator(int at, Set<String>? protects) =>
+            DeleteMessageEffect(
+              targetKey: 'dev_x:p',
+              deleterAccountId: 'acct_m',
+              conversationId: _conversation,
+              channelId: _channel,
+              at: at,
+              moderatorProtects: protects,
+            );
+        await store.page([moderator(4000, null)]);
+        await store.page([moderator(3000, const {})]);
+        await store.page([_post()]);
+        final row = await store.post();
+        expect((row.body, row.deletedAt), (null, 3000));
+      });
+
+      test('votes of one account stay two rows, and pages stay quick',
+          () async {
+        final clock = Stopwatch()..start();
+        for (var page = 60; page > 0; page--) {
+          await store.page([
+            if (page == 30) _close(page * 100),
+            for (var i = 0; i < 50; i++) _vote([i % 2], page * 100 + i),
+          ]);
+        }
+        expect(await store.remembered(), hasLength(3));
+        expect(clock.elapsed, lessThan(const Duration(seconds: 10)));
+        await store.page([_poll()]);
+        final poll = parsePollBody((await store.post('poll')).body)!;
+        expect(poll.votes, {
+          'acct_y': [1],
+        });
+      });
     });
   }
 
@@ -284,14 +465,113 @@ void main() {
     journal.remove('not there');
     expect(journal.bytes, counted());
     expect(namespace.copy().deferred.bytes, counted());
-    // A live one past the limit is still refused, and changes nothing.
-    deferHistoryEffect(namespace, _edit('x', 1, 'last'), 'acct_c');
-    final full = journal.bytes;
-    expect(
-      () => deferHistoryEffect(namespace, _edit('x', 1, 'more'), 'acct_c'),
-      throwsStateError,
+  });
+
+  test('a full journal makes room at the account that holds the most', () {
+    final namespace = HistoryNamespace();
+    final journal = namespace.deferred;
+    EditMessageEffect edit(String by, int at, [String body = 'x']) =>
+        EditMessageEffect(
+          targetKey: 'dev:$by$at',
+          editorAccountId: by,
+          conversationId: _conversation,
+          body: body,
+          at: at,
+        );
+    DeleteMessageEffect delete(String by, int at) => DeleteMessageEffect(
+          targetKey: 'dev:$by$at',
+          deleterAccountId: by,
+          conversationId: _conversation,
+          at: at,
+        );
+    void live(MessageEffect effect) =>
+        deferHistoryEffect(namespace, effect, 'acct_c');
+    Set<String> of(String account) => {
+          for (final e in journal.values)
+            if (e.actorAccountId == account) e.targetKey,
+        };
+    live(edit('quiet', 1));
+    live(delete('quiet', 2));
+    live(delete('loud', 1));
+    for (var i = 2; i < DeferredJournal.entryLimit + 100; i++) {
+      live(edit('loud', i));
+    }
+    expect(journal, hasLength(DeferredJournal.entryLimit));
+    expect(of('quiet'), hasLength(2));
+    // Its oldest edits went, its newest and its delete did not.
+    expect(of('loud'), containsAll(['dev:loud1', 'dev:loud4195']));
+    expect(of('loud'), isNot(contains('dev:loud2')));
+    // Size counts as number does.
+    for (var i = 0; i < 100; i++) {
+      live(edit('large', i, 'y' * 60000));
+    }
+    expect(journal.bytes, lessThanOrEqualTo(DeferredJournal.byteLimit));
+    expect(of('quiet'), hasLength(2));
+    expect(of('large'), contains('dev:large99'));
+    // With nothing but deletes it still takes the next one.
+    final deletes = HistoryNamespace();
+    for (var i = 0; i <= DeferredJournal.entryLimit; i++) {
+      deferHistoryEffect(deletes, delete('loud', i), 'acct_c');
+    }
+    expect(deletes.deferred, hasLength(DeferredJournal.entryLimit));
+  });
+
+  test('an edit carries the expiry its author signed', () {
+    final effects = messageEffectsFor(
+      const DecryptedAppPayload(
+        type: AppPayloadType.edit,
+        actionId: 'e',
+        body: {'message_id': 'dev_x:p', 'text': 'v2'},
+      ),
+      conversationId: _conversation,
+      senderAccountId: 'acct_x',
+      senderDeviceId: 'dev_x',
+      createdAt: 1,
+      state: LocalMessageState.received,
+      expiresAt: 5000,
     );
-    expect(journal.bytes, full);
+    final edit = effects.whereType<EditMessageEffect>().single;
+    expect(edit.expiresAt, 5000);
+    expect(edit.markedSenderRemoved().expiresAt, 5000);
+    expect(edit.markedC7Former(named: true).expiresAt, 5000);
+  });
+
+  test('a journal entry from before the marks still reads', () {
+    final entry = <String, Object?>{
+      'account': 'acct_c',
+      'conversation': _conversation,
+      'channel': null,
+      'target': 'dev_x:p',
+      'actor': 'acct_x',
+      'deleted': false,
+      'at': 1,
+      'order': 1,
+      'body': 'v2',
+      'format': null,
+    };
+    final read = DeferredHistoryEffect.fromJson(entry);
+    expect(read.toJson(), entry);
+    expect((read.senderRemoved, read.c7Former, read.expiresAt),
+        (false, null, null));
+    expect(
+      () => DeferredHistoryEffect.fromJson({...entry, 'former': 3}),
+      throwsFormatException,
+    );
+  });
+
+  test('what is remembered is bounded, per account and in all', () {
+    HistoryRoom room(Map<String, (int, int)> used) => HistoryRoom(used);
+    HistoryAction action(MessageEffect effect) =>
+        HistoryAction.of(effect, order: -1, stream: '')!;
+    final edit = action(_edit('x', 1)), delete = action(_delete(1));
+    const rows = HistoryRoom.rowLimit, text = HistoryRoom.textLimit;
+    expect(room(const {}).take(edit), isTrue);
+    expect(room({'acct_x': (rows ~/ 4, 0)}).take(edit), isFalse);
+    expect(room({'acct_x': (1, text ~/ 4)}).take(edit), isFalse);
+    expect(room({'acct_z': (rows ~/ 4, text ~/ 4)}).take(edit), isTrue);
+    expect(room({'acct_z': (rows, 0)}).take(edit), isFalse);
+    // Left out, a delete would show the post.
+    expect(room({'acct_x': (rows, text)}).take(delete), isTrue);
   });
 }
 
@@ -325,7 +605,7 @@ InsertMessageEffect _poll() => InsertMessageEffect(
       state: LocalMessageState.received,
     );
 
-EditMessageEffect _edit(String body, int at, [String id = 'p']) =>
+EditMessageEffect _edit(String body, int at, [String id = 'p', int? expires]) =>
     EditMessageEffect(
       targetKey: 'dev_x:$id',
       editorAccountId: 'acct_x',
@@ -333,6 +613,7 @@ EditMessageEffect _edit(String body, int at, [String id = 'p']) =>
       channelId: _channel,
       body: body,
       at: at,
+      expiresAt: expires,
     );
 
 DeleteMessageEffect _delete(int at, [String id = 'p']) => DeleteMessageEffect(
@@ -368,9 +649,9 @@ PollVoteEffect _vote(List<int> choices, int at, {String by = 'acct_y'}) =>
       at: at,
     );
 
-PollCloseEffect _close(int at) => PollCloseEffect(
+PollCloseEffect _close(int at, {String by = 'acct_x'}) => PollCloseEffect(
       targetKey: 'dev_x:poll',
-      closerAccountId: 'acct_x',
+      closerAccountId: by,
       conversationId: _conversation,
       channelId: _channel,
       at: at,
@@ -456,11 +737,83 @@ class _Store {
 
   Future<void> close() async => _database?.close();
 
-  Future<void> page(List<MessageEffect> effects, {Map<String, String?>? left}) {
+  /// A page read from the conversation [from], the channel's own if null.
+  Future<void> page(
+    List<MessageEffect> effects, {
+    Map<String, String?>? left,
+    String? from,
+  }) {
     final settings = {..._nothing, ...left ?? _moving};
-    return _memory?.importC7History(effects, c7Settings: settings) ??
-        _database!.importC7History(effects, c7Settings: settings);
+    return _memory?.importC7History(
+          effects,
+          c7Settings: settings,
+          movedFrom: from,
+        ) ??
+        _database!.importC7History(
+          effects,
+          c7Settings: settings,
+          movedFrom: from,
+        );
   }
+
+  int _counter = 0;
+
+  /// Drops the import's state with an MLS transition, as leaving does.
+  Future<void> wipe() async {
+    _counter++;
+    await _memory?.commitLocalMlsState(
+      expectedCounter: _counter - 1,
+      expectedCursor: 0,
+      state: StoredCryptoState(
+        counter: _counter,
+        stateKey: List.filled(32, 1),
+        sealedState: [1],
+      ),
+      c7Settings: _nothing,
+    );
+    await _database?.commitLocalMlsState(
+      expectedCounter: _counter - 1,
+      expectedCursor: 0,
+      counter: _counter,
+      stateKey: List.filled(32, 1),
+      sealedState: [1],
+      c7Settings: _nothing,
+    );
+  }
+
+  Future<void> moveAway() async {
+    await _memory?.moveChannelRows(
+      fromConversationId: _conversation,
+      fromChannelId: _channel,
+      toConversationId: 'conv_next',
+      toChannelId: null,
+    );
+    await _database?.moveChannelRows(
+      fromConversationId: _conversation,
+      fromChannelId: _channel,
+      toConversationId: 'conv_next',
+      toChannelId: null,
+    );
+  }
+
+  Future<void> purge(DateTime now) async {
+    await _memory?.purgeExpiredMessages(now: now);
+    await _database?.purgeExpired(now: now);
+  }
+
+  Future<DateTime?> nextExpiry() async {
+    if (_memory != null) return _memory.nextMessageExpiry();
+    final at = await _database!.nextExpiry();
+    return at == null
+        ? null
+        : DateTime.fromMillisecondsSinceEpoch(at, isUtc: true);
+  }
+
+  /// Everything kept of edits that wait, in either place.
+  Future<String> waitingText() async => [
+        for (final a in await remembered()) a.encodeEffect() ?? '',
+        for (final e in (await journal()).deferred.values) e.body ?? '',
+      ].join();
 
   Future<void> live(List<MessageEffect> effects) async => _memory == null
       ? await _database!.applyMessageEffects(effects)

@@ -971,9 +971,12 @@ abstract class LocalStore {
 
   /// C7: a newcomer's imported history (decision 10) and the C7 state that
   /// records the import, in one transaction. No MLS state or cursor moves.
+  /// [movedFrom]: the conversation whose stream the page is of, if the channel
+  /// moved from there.
   Future<void> importC7History(
     List<MessageEffect> effects, {
     Map<String, String?> c7Settings = const <String, String?>{},
+    String? movedFrom,
   });
 
   /// C3 conversion: this device's rows of a moved channel follow it from
@@ -1375,50 +1378,27 @@ class MemoryLocalStore implements LocalStore {
   Future<void> importC7History(
     List<MessageEffect> effects, {
     Map<String, String?> c7Settings = const <String, String?>{},
+    String? movedFrom,
   }) async {
-    final settings = <String, String?>{..._settings, ...c7Settings};
-    HistoryScope scopeOf(String conversationId, String? channelId) =>
-        _scopeIn(settings, conversationId, channelId);
     final next = _history.copy();
     final namespace = _historyNamespace.copy();
-    final plan = planHistoryPage(
-      effects,
-      known: next.actions.values,
-      present: next._messages.keys.toSet(),
-      firstOrder: next.actions.values.fold(0, (low, a) => min(low, a.order)) -
-          effects.length,
-    );
     next.apply(
-      plan.apply,
+      next.plan(effects, namespace, movedFrom: movedFrom),
       namespace: namespace,
       accountId: _session?.accountId,
       history: true,
     );
-    final unclaimed = <HistoryAction>[];
-    for (final action in plan.actions) {
-      if (scopeOf(action.conversationId, action.channelId) !=
-          HistoryScope.closed) {
-        next.actions[action.identity] = action;
-      } else {
-        unclaimed.add(action);
-      }
-    }
-    // A channel whose last page this was: nothing is remembered longer.
-    next.actions.removeWhere((_, action) {
-      final closed = scopeOf(action.conversationId, action.channelId) ==
-          HistoryScope.closed;
-      if (closed && !action.live) unclaimed.add(action);
-      return closed;
-    });
-    if (_session?.accountId case final accountId?) {
-      keepUnclaimedActions(namespace, unclaimed, accountId);
-    }
     _history = next;
     _historyNamespace = namespace;
     for (final effect in effects.whereType<ProfileKeyEffect>()) {
       _storeProfileKey(effect);
     }
-    _applyC7Settings(c7Settings);
+    // They say whether pages are left after this one.
+    _writeSettings(c7Settings);
+    final waiting = next.forgetClosed();
+    if (_session?.accountId case final accountId?) {
+      keepUnclaimedActions(namespace, waiting, accountId);
+    }
   }
 
   /// Applies [effects] as a live message does.
@@ -1429,22 +1409,15 @@ class MemoryLocalStore implements LocalStore {
   /// What is remembered between two pages of earlier posts.
   @visibleForTesting
   List<HistoryAction> historyActionsForTesting() =>
-      _history.actions.values.toList(growable: false);
+      _history.actions.toList(growable: false);
 
-  static HistoryScope _scopeIn(
-    Map<String, String?> settings,
-    String conversationId,
-    String? channelId,
-  ) =>
+  HistoryScope _historyScope(String conversationId, String? channelId) =>
       historyScopeOf(
         conversationId,
         channelId,
-        moves: settings[c7MovesSetting],
-        import: settings[c7ImportSetting(conversationId)],
+        moves: _settings[c7MovesSetting],
+        import: _settings[c7ImportSetting(conversationId)],
       );
-
-  HistoryScope _historyScope(String conversationId, String? channelId) =>
-      _scopeIn(_settings, conversationId, channelId);
 
   @override
   Future<int> moveChannelRows({
@@ -1453,6 +1426,12 @@ class MemoryLocalStore implements LocalStore {
     required String toConversationId,
     required String? toChannelId,
   }) async {
+    // Its older pages come with the move now, all from the first.
+    _history.actions.removeWhere(
+      (a) =>
+          a.conversationId == fromConversationId &&
+          a.channelId == fromChannelId,
+    );
     var moved = 0;
     for (final row in _history._messages.values.toList()) {
       if (row.conversationId != fromConversationId ||
@@ -2466,6 +2445,11 @@ class MemoryLocalStore implements LocalStore {
       _applyApprovalLeaves(change);
 
   void _applyC7Settings(Map<String, String?> settings) {
+    _writeSettings(settings);
+    if (settings.keys.any(saysHistoryScope)) _history.forgetClosed();
+  }
+
+  void _writeSettings(Map<String, String?> settings) {
     for (final entry in settings.entries) {
       final value = entry.value;
       if (value == null) {
@@ -3406,7 +3390,11 @@ class MemoryLocalStore implements LocalStore {
         messagesByConversation: kept,
       );
     }
-    touched.addAll(_history.purgeExpired(at.millisecondsSinceEpoch));
+    final nowMs = at.millisecondsSinceEpoch;
+    touched.addAll(_history.purgeExpired(nowMs));
+    _historyNamespace.deferred.removeWhere(
+      (_, e) => (e.expiresAt ?? nowMs + 1) <= nowMs,
+    );
     return touched;
   }
 
@@ -3420,7 +3408,9 @@ class MemoryLocalStore implements LocalStore {
         if (at != null && (next == null || at.isBefore(next))) next = at;
       }
     }
-    final fromHistory = _history.nextExpiry();
+    final fromHistory = _history.nextExpiry([
+      for (final e in _historyNamespace.deferred.values) e.expiresAt,
+    ]);
     if (fromHistory != null && (next == null || fromHistory.isBefore(next))) {
       next = fromHistory;
     }
@@ -3614,8 +3604,8 @@ class _MemoryMessageHistory {
 
   final HistoryScope Function(String conversationId, String? channelId) scopeOf;
 
-  /// The actions of earlier posts while pages are left, by identity.
-  final Map<String, HistoryAction> actions = {};
+  /// The actions of earlier posts while pages are left.
+  final List<HistoryAction> actions = [];
   final Map<String, LocalPin> pins = {};
   final Map<String, LocalPendingPin> pendingPins = {};
   final Map<String, int> starred = {};
@@ -3678,7 +3668,7 @@ class _MemoryMessageHistory {
     bool history = false,
   }) {
     for (final effect in effects) {
-      if (!history) _rememberLiveAction(effect);
+      if (!history) _rememberLiveAction(effect, namespace);
       // U16: a change to a message whose hide can be undone makes it final,
       // as in the encrypted database.
       if (hideKept.isNotEmpty) {
@@ -3743,7 +3733,7 @@ class _MemoryMessageHistory {
             formatJson: Value(effect.formatJson),
             senderRemoved:
                 effect.senderRemoved ? const Value(true) : const Value.absent(),
-            c7Former: formerMarkAfterEdit(target, effect),
+            c7Former: formerMarkAfterEdit(target, effect.c7Former),
           );
           markLiveHistoryEffect(namespace, effect, effect.targetKey);
         case DeleteMessageEffect():
@@ -3830,6 +3820,7 @@ class _MemoryMessageHistory {
             poll.body,
             effect.voterAccountId,
             effect.choices,
+            beforeClose: effect.beforeClose,
           );
           if (updated == null) continue;
           _messages[effect.targetKey] = poll.copyWith(body: Value(updated));
@@ -3904,22 +3895,70 @@ class _MemoryMessageHistory {
   }
 
   /// As the encrypted database's: a page of earlier posts must not undo it.
-  void _rememberLiveAction(MessageEffect effect) {
-    if (effect is InsertMessageEffect || effect is DeleteMessageEffect) return;
-    final action = HistoryAction.of(
-      effect,
-      order: actions.values.fold(0, (high, a) => max(high, a.order)) + 1,
-      live: true,
-    );
+  void _rememberLiveAction(MessageEffect effect, HistoryNamespace namespace) {
+    final action = HistoryAction.of(effect, order: 0);
     if (action == null) return;
     final scope = scopeOf(action.conversationId, action.channelId);
-    final held = _messages.containsKey(action.targetKey);
     if (scope == HistoryScope.closed ||
-        (held && scope == HistoryScope.paging)) {
+        (scope == HistoryScope.paging &&
+            _messages.containsKey(action.targetKey))) {
       return;
     }
-    actions[action.identity] =
-        held || effect is EditMessageEffect ? action.applied() : action;
+    plan([effect], namespace, live: true);
+  }
+
+  /// Plans [effects], remembers what the plan says and returns what it
+  /// applies.
+  List<MessageEffect> plan(
+    List<MessageEffect> effects,
+    HistoryNamespace namespace, {
+    String? movedFrom,
+    bool live = false,
+  }) {
+    final keys = historyPlanKeys(effects);
+    final used = <String, (int, int)>{};
+    var low = 0, high = 0;
+    for (final action in actions) {
+      final (rows, size) = used[action.actor] ?? (0, 0);
+      used[action.actor] =
+          (rows + 1, size + (action.encodeEffect()?.length ?? 0));
+      low = min(low, action.order);
+      high = max(high, action.order);
+    }
+    final plan = planHistoryPage(
+      effects,
+      known: actions.where((a) => keys.contains(a.targetKey)),
+      senders: <String, String>{
+        for (final key in keys)
+          if (_messages[key] case final message?) key: message.senderAccountId,
+      },
+      deleted: <(String, String)>{
+        for (final e in namespace.deferred.values)
+          if (e.deleted) (e.targetKey, e.actorAccountId),
+      },
+      places: (low: low, high: high),
+      room: HistoryRoom(used),
+      movedFrom: movedFrom,
+      live: live,
+    );
+    final replaced = <int>{...plan.forget, for (final a in plan.put) a.order};
+    actions
+      ..removeWhere((a) => replaced.contains(a.order))
+      ..addAll(plan.put);
+    return plan.apply;
+  }
+
+  /// As the encrypted database's: nothing is remembered of a channel with no
+  /// page left to come. Returns what still waited for its post.
+  List<HistoryAction> forgetClosed() {
+    final waiting = <HistoryAction>[];
+    actions.removeWhere((a) {
+      final closed =
+          scopeOf(a.conversationId, a.channelId) == HistoryScope.closed;
+      if (closed && a.effect != null) waiting.add(a);
+      return closed;
+    });
+    return waiting;
   }
 
   /// Keeps the newest [pinLimitPerChat] pins of one chat or channel.
@@ -3989,6 +4028,11 @@ class _MemoryMessageHistory {
     pendingPins.removeWhere((_, p) => removed.contains(p.targetKey));
     starred.removeWhere((key, _) => removed.contains(key));
     hideKept.removeWhere((key, _) => removed.contains(key));
+    for (final (i, action) in actions.indexed) {
+      if ((action.expiresAt ?? nowMs + 1) <= nowMs) {
+        actions[i] = action.applied();
+      }
+    }
     return touched;
   }
 
@@ -4028,10 +4072,14 @@ class _MemoryMessageHistory {
     ];
   }
 
-  DateTime? nextExpiry() {
+  /// The next expiry of a message, a waiting edit or one of [others].
+  DateTime? nextExpiry(Iterable<int?> others) {
     int? next;
-    for (final item in _messages.values) {
-      final at = item.expiresAt;
+    for (final at in [
+      for (final item in _messages.values) item.expiresAt,
+      for (final action in actions) action.expiresAt,
+      ...others,
+    ]) {
       if (at != null && (next == null || at < next)) next = at;
     }
     return next == null
@@ -4195,8 +4243,13 @@ class SecureLocalStore implements LocalStore {
   Future<void> importC7History(
     List<MessageEffect> effects, {
     Map<String, String?> c7Settings = const <String, String?>{},
+    String? movedFrom,
   }) async =>
-      (await _database()).importC7History(effects, c7Settings: c7Settings);
+      (await _database()).importC7History(
+        effects,
+        c7Settings: c7Settings,
+        movedFrom: movedFrom,
+      );
 
   @override
   Future<int> moveChannelRows({

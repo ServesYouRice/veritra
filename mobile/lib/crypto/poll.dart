@@ -144,10 +144,15 @@ PollView? parsePollBody(String? json) {
 /// effect at all: the body is not a poll, an index is out of range or repeated,
 /// or a single-choice poll got more than one index. An empty list retracts the
 /// voter's vote. The last valid vote replaces the earlier one. A closed poll
-/// takes no vote.
-String? applyPollVote(String? pollBody, String voter, List<int> choices) {
+/// takes no vote, but one known to be cast [beforeClose].
+String? applyPollVote(
+  String? pollBody,
+  String voter,
+  List<int> choices, {
+  bool beforeClose = false,
+}) {
   final poll = parsePollBody(pollBody);
-  if (poll == null || poll.closed) return null;
+  if (poll == null || (poll.closed && !beforeClose)) return null;
   if (choices.length > maxPollOptions ||
       choices.toSet().length != choices.length ||
       choices.any((index) => index < 0 || index >= poll.options.length) ||
@@ -162,7 +167,7 @@ String? applyPollVote(String? pollBody, String voter, List<int> choices) {
   } else {
     votes[voter] = List<int>.from(choices)..sort();
   }
-  return _encodePoll(poll, votes, false);
+  return _encodePoll(poll, votes, poll.closed);
 }
 
 /// The poll body after the author closes it, or null when the body is not a

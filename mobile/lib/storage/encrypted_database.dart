@@ -284,6 +284,7 @@ final class EditMessageEffect extends MessageEffect {
     this.channelId,
     this.senderRemoved = false,
     this.c7Former,
+    this.expiresAt,
   });
 
   final String targetKey;
@@ -303,6 +304,10 @@ final class EditMessageEffect extends MessageEffect {
   /// group, as [InsertMessageEffect.c7Former]; the text it leaves is marked.
   final int? c7Former;
 
+  /// When the edit itself expires (a disappearing chat): its text is not kept
+  /// waiting for its post any longer. The post has an expiry of its own.
+  final int? expiresAt;
+
   /// This edit, marked as a former member's.
   EditMessageEffect markedC7Former({required bool named}) => EditMessageEffect(
         targetKey: targetKey,
@@ -314,6 +319,7 @@ final class EditMessageEffect extends MessageEffect {
         channelId: channelId,
         senderRemoved: senderRemoved,
         c7Former: named ? C7FormerMark.named : C7FormerMark.unnamed,
+        expiresAt: expiresAt,
       );
 
   /// This edit, marked as sent from a removed device.
@@ -327,6 +333,7 @@ final class EditMessageEffect extends MessageEffect {
         channelId: channelId,
         senderRemoved: true,
         c7Former: c7Former,
+        expiresAt: expiresAt,
       );
 }
 
@@ -424,6 +431,7 @@ final class PollVoteEffect extends MessageEffect {
     required this.conversationId,
     this.channelId,
     this.at = 0,
+    this.beforeClose = false,
   });
 
   final String targetKey;
@@ -435,6 +443,20 @@ final class PollVoteEffect extends MessageEffect {
   /// When it was cast; only a page of earlier posts looks at it
   /// (`history_actions.dart`).
   final int at;
+
+  /// A page of earlier posts brought it after the close it came before: a
+  /// closed poll takes it too.
+  final bool beforeClose;
+
+  PollVoteEffect castBeforeClose() => PollVoteEffect(
+        targetKey: targetKey,
+        voterAccountId: voterAccountId,
+        choices: choices,
+        conversationId: conversationId,
+        channelId: channelId,
+        at: at,
+        beforeClose: true,
+      );
 }
 
 /// Closes the poll [targetKey], only if [closerAccountId] sent it. Votes that
@@ -890,18 +912,39 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
   Future<void> _createHistoryActions() async {
     await customStatement(
       'CREATE TABLE IF NOT EXISTS local_history_actions '
-      '(identity TEXT PRIMARY KEY NOT NULL, conversation_id TEXT NOT NULL, '
+      '(place INTEGER PRIMARY KEY NOT NULL, conversation_id TEXT NOT NULL, '
       'channel_id TEXT, target_key TEXT NOT NULL, kind TEXT NOT NULL, '
-      'actor TEXT NOT NULL, at INTEGER NOT NULL, place INTEGER NOT NULL, '
-      'live INTEGER NOT NULL CHECK (live IN (0, 1)), payload_json TEXT)',
+      'actor TEXT NOT NULL, at INTEGER NOT NULL, stream TEXT, '
+      'expires_at INTEGER, payload_json TEXT)',
     );
     await customStatement(
       'CREATE INDEX IF NOT EXISTS local_history_actions_target '
       'ON local_history_actions(target_key)',
     );
     await customStatement(
-      'CREATE INDEX IF NOT EXISTS local_history_actions_place '
-      'ON local_history_actions(place)',
+      'CREATE INDEX IF NOT EXISTS local_history_actions_expires_at '
+      'ON local_history_actions(expires_at) WHERE expires_at IS NOT NULL',
+    );
+  }
+
+  /// When the text of a waiting edit must go (schema 46). Null for a delete,
+  /// which holds none, and for an entry from before this column.
+  Future<void> _addDeferredExpiryColumn() async {
+    final columns = await customSelect(
+      "SELECT name FROM pragma_table_info('local_history_deferred_effects')",
+    ).get();
+    if (!columns.any((row) => row.read<String>('name') == 'expires_at')) {
+      // A failure here is an upgrade error, never a rejected key.
+      _upgradeStarted = true;
+      await customStatement(
+        'ALTER TABLE local_history_deferred_effects '
+        'ADD COLUMN expires_at INTEGER',
+      );
+    }
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS local_history_deferred_expires_at '
+      'ON local_history_deferred_effects(expires_at) '
+      'WHERE expires_at IS NOT NULL',
     );
   }
 
@@ -916,27 +959,134 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
         actor: row.read<String>('actor'),
         at: row.read<int>('at'),
         order: row.read<int>('place'),
-        live: row.read<int>('live') == 1,
+        stream: row.readNullable<String>('stream'),
         payload: row.readNullable<String>('payload_json'),
       );
 
-  Future<void> _putHistoryAction(HistoryAction action) => customStatement(
-        'INSERT OR REPLACE INTO local_history_actions (identity, '
-        'conversation_id, channel_id, target_key, kind, actor, at, place, '
-        'live, payload_json) VALUES (?,?,?,?,?,?,?,?,?,?)',
+  /// Plans [effects] ([planHistoryPage]), stores what it remembers and
+  /// returns what it applies.
+  Future<List<MessageEffect>> _planHistory(
+    List<MessageEffect> effects, {
+    String? movedFrom,
+    bool live = false,
+  }) async {
+    final known = <HistoryAction>[];
+    final senders = <String, String>{};
+    final deleted = <(String, String)>{};
+    final keys = historyPlanKeys(effects).toList(growable: false);
+    for (final some in _chunks(keys)) {
+      final marks = List<String>.filled(some.length, '?').join(',');
+      Future<List<QueryRow>> read(String query) => customSelect(
+            '$query IN ($marks)',
+            variables: some.map(Variable.withString).toList(),
+          ).get();
+      for (final row in await read(
+        'SELECT * FROM local_history_actions WHERE target_key',
+      )) {
+        known.add(_historyActionOf(row));
+      }
+      for (final row in await read(
+        'SELECT "key", sender_account_id FROM local_messages WHERE "key"',
+      )) {
+        senders[row.read<String>('key')] = row.read<String>(
+          'sender_account_id',
+        );
+      }
+      for (final row in await read(
+        'SELECT payload_json FROM local_history_deferred_effects '
+        'WHERE target_key',
+      )) {
+        final effect = DeferredHistoryEffect.fromJson(
+          jsonDecode(row.read<String>('payload_json')),
+        );
+        if (effect.deleted) {
+          deleted.add((effect.targetKey, effect.actorAccountId));
+        }
+      }
+    }
+    final places = await customSelect(
+      'SELECT MIN(place) AS low, MAX(place) AS high FROM local_history_actions',
+    ).getSingle();
+    final used = await customSelect(
+      'SELECT actor, COUNT(*) AS n, TOTAL(LENGTH(payload_json)) AS size '
+      'FROM local_history_actions GROUP BY actor',
+    ).get();
+    final plan = planHistoryPage(
+      effects,
+      known: known,
+      senders: senders,
+      deleted: deleted,
+      places: (
+        low: places.readNullable<int>('low') ?? 0,
+        high: places.readNullable<int>('high') ?? 0,
+      ),
+      room: HistoryRoom({
+        for (final row in used)
+          row.read<String>('actor'): (
+            row.read<int>('n'),
+            row.read<double>('size').round(),
+          ),
+      }),
+      movedFrom: movedFrom,
+      live: live,
+    );
+    for (final place in plan.forget) {
+      await customStatement(
+        'DELETE FROM local_history_actions WHERE place = ?',
+        <Object?>[place],
+      );
+    }
+    for (final action in plan.put) {
+      await customStatement(
+        'INSERT OR REPLACE INTO local_history_actions (place, '
+        'conversation_id, channel_id, target_key, kind, actor, at, stream, '
+        'expires_at, payload_json) VALUES (?,?,?,?,?,?,?,?,?,?)',
         <Object?>[
-          action.identity,
+          action.order,
           action.conversationId,
           action.channelId,
           action.targetKey,
           action.kind,
           action.actor,
           action.at,
-          action.order,
-          action.live ? 1 : 0,
+          action.stream,
+          action.expiresAt,
           action.encodeEffect(),
         ],
       );
+    }
+    return plan.apply;
+  }
+
+  /// Forgets the actions of every channel that has no page left to come:
+  /// its last one was read, or the group was left. Returns those that still
+  /// waited for their post.
+  Future<List<HistoryAction>> _forgetClosedHistory() async {
+    final scopeOf = _historyScopes();
+    final waiting = <HistoryAction>[];
+    for (final row in await customSelect(
+      'SELECT DISTINCT conversation_id, channel_id FROM local_history_actions',
+    ).get()) {
+      final conversationId = row.read<String>('conversation_id');
+      final channelId = row.readNullable<String>('channel_id');
+      if (await scopeOf(conversationId, channelId) != HistoryScope.closed) {
+        continue;
+      }
+      const scope = 'conversation_id = ? AND channel_id IS ?';
+      for (final left in await customSelect(
+        'SELECT * FROM local_history_actions WHERE $scope '
+        'AND payload_json IS NOT NULL',
+        variables: [Variable(conversationId), Variable(channelId)],
+      ).get()) {
+        waiting.add(_historyActionOf(left));
+      }
+      await customStatement(
+        'DELETE FROM local_history_actions WHERE $scope',
+        <Object?>[conversationId, channelId],
+      );
+    }
+    return waiting;
+  }
 
   Future<String?> _readSetting(String name) async {
     final row = await (select(localMetadata)
@@ -1039,8 +1189,14 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
     ]);
     for (final e in ns.deferred.entries) {
       await customStatement(
-        'INSERT INTO local_history_deferred_effects VALUES (?,?,?)',
-        [e.key, e.value.targetKey, jsonEncode(e.value.toJson())],
+        'INSERT INTO local_history_deferred_effects '
+        '(identity, target_key, payload_json, expires_at) VALUES (?,?,?,?)',
+        [
+          e.key,
+          e.value.targetKey,
+          jsonEncode(e.value.toJson()),
+          e.value.expiresAt,
+        ],
       );
     }
     for (final e in ns.quarantine.entries) {
@@ -1182,6 +1338,7 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
             // After the schema 19 trigger it replaces.
             await _createHideUndo();
             await _createHistoryActions();
+            await _addDeferredExpiryColumn();
             await _createSearchIndex();
             await into(
               localSyncStates,
@@ -1406,6 +1563,7 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
             // schema 7 got the columns with the table above.
             if (from < 46) {
               await _addReactionMarkColumns();
+              await _addDeferredExpiryColumn();
               await _createHistoryActions();
             }
             // Drift writes the version again after this returns, outside the
@@ -2740,10 +2898,16 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
   }
 
   /// C7 group state rows (`setting:<name>`), written or deleted inside the
-  /// caller's MLS transaction.
+  /// caller's transaction. A group that is left takes what was remembered of
+  /// its earlier posts with it.
   Future<void> _writeC7SettingsInTransaction(
     Map<String, String?> settings,
   ) async {
+    await _writeSettings(settings);
+    if (settings.keys.any(saysHistoryScope)) await _forgetClosedHistory();
+  }
+
+  Future<void> _writeSettings(Map<String, String?> settings) async {
     for (final entry in settings.entries) {
       final name = 'setting:${entry.key}';
       final value = entry.value;
@@ -3123,84 +3287,22 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
   Future<void> importC7History(
     List<MessageEffect> effects, {
     Map<String, String?> c7Settings = const <String, String?>{},
+    String? movedFrom,
   }) =>
       transaction(() async {
-        // First: they say whether pages are left after this one.
-        await _writeC7SettingsInTransaction(c7Settings);
-        final scopeOf = _historyScopes();
-        final keys = historyPlanKeys(effects).toList(growable: false);
-        final known = <HistoryAction>[];
-        final present = <String>{};
-        for (var i = 0; i < keys.length; i += 500) {
-          final some = keys.sublist(i, min(i + 500, keys.length));
-          final marks = List<String>.filled(some.length, '?').join(',');
-          final variables = some.map(Variable.withString).toList();
-          for (final row in await customSelect(
-            'SELECT * FROM local_history_actions WHERE target_key IN ($marks)',
-            variables: variables,
-          ).get()) {
-            known.add(_historyActionOf(row));
-          }
-          for (final row in await customSelect(
-            'SELECT "key" FROM local_messages WHERE "key" IN ($marks)',
-            variables: variables,
-          ).get()) {
-            present.add(row.read<String>('key'));
-          }
-        }
-        final first = await customSelect(
-          'SELECT MIN(place) AS place FROM local_history_actions',
-        ).getSingle();
-        final plan = planHistoryPage(
-          effects,
-          known: known,
-          present: present,
-          firstOrder: (first.readNullable<int>('place') ?? 0) - effects.length,
-        );
-        await _applyMessageEffects(plan.apply, history: true);
-        final unclaimed = <HistoryAction>[];
-        for (final action in plan.actions) {
-          if (await scopeOf(action.conversationId, action.channelId) !=
-              HistoryScope.closed) {
-            await _putHistoryAction(action);
-          } else {
-            unclaimed.add(action);
-          }
-        }
-        // A channel whose last page this was: nothing is remembered longer.
-        for (final row in await customSelect(
-          'SELECT DISTINCT conversation_id, channel_id '
-          'FROM local_history_actions',
-        ).get()) {
-          final conversationId = row.read<String>('conversation_id');
-          final channelId = row.readNullable<String>('channel_id');
-          if (await scopeOf(conversationId, channelId) != HistoryScope.closed) {
-            continue;
-          }
-          const scope = 'conversation_id = ? AND channel_id IS ?';
-          for (final left in await customSelect(
-            'SELECT * FROM local_history_actions WHERE $scope '
-            'AND payload_json IS NOT NULL AND live = 0 '
-            "AND kind IN ('edit', 'delete')",
-            variables: [Variable(conversationId), Variable(channelId)],
-          ).get()) {
-            unclaimed.add(_historyActionOf(left));
-          }
-          await customStatement(
-            'DELETE FROM local_history_actions WHERE $scope',
-            <Object?>[conversationId, channelId],
-          );
-        }
+        final apply = await _planHistory(effects, movedFrom: movedFrom);
+        await _applyMessageEffects(apply, history: true);
+        // They say whether pages are left after this one.
+        await _writeSettings(c7Settings);
+        final waiting = await _forgetClosedHistory();
+        if (!waiting.any((a) => a.mayOutliveImport)) return;
         final sessionJson = await readSessionJson();
         final accountId = sessionJson == null
             ? null
             : (jsonDecode(sessionJson) as Map)['account_id'] as String?;
-        if (accountId == null ||
-            !unclaimed.any((a) => a.effect != null && a.mayOutliveImport)) {
-          return;
-        }
+        if (accountId == null) return;
         final namespace = await readHistoryNamespace();
-        keepUnclaimedActions(namespace, unclaimed, accountId);
+        keepUnclaimedActions(namespace, waiting, accountId);
         await writeHistoryNamespace(namespace);
       });
 
@@ -3220,20 +3322,28 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
     required String toConversationId,
     required String? toChannelId,
   }) =>
-      (update(localMessages)
-            ..where(
-              (t) =>
-                  t.conversationId.equals(fromConversationId) &
-                  (fromChannelId == null
-                      ? t.channelId.isNull()
-                      : t.channelId.equals(fromChannelId)),
-            ))
-          .write(
-        LocalMessagesCompanion(
-          conversationId: Value(toConversationId),
-          channelId: Value(toChannelId),
-        ),
-      );
+      transaction(() async {
+        // Its older pages come with the move now, all from the first.
+        await customStatement(
+          'DELETE FROM local_history_actions '
+          'WHERE conversation_id = ? AND channel_id IS ?',
+          <Object?>[fromConversationId, fromChannelId],
+        );
+        return (update(localMessages)
+              ..where(
+                (t) =>
+                    t.conversationId.equals(fromConversationId) &
+                    (fromChannelId == null
+                        ? t.channelId.isNull()
+                        : t.channelId.equals(fromChannelId)),
+              ))
+            .write(
+          LocalMessagesCompanion(
+            conversationId: Value(toConversationId),
+            channelId: Value(toChannelId),
+          ),
+        );
+      });
 
   /// Applies [effects] in order. [history]: they are a planned page of
   /// earlier posts ([importC7History]), which never undoes what is newer.
@@ -3352,7 +3462,7 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
               senderRemoved: effect.senderRemoved
                   ? const Value(true)
                   : const Value.absent(),
-              c7Former: formerMarkAfterEdit(target, effect),
+              c7Former: formerMarkAfterEdit(target, effect.c7Former),
             ),
           );
           if (changed > 0 && target.state == LocalMessageState.restored)
@@ -3488,6 +3598,7 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
             poll.body,
             effect.voterAccountId,
             effect.choices,
+            beforeClose: effect.beforeClose,
           );
           if (updated == null) continue;
           await (update(localMessages)
@@ -3589,24 +3700,15 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
     MessageEffect effect,
     Future<HistoryScope> Function(String, String?) scopeOf,
   ) async {
-    if (effect is InsertMessageEffect || effect is DeleteMessageEffect) return;
-    final action = HistoryAction.of(effect, order: 0, live: true);
+    final action = HistoryAction.of(effect, order: 0);
     if (action == null) return;
     final scope = await scopeOf(action.conversationId, action.channelId);
-    if (scope == HistoryScope.closed) return;
-    final held = await readMessage(action.targetKey) != null;
-    if (held && scope == HistoryScope.paging) return;
-    final last = await customSelect(
-      'SELECT MAX(place) AS place FROM local_history_actions',
-    ).getSingle();
-    final placed = HistoryAction.of(
-      effect,
-      order: max(0, (last.readNullable<int>('place') ?? 0) + 1),
-      live: true,
-    )!;
-    await _putHistoryAction(
-      held || effect is EditMessageEffect ? placed.applied() : placed,
-    );
+    if (scope == HistoryScope.closed ||
+        (scope == HistoryScope.paging &&
+            await readMessage(action.targetKey) != null)) {
+      return;
+    }
+    await _planHistory([effect], live: true);
   }
 
   /// Keeps the newest [pinLimitPerChat] pins of one chat or channel.
@@ -3703,13 +3805,22 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
       });
 
   /// Deletes every message, reaction and cached envelope whose expiry has
-  /// passed, in one transaction (W2). Returns the conversations that lost a
-  /// row.
-  Future<Set<String>> purgeExpired({DateTime? now}) => transaction(
-        () => _purgeExpiredInTransaction(
-          (now ?? DateTime.now()).toUtc().millisecondsSinceEpoch,
-        ),
-      );
+  /// passed, in one transaction (W2), and the text of waiting edits whose own
+  /// has. Returns the conversations that lost a row.
+  Future<Set<String>> purgeExpired({DateTime? now}) => transaction(() async {
+        final nowMs = (now ?? DateTime.now()).toUtc().millisecondsSinceEpoch;
+        // That there was an edit stays known: an older one must not win.
+        await customStatement(
+          'UPDATE local_history_actions SET payload_json = NULL, '
+          'expires_at = NULL WHERE expires_at <= ?',
+          <Object?>[nowMs],
+        );
+        await customStatement(
+          'DELETE FROM local_history_deferred_effects WHERE expires_at <= ?',
+          <Object?>[nowMs],
+        );
+        return _purgeExpiredInTransaction(nowMs);
+      });
 
   /// The earliest expiry still stored (epoch milliseconds), if any.
   Future<int?> nextExpiry() async {
@@ -3723,9 +3834,17 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
           ..addColumns([messageExpiry]))
         .map((row) => row.read(messageExpiry))
         .getSingle();
-    if (fromEnvelopes == null) return fromMessages;
-    if (fromMessages == null) return fromEnvelopes;
-    return fromEnvelopes < fromMessages ? fromEnvelopes : fromMessages;
+    // The text of edits whose post is still to come.
+    final waiting = await customSelect(
+      'SELECT MIN(expires_at) AS first FROM local_history_actions '
+      'WHERE expires_at IS NOT NULL UNION ALL '
+      'SELECT MIN(expires_at) FROM local_history_deferred_effects '
+      'WHERE expires_at IS NOT NULL',
+    ).map((row) => row.readNullable<int>('first')).get();
+    final all = <int>[
+      ...[fromEnvelopes, fromMessages, ...waiting].nonNulls,
+    ];
+    return all.isEmpty ? null : all.reduce(min);
   }
 
   /// Deletes what has expired. Decrypted rows go only by their own expiry,

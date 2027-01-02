@@ -1482,7 +1482,8 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     asked whether anything of the group was left in its outbox; it now asks
     for the notice alone.
   - **Actions of a later page** of earlier posts are no longer lost or
-    undone by an older one: see the same entry.
+    undone by an older one, and a full journal of waiting edits and deletes
+    no longer stops receiving: see the same entry.
   - **Reactions carry the removed-device mark**
     (`local_message_reactions.sender_removed`), judged at entry as a
     message's is. See the L1 removed-sender entry.
@@ -2107,26 +2108,49 @@ Stage 1. Every later change is listed here for the G25 reviewer.
   - **Actions of a later page (2027-01-01; local schema 46).** Pages come
     newest first, so an action is read before its post and before what it
     replaced. While a channel has pages left (a move with a wrap not yet
-    imported, or a "Load earlier posts" cursor), the edits, deletes,
-    reactions, votes, poll closes and pins read are remembered in
-    `local_history_actions`, in the transaction of their page, so a restart
-    keeps them (`mobile/lib/storage/history_actions.dart`). One on the same
-    subject that is as new or newer wins: an older page changes nothing, nor
-    does a page read again. What was waiting applies when its post comes,
-    after the actions of that page; votes are all kept until then, so one
-    cast after the close does not hide the one before it. Live actions are
-    remembered too and win over every page. An applied action keeps no
-    content, only that it was there. An edit or a reaction also never
-    replaces a row with a later time, remembered or not. The rows go with
-    the last page. They are bounded by the pages themselves and take nothing
-    from the deferred-effects journal, which live messages share; at the end
-    the edits and deletes whose post never came move there (a copy of the
-    post may come from another own device), deletes first, to at most half of
-    its 4,096 entries and 4 MiB, and the rest is dropped without an error.
-    Residuals: a live reaction, vote or pin is not remembered before the
-    first page of a newcomer's import, and a withdrawal made after a move
-    but before its record arrives is not either, so an old one may show
-    until the next change.
+    imported, or a "Load earlier posts" cursor), the winning edit, delete,
+    reaction, close and pin of each account on each post is remembered in
+    `local_history_actions`, in the transaction of its page, so a restart
+    keeps it (`mobile/lib/storage/history_actions.dart`).
+    - *Which wins.* Of one stream the remembered one, whatever the times
+      say, because the server's clock may step back: an older page changes
+      nothing, nor does a page read again. Inside a page the later in the
+      stream wins. Between two streams (the old conversation's and the
+      channel's own) the times decide, and a live action wins over every
+      page. A row with nothing remembered is guarded by its own time. Of the
+      votes each account's last one before the close is kept, by their
+      times, and reaches a poll that a newer page already closed; while the
+      poll's author is not known, one is kept for each stretch between two
+      closes. Each reach of a moderator's delete is kept, so one without
+      effect does not hide an older one that has it.
+    - *What is kept.* What waits applies when its post comes. An applied
+      action keeps no content, only that it was there. The text of an edit
+      goes when the same account's delete is read or comes live, and when the
+      expiry its author signed has passed (`expires_at`; also in the
+      deferred-effects journal, a new column there). Leaving or being removed
+      from a group drops its rows in the same transaction, with the moves
+      into it still to import; the rows of a channel that moves on go too,
+      since the move reads its pages from the first.
+    - *Bounds.* 50,000 rows and 32 Mi characters, a quarter of each for one
+      account. What does not fit is not remembered; deletes from a page
+      always are.
+    - *After the last page* the rows go. The edits and deletes whose post
+      never came move to the deferred-effects journal, which live messages
+      share (a copy of the post may come from another own device), deletes
+      first, to at most half of its 4,096 entries and 4 MiB; the rest is
+      dropped without an error. An edit keeps its removed-device and
+      former-member marks there; entries without these fields still read.
+    - *Residuals.* A live reaction, vote or pin is not remembered before the
+      first page of a newcomer's import, and a withdrawal made after a move
+      but before its record arrives is not either, so an old one may show
+      until the next change. Two votes of one account are ordered by the
+      server's times, also inside a page. The text of an edit whose post a
+      moderator deleted waits until the post comes or the edit expires.
+  - **A full journal no longer stops receiving (2027-01-02).** The
+    deferred-effects journal refused a live edit or delete past its limits,
+    and with it the message that carried it. It now takes each one and makes
+    room at the account that holds the most: its oldest edit first, and its
+    oldest delete only when it has no edit left.
   - **Review fixes (2026-11-12; no migration, ABI or local schema
     change).** Server:
     - The move POST is idempotent for its request. It takes an optional
