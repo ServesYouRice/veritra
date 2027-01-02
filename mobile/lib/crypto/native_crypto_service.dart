@@ -7742,6 +7742,7 @@ List<MessageEffect> messageEffectsFor(
           choices: (body['choices'] as List).cast<int>(),
           conversationId: conversationId,
           channelId: payload.channelId,
+          at: createdAt,
         ),
       ],
     AppPayloadType.pollClose => <MessageEffect>[
@@ -7751,6 +7752,7 @@ List<MessageEffect> messageEffectsFor(
           closerAccountId: senderAccountId,
           conversationId: conversationId,
           channelId: payload.channelId,
+          at: createdAt,
         ),
       ],
     AppPayloadType.callSignal => throw const FormatException(
@@ -9644,27 +9646,14 @@ extension _C7Engine on NativeCryptoService {
     if (home.mode != c7ModeFull) {
       // Review M-B: done; nothing of the move's period is kept to open.
       final moves = await _c7LoadMoves();
-      await localStore.saveSetting(
-        c7MovesSetting,
-        C7Move.encodeAll(<C7Move>[
-          for (final m in moves) m.same(move) ? m.copyWith(imported: true) : m,
-        ]),
-      );
-      return 0;
-    }
-    // An edit or a delete whose post is in an older page waits in the
-    // deferred-effects journal, which live messages share and which refuses
-    // what goes past its limit. An import that has filled half of it stops
-    // for good: fewer old posts, never a deleted one shown again or a live
-    // effect refused.
-    final waiting = (await localStore.loadHistoryNamespace()).deferred.length;
-    if (waiting > c7MovedDeferredLimit) {
-      await localStore.saveSetting(
-        c7MovesSetting,
-        C7Move.encodeAll(<C7Move>[
-          for (final m in await _c7LoadMoves())
-            m.same(move) ? m.copyWith(imported: true) : m,
-        ]),
+      await localStore.importC7History(
+        const <MessageEffect>[],
+        c7Settings: <String, String?>{
+          c7MovesSetting: C7Move.encodeAll(<C7Move>[
+            for (final m in moves)
+              m.same(move) ? m.copyWith(imported: true) : m,
+          ]),
+        },
       );
       return 0;
     }
@@ -9926,27 +9915,17 @@ extension _C7Engine on NativeCryptoService {
       return;
     }
     final key = messageKey(row.senderDeviceId, row.actionId);
-    if (!isPost) {
-      actions.add(<MessageEffect>[
-        for (final effect in effects)
-          if (effect is! ProfileKeyEffect) effect,
-      ]);
-      return;
-    }
-    // The post's own row only: no profile key rides in from history.
-    for (final effect in effects) {
-      if (effect is! InsertMessageEffect || effect.key != key) continue;
-      var insert = effect.withC7Gen(c7GenTag(opened.gen.key!));
-      // A former member's post is marked on its row (schema 42), so the
-      // mark travels with it into K1 backups and K2 bundles. The server
-      // named its account; the name is shown only when this device's signed
-      // device list of that account lists, or once listed, the device with
-      // the key that verified it (owner answer "Hide unproven names",
-      // review M2).
-      if (listed != null) {
+    // What a former member's device sent is marked on its row (schema 42;
+    // a reaction's own, schema 46), so the mark travels with it into K1
+    // backups and K2 bundles. The server named its account; the name is
+    // shown only when this device's signed device list of that account
+    // lists, or once listed, the device with the key that verified it (owner
+    // answer "Hide unproven names", review M2).
+    final bool? named = listed == null
+        ? null
         // Judged before the serialized section (review L-10); a device it
         // missed reads only the stored pin here.
-        final named = proven[row.senderDeviceId] ??=
+        : proven[row.senderDeviceId] ??=
             proofs[_c7ProofKey(account, row.senderDeviceId, opened.signer)] ??
                 await _c7FormerProven(
                   account,
@@ -9954,8 +9933,25 @@ extension _C7Engine on NativeCryptoService {
                   opened.signer,
                   network: false,
                 );
-        insert = insert.markedC7Former(named: named);
-      }
+    if (!isPost) {
+      actions.add(<MessageEffect?>[
+        for (final effect in effects)
+          switch (effect) {
+            ProfileKeyEffect() => null,
+            EditMessageEffect() when named != null =>
+              effect.markedC7Former(named: named),
+            ReactionEffect() when named != null =>
+              effect.markedC7Former(named: named),
+            _ => effect,
+          },
+      ].nonNulls.toList());
+      return;
+    }
+    // The post's own row only: no profile key rides in from history.
+    for (final effect in effects) {
+      if (effect is! InsertMessageEffect || effect.key != key) continue;
+      var insert = effect.withC7Gen(c7GenTag(opened.gen.key!));
+      if (named != null) insert = insert.markedC7Former(named: named);
       if (payload.type == AppPayloadType.attachmentManifest) {
         // Owner answer Q2: never offered, so never stored.
         insert = insert.withBody(c7HiddenAttachmentBody);

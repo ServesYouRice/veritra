@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show Value;
@@ -5,6 +6,7 @@ import 'package:drift/drift.dart' show Value;
 import '../core/models.dart';
 import '../crypto/message_format.dart';
 import 'encrypted_database.dart';
+import 'history_actions.dart';
 
 const historyPayloadLimit = 64 * 1024 * 1024 - 8;
 const historyRecordLimit = 100000;
@@ -192,7 +194,7 @@ class HistoryImportContext {
 }
 
 class DeferredHistoryEffect {
-  const DeferredHistoryEffect({
+  DeferredHistoryEffect({
     required this.accountId,
     required this.conversationId,
     required this.channelId,
@@ -214,6 +216,9 @@ class DeferredHistoryEffect {
   /// own delete only. Never set on an edit.
   final Set<String>? protects;
   final int at, order;
+
+  /// Its size in the journal ([DeferredJournal.bytes]).
+  late final int encodedBytes = utf8.encode(jsonEncode(toJson())).length;
   String get key => jsonEncode([
         accountId,
         conversationId,
@@ -278,13 +283,95 @@ class DeferredHistoryEffect {
   }
 }
 
+/// The edits and deletes that wait for their post, by
+/// [DeferredHistoryEffect.key], with their size kept as they come and go.
+class DeferredJournal extends MapBase<String, DeferredHistoryEffect> {
+  DeferredJournal([Map<String, DeferredHistoryEffect>? entries]) {
+    if (entries != null) addAll(entries);
+  }
+
+  static const entryLimit = 4096;
+  static const byteLimit = 4 * 1024 * 1024;
+
+  final _entries = <String, DeferredHistoryEffect>{};
+
+  /// Counted when first asked for: most reads of the journal never do.
+  int? _bytes;
+
+  /// The encoded size of every entry.
+  int get bytes =>
+      _bytes ??= _entries.values.fold<int>(0, (sum, e) => sum + e.encodedBytes);
+
+  @override
+  Iterable<String> get keys => _entries.keys;
+
+  @override
+  int get length => _entries.length;
+
+  @override
+  DeferredHistoryEffect? operator [](Object? key) => _entries[key];
+
+  @override
+  void operator []=(String key, DeferredHistoryEffect value) {
+    final previous = _entries[key];
+    _entries[key] = value;
+    if (_bytes case final bytes?) {
+      _bytes = bytes + value.encodedBytes - (previous?.encodedBytes ?? 0);
+    }
+  }
+
+  @override
+  DeferredHistoryEffect? remove(Object? key) {
+    final previous = _entries.remove(key);
+    if (_bytes case final bytes? when previous != null) {
+      _bytes = bytes - previous.encodedBytes;
+    }
+    return previous;
+  }
+
+  @override
+  void clear() {
+    _entries.clear();
+    _bytes = null;
+  }
+}
+
+/// Keeps what a finished import read of posts that never came: the edits and
+/// deletes among [actions] wait in the journal, as live ones do, should a
+/// copy of the post come from another own device. Deletes first, and only
+/// up to half of the journal, which live messages need: what does not fit is
+/// left out, never an error, so no stream can stop an import or a live edit.
+void keepUnclaimedActions(
+  HistoryNamespace namespace,
+  Iterable<HistoryAction> actions,
+  String accountId,
+) {
+  final waiting = <HistoryAction>[
+    for (final action in actions)
+      if (action.effect != null && action.mayOutliveImport) action,
+  ]..sort((a, b) {
+      final delete = (a.kind == HistoryActionKind.delete ? 0 : 1)
+          .compareTo(b.kind == HistoryActionKind.delete ? 0 : 1);
+      // The newest first, so that is what a full journal keeps.
+      return delete != 0 ? delete : HistoryAction.compare(b, a);
+    });
+  for (final action in waiting) {
+    deferHistoryEffect(namespace, action.effect!, accountId, imported: true);
+  }
+}
+
 /// Only callers holding authenticated native effects may populate this journal.
 /// It is local materialized state, never an outgoing command or K2 payload.
+///
+/// [imported]: from a page of earlier posts ([keepUnclaimedActions]). It
+/// never replaces a newer entry and takes the journal to half of its limits
+/// at most. A live effect past the whole limit throws.
 void deferHistoryEffect(
   HistoryNamespace namespace,
   MessageEffect effect,
-  String? accountId,
-) {
+  String? accountId, {
+  bool imported = false,
+}) {
   if (accountId == null) return;
   String? conversation, channel, body, format;
   Set<String>? protects;
@@ -325,21 +412,25 @@ void deferHistoryEffect(
     formatJson: format,
     protects: protects == null ? null : Set<String>.of(protects),
   );
-  if (namespace.deferred[candidate.key]?.deleted == true) return;
-  final previous = namespace.deferred[candidate.key];
-  namespace.deferred[candidate.key] = candidate;
-  final size = namespace.deferred.values.fold<int>(
-    0,
-    (sum, e) => sum + utf8.encode(jsonEncode(e.toJson())).length,
-  );
-  if (namespace.deferred.length > 4096 || size > 4 * 1024 * 1024) {
-    if (previous == null) {
-      namespace.deferred.remove(candidate.key);
-    } else {
-      namespace.deferred[candidate.key] = previous;
-    }
+  final journal = namespace.deferred;
+  final previous = journal[candidate.key];
+  if (previous?.deleted == true) return;
+  if (imported &&
+      previous != null &&
+      !candidate.deleted &&
+      previous.at >= candidate.at) {
+    return;
+  }
+  final share = imported ? 2 : 1;
+  final bytes =
+      journal.bytes - (previous?.encodedBytes ?? 0) + candidate.encodedBytes;
+  if (journal.length + (previous == null ? 1 : 0) >
+          DeferredJournal.entryLimit ~/ share ||
+      bytes > DeferredJournal.byteLimit ~/ share) {
+    if (imported) return;
     throw StateError('deferred history limit reached');
   }
+  journal[candidate.key] = candidate;
   namespace.effectOrder = candidate.order;
 }
 
@@ -518,13 +609,13 @@ class HistoryNamespace {
     Map<String, Map<String, Object?>>? provenance,
     Map<String, Map<String, Object?>>? imports,
   })  : quarantine = quarantine ?? {},
-        deferred = deferred ?? {},
+        deferred = DeferredJournal(deferred),
         conversations = conversations ?? {},
         provenance = provenance ?? {},
         imports = imports ?? {};
   int counter;
   int effectOrder;
-  final Map<String, DeferredHistoryEffect> deferred;
+  final DeferredJournal deferred;
   final Map<String, Map<String, Object?>> quarantine;
   final Map<String, HistoryConversation> conversations;
   final Map<String, Map<String, Object?>> provenance, imports;
@@ -670,7 +761,8 @@ class HistorySnapshot {
       final reactionKeys = <String>{};
       final reactions = (j['reactions'] as List).map((raw) {
         final json = _object(raw, _readReactionFields);
-        if (json['senderRemoved'] != null && json['senderRemoved'] != true) {
+        if ((json['senderRemoved'] != null && json['senderRemoved'] != true) ||
+            !_formerMark(json['c7Former'])) {
           _invalid();
         }
         final r = LocalMessageReaction.fromJson(json);
@@ -790,15 +882,17 @@ const _reactionFields = {
   'reaction',
   'updatedAt',
 };
-const _readReactionFields = {..._reactionFields, 'senderRemoved'};
+const _readReactionFields = {..._reactionFields, 'senderRemoved', 'c7Former'};
 
-/// A reaction row; `senderRemoved` (L1, schema 46) only on a marked one, so
-/// a snapshot without one stays readable by an older importer.
+/// A reaction row; `senderRemoved` (L1) and `c7Former` (C7), both schema 46,
+/// only on a marked one, so a snapshot without one stays readable by an
+/// older importer.
 Map<String, Object?> _reactionJson(LocalMessageReaction r) {
   final json = r.toJson();
   return <String, Object?>{
     for (final field in _reactionFields) field: json[field],
     if (r.senderRemoved == true) 'senderRemoved': true,
+    if (r.c7Former case final mark?) 'c7Former': mark,
   };
 }
 
@@ -815,6 +909,11 @@ Map<String, Object?> _messageJson(LocalMessage m) {
   if (m.c7Former case final mark?) json['c7Former'] = mark;
   return json;
 }
+
+bool _formerMark(Object? value) =>
+    value == null ||
+    value == C7FormerMark.named ||
+    value == C7FormerMark.unnamed;
 
 LocalMessage _readMessage(Object? raw) {
   final j = _object(raw, _readMessageFields);
@@ -840,9 +939,7 @@ LocalMessage _readMessage(Object? raw) {
       }.contains(j['kind']) ||
       (j['senderHidden'] != null && j['senderHidden'] is! bool) ||
       (j['senderRemoved'] != null && j['senderRemoved'] != true) ||
-      (j['c7Former'] != null &&
-          j['c7Former'] != C7FormerMark.named &&
-          j['c7Former'] != C7FormerMark.unnamed) ||
+      !_formerMark(j['c7Former']) ||
       (j['forwardHops'] != null &&
           (j['forwardHops'] is! int ||
               (j['forwardHops'] as int) < 0 ||

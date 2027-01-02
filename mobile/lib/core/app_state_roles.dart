@@ -495,8 +495,10 @@ extension RoleActions on AppState {
     // The send started a pass already; asking for another returns at once,
     // so the pass itself is waited for.
     await _settleOutbox();
+    // The notice alone: a message of this group that failed long ago stays in
+    // the outbox until the person deals with it, and is no reason to stay.
     final waiting = (await localStore.pendingEnvelopeRecords()).any(
-      (record) => record.envelope.conversationId == group,
+      (record) => record.envelope.idempotencyKey == notice,
     );
     if (waiting) {
       // A proof still queued would go out later, after the leave was given

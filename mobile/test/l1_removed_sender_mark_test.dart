@@ -184,14 +184,17 @@ void main() {
         conversationId: 'conv',
       );
 
-  test('schema 45 upgrades to 46 with the reaction mark, reactions kept',
+  test('schema 45 upgrades to 46 with the reaction marks, reactions kept',
       () async {
     final file = File('${(await tempDir()).path}/local.db');
     var database = EncryptedLocalDatabase(NativeDatabase(file));
     await database.applyMessageEffects([row('a'), react('bob', 'x')]);
-    await database.customStatement(
-      'ALTER TABLE local_message_reactions DROP COLUMN sender_removed',
-    );
+    for (final column in ['sender_removed', 'c7_former']) {
+      await database.customStatement(
+        'ALTER TABLE local_message_reactions DROP COLUMN $column',
+      );
+    }
+    await database.customStatement('DROP TABLE local_history_actions');
     await database.customStatement('PRAGMA user_version = 45');
     await database.close();
 
@@ -215,6 +218,13 @@ void main() {
       ),
       throwsA(anything),
     );
+    await expectLater(
+      database.customStatement(
+        'UPDATE local_message_reactions SET c7_former = 3',
+      ),
+      throwsA(anything),
+    );
+    expect(await database.historyActionsForTesting(), isEmpty);
     expect(
       (await database.customSelect('PRAGMA user_version').getSingle())
           .read<int>('user_version'),

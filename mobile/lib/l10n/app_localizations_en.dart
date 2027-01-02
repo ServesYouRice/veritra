@@ -2389,6 +2389,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String chatReactionFromFormerMember(String reaction) {
+    return '$reaction from a former member';
+  }
+
+  @override
   String chatDevicesNotJoined(String name) {
     return 'Some of $name\'s devices haven\'t joined yet.';
   }

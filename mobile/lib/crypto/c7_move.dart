@@ -13,8 +13,8 @@ import 'c7_sync.dart';
 import 'crypto_service.dart' show C7HistoryRow;
 import 'native_crypto_bindings.dart';
 
-/// The setting that holds every [C7Move] this device knows.
-const String c7MovesSetting = 'c7.moves';
+// The stores read the setting too (`historyScopeOf`).
+export '../storage/history_actions.dart' show c7MovesSetting;
 
 /// At most this many moves are kept; the oldest go first, but a move still
 /// owed or still to import is never dropped (review L-7).
@@ -28,10 +28,6 @@ const int c7MovedPageLimit = 200;
 /// At most this many pages of the old conversation's group-level stream are
 /// read for the walk, once, before the first page of posts.
 const int c7MovedWalkPages = 4;
-
-/// A move's import takes no further page once this many edits and deletes
-/// wait for their posts: half of what the journal holds.
-const int c7MovedDeferredLimit = 2048;
 
 /// How many message ids a page leaves as places to go on from: the oldest
 /// first, then newer ones in case the server no longer holds it (a post

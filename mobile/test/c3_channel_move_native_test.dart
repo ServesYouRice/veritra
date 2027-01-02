@@ -13,9 +13,9 @@ import 'package:private_messenger/crypto/mls_commit_bundle.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:private_messenger/crypto/native_crypto_service.dart';
 import 'package:private_messenger/storage/encrypted_database.dart'
-    show LocalMessage;
+    show C7FormerMark, DeleteMessageEffect, LocalMessage, MessageEffect;
 import 'package:private_messenger/storage/history_snapshot.dart'
-    show DeferredHistoryEffect, HistoryNamespace;
+    show DeferredJournal;
 import 'package:private_messenger/storage/local_store.dart';
 
 import 'l1_test_lists.dart';
@@ -755,25 +755,112 @@ void main() {
     expect(done.progress, isNull, reason: 'no old key is kept longer');
   }, skip: skip);
 
-  test('an import that would fill the waiting edits and deletes stops for good',
+  test('a full journal of waiting edits and deletes costs a move no posts',
       () async {
     final m = await movedToOpen();
-    final due = (await m.carol.service.c7MovedImportsDue()).single;
-    m.carol.store.waiting = c7MovedDeferredLimit + 1;
-    Future<int> take() => m.carol.service.c7ImportMoved(
-          due,
-          channel: m.page,
-          groupLevel: const C7HistoryPage(<C7HistoryRow>[], complete: true),
-          keys: m.keys,
-        );
-    expect(await take(), 0);
-    m.carol.store.waiting = 0;
-    expect(await m.carol.service.c7MovedImportsDue(), isEmpty);
-    expect(await take(), 0);
-    expect(
-      (await m.carol.store.loadMessages(_shared)).where((r) => r.body != null),
-      isEmpty,
+    await m.carol.store.saveSession(
+      Session(
+        baseUrl: 'https://localhost:8443',
+        token: 'token',
+        accountId: m.carol.accountId,
+        deviceId: m.carol.deviceId,
+      ),
     );
+    // As many as the journal takes, all of another conversation.
+    m.carol.store.applyLiveEffectsForTesting(<MessageEffect>[
+      for (var i = 0; i < DeferredJournal.entryLimit; i++)
+        DeleteMessageEffect(
+          targetKey: 'dev_x:$i',
+          deleterAccountId: 'acct_x',
+          conversationId: 'conv_other',
+          at: 1,
+        ),
+    ]);
+    final due = (await m.carol.service.c7MovedImportsDue()).single;
+    expect(
+      await m.carol.service.c7ImportMoved(
+        due,
+        channel: m.page,
+        groupLevel: const C7HistoryPage(<C7HistoryRow>[], complete: true),
+        keys: m.keys,
+      ),
+      1,
+    );
+    expect(await m.carol.service.c7MovedImportsDue(), isEmpty);
+    expect(
+      (await m.carol.store.loadHistoryNamespace()).deferred,
+      hasLength(DeferredJournal.entryLimit),
+    );
+  }, skip: skip);
+
+  test(
+      'a reaction and an edit of a device no longer in the group are marked '
+      'as its posts are, also over two pages', () async {
+    final rows = <C7HistoryRow>[];
+    late final String target;
+    final m = await movedToOpen(
+      more: (alice, bob, secret) async {
+        target = '${bob.deviceId}:${secret.idempotencyKey}';
+        Future<MessageEnvelope> act(
+          _Client from,
+          _Client to,
+          AppPayloadType type,
+          Map<String, Object?> body,
+        ) async {
+          final sent = await from.service.encryptPayload(
+            _private,
+            type,
+            <String, Object?>{'message_id': target, ...body},
+          );
+          await from.store.removePendingEnvelope(sent.idempotencyKey);
+          await to.receive(from, sent);
+          return sent;
+        }
+
+        final edit =
+            await act(bob, alice, AppPayloadType.edit, {'text': 'edited'});
+        final his =
+            await act(bob, alice, AppPayloadType.reaction, {'reaction': 'B'});
+        final hers =
+            await act(alice, bob, AppPayloadType.reaction, {'reaction': 'A'});
+        rows.addAll(<C7HistoryRow>[
+          _served(hers, alice, 'p4'),
+          _served(his, bob, 'p3'),
+          _served(edit, bob, 'p2'),
+          _served(secret, bob, 'p1'),
+        ]);
+      },
+    );
+    const none = C7HistoryPage(<C7HistoryRow>[], complete: true);
+    for (final page in <C7HistoryPage>[
+      C7HistoryPage(
+        rows.sublist(0, 2),
+        complete: false,
+        cursors: const <String>['hist_p3'],
+      ),
+      C7HistoryPage(rows.sublist(2), complete: true),
+    ]) {
+      await m.carol.service.c7ImportMoved(
+        (await m.carol.service.c7MovedImportsDue()).single,
+        channel: page,
+        groupLevel: none,
+        keys: m.keys,
+      );
+    }
+    final post = (await m.carol.store.loadMessages(_shared))
+        .singleWhere((row) => row.key == target);
+    expect((post.body, post.c7Former), ('edited', C7FormerMark.named));
+    expect(
+      {
+        for (final r in await m.carol.store.loadReactions(_shared))
+          r.reactorAccountId: (r.reaction, r.c7Former),
+      },
+      {
+        m.bob.accountId: ('B', C7FormerMark.named),
+        'acct_alice': ('A', null),
+      },
+    );
+    expect(await m.carol.service.c7MovedImportsDue(), isEmpty);
   }, skip: skip);
 
   test('a stream that never ends stops at the page limit', () async {
@@ -1123,30 +1210,6 @@ Future<void> _accept(
   }
 }
 
-/// A store that can report [waiting] edits waiting for their posts.
-class _Store extends MemoryLocalStore {
-  int waiting = 0;
-
-  @override
-  Future<HistoryNamespace> loadHistoryNamespace() async {
-    final namespace = await super.loadHistoryNamespace();
-    for (var i = 0; i < waiting; i++) {
-      final effect = DeferredHistoryEffect(
-        accountId: 'acct_carol',
-        conversationId: 'conv_other',
-        channelId: null,
-        targetKey: 'dev_x:$i',
-        actorAccountId: 'acct_x',
-        deleted: true,
-        at: 1,
-        order: i + 1,
-      );
-      namespace.deferred[effect.key] = effect;
-    }
-    return namespace;
-  }
-}
-
 class _Client {
   _Client(
     this.bindings,
@@ -1158,7 +1221,7 @@ class _Client {
 
   final NativeCryptoBindings bindings;
   final NativeCryptoService service;
-  final _Store store;
+  final MemoryLocalStore store;
   final String accountId;
   final String deviceId;
   int events = 0;
@@ -1168,7 +1231,7 @@ class _Client {
     String accountId,
     String deviceId,
   ) async {
-    final local = _Store();
+    final local = MemoryLocalStore();
     final service = TestNativeCryptoService(
       bindings: bindings,
       localStore: local,

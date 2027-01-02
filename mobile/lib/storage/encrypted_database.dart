@@ -1,13 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:drift/isolate.dart' show DriftRemoteException, DriftIsolate;
 import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:sqlite3/sqlite3.dart' show sqlite3, OpenMode;
 
 import 'message_search.dart';
+import 'history_actions.dart';
 import 'history_snapshot.dart';
 import 'notice_outbox.dart';
 import '../core/models.dart' show Conversation, SealedToken, Session;
@@ -280,6 +283,7 @@ final class EditMessageEffect extends MessageEffect {
     this.formatJson,
     this.channelId,
     this.senderRemoved = false,
+    this.c7Former,
   });
 
   final String targetKey;
@@ -295,6 +299,23 @@ final class EditMessageEffect extends MessageEffect {
   /// clears an earlier mark.
   final bool senderRemoved;
 
+  /// C7: the edit came from imported history and a device no longer in the
+  /// group, as [InsertMessageEffect.c7Former]; the text it leaves is marked.
+  final int? c7Former;
+
+  /// This edit, marked as a former member's.
+  EditMessageEffect markedC7Former({required bool named}) => EditMessageEffect(
+        targetKey: targetKey,
+        editorAccountId: editorAccountId,
+        body: body,
+        at: at,
+        conversationId: conversationId,
+        formatJson: formatJson,
+        channelId: channelId,
+        senderRemoved: senderRemoved,
+        c7Former: named ? C7FormerMark.named : C7FormerMark.unnamed,
+      );
+
   /// This edit, marked as sent from a removed device.
   EditMessageEffect markedSenderRemoved() => EditMessageEffect(
         targetKey: targetKey,
@@ -305,6 +326,7 @@ final class EditMessageEffect extends MessageEffect {
         formatJson: formatJson,
         channelId: channelId,
         senderRemoved: true,
+        c7Former: c7Former,
       );
 }
 
@@ -348,6 +370,7 @@ final class ReactionEffect extends MessageEffect {
     this.conversationId,
     this.channelId,
     this.senderRemoved = false,
+    this.c7Former,
   });
 
   final String targetKey;
@@ -362,6 +385,22 @@ final class ReactionEffect extends MessageEffect {
   /// replaces this one and carries its own mark or none.
   final bool senderRemoved;
 
+  /// C7: the reaction came from imported history and a device no longer in
+  /// the group, as [InsertMessageEffect.c7Former].
+  final int? c7Former;
+
+  /// This reaction, marked as a former member's.
+  ReactionEffect markedC7Former({required bool named}) => ReactionEffect(
+        targetKey: targetKey,
+        reactorAccountId: reactorAccountId,
+        reaction: reaction,
+        at: at,
+        conversationId: conversationId,
+        channelId: channelId,
+        senderRemoved: senderRemoved,
+        c7Former: named ? C7FormerMark.named : C7FormerMark.unnamed,
+      );
+
   /// This reaction, marked as sent from a removed device.
   ReactionEffect markedSenderRemoved() => ReactionEffect(
         targetKey: targetKey,
@@ -371,6 +410,7 @@ final class ReactionEffect extends MessageEffect {
         conversationId: conversationId,
         channelId: channelId,
         senderRemoved: true,
+        c7Former: c7Former,
       );
 }
 
@@ -383,6 +423,7 @@ final class PollVoteEffect extends MessageEffect {
     required this.choices,
     required this.conversationId,
     this.channelId,
+    this.at = 0,
   });
 
   final String targetKey;
@@ -390,6 +431,10 @@ final class PollVoteEffect extends MessageEffect {
   final List<int> choices;
   final String conversationId;
   final String? channelId;
+
+  /// When it was cast; only a page of earlier posts looks at it
+  /// (`history_actions.dart`).
+  final int at;
 }
 
 /// Closes the poll [targetKey], only if [closerAccountId] sent it. Votes that
@@ -400,12 +445,16 @@ final class PollCloseEffect extends MessageEffect {
     required this.closerAccountId,
     required this.conversationId,
     this.channelId,
+    this.at = 0,
   });
 
   final String targetKey;
   final String closerAccountId;
   final String conversationId;
   final String? channelId;
+
+  /// When it was closed, as [PollVoteEffect.at].
+  final int at;
 }
 
 /// A profile key that arrived in an MLS message (W11). Stored in the same
@@ -681,6 +730,11 @@ class LocalMessageReactions extends Table {
   /// [LocalMessages.senderRemoved] is. Null for an unmarked one.
   BoolColumn get senderRemoved => boolean().nullable()();
 
+  /// C7 (schema 46): the reaction was imported and came from a device no
+  /// longer in the group, as [LocalMessages.c7Former]; null for any other.
+  IntColumn get c7Former =>
+      integer().nullable().check(c7Former.isIn(const <int>[1, 2]))();
+
   @override
   Set<Column<Object>> get primaryKey => {targetKey, reactorAccountId};
 }
@@ -828,6 +882,79 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
       'CREATE TABLE local_history_quarantine '
       '(identity TEXT PRIMARY KEY NOT NULL, payload_json TEXT NOT NULL)',
     );
+  }
+
+  /// The actions of a channel's earlier posts while pages are left
+  /// (schema 46, `history_actions.dart`). Not one of [historyTables], which
+  /// are rewritten whole.
+  Future<void> _createHistoryActions() async {
+    await customStatement(
+      'CREATE TABLE IF NOT EXISTS local_history_actions '
+      '(identity TEXT PRIMARY KEY NOT NULL, conversation_id TEXT NOT NULL, '
+      'channel_id TEXT, target_key TEXT NOT NULL, kind TEXT NOT NULL, '
+      'actor TEXT NOT NULL, at INTEGER NOT NULL, place INTEGER NOT NULL, '
+      'live INTEGER NOT NULL CHECK (live IN (0, 1)), payload_json TEXT)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS local_history_actions_target '
+      'ON local_history_actions(target_key)',
+    );
+    await customStatement(
+      'CREATE INDEX IF NOT EXISTS local_history_actions_place '
+      'ON local_history_actions(place)',
+    );
+  }
+
+  Future<void> _clearHistoryActions() =>
+      customStatement('DELETE FROM local_history_actions');
+
+  static HistoryAction _historyActionOf(QueryRow row) => HistoryAction.stored(
+        kind: row.read<String>('kind'),
+        conversationId: row.read<String>('conversation_id'),
+        channelId: row.readNullable<String>('channel_id'),
+        targetKey: row.read<String>('target_key'),
+        actor: row.read<String>('actor'),
+        at: row.read<int>('at'),
+        order: row.read<int>('place'),
+        live: row.read<int>('live') == 1,
+        payload: row.readNullable<String>('payload_json'),
+      );
+
+  Future<void> _putHistoryAction(HistoryAction action) => customStatement(
+        'INSERT OR REPLACE INTO local_history_actions (identity, '
+        'conversation_id, channel_id, target_key, kind, actor, at, place, '
+        'live, payload_json) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        <Object?>[
+          action.identity,
+          action.conversationId,
+          action.channelId,
+          action.targetKey,
+          action.kind,
+          action.actor,
+          action.at,
+          action.order,
+          action.live ? 1 : 0,
+          action.encodeEffect(),
+        ],
+      );
+
+  Future<String?> _readSetting(String name) async {
+    final row = await (select(localMetadata)
+          ..where((t) => t.name.equals('setting:$name')))
+        .getSingleOrNull();
+    return row?.value;
+  }
+
+  /// [historyScopeOf], read once per channel for one set of changes.
+  Future<HistoryScope> Function(String, String?) _historyScopes() {
+    final scopes = <(String, String?), HistoryScope>{};
+    return (conversationId, channelId) async =>
+        scopes[(conversationId, channelId)] ??= historyScopeOf(
+          conversationId,
+          channelId,
+          moves: await _readSetting(c7MovesSetting),
+          import: await _readSetting(c7ImportSetting(conversationId)),
+        );
   }
 
   Future<HistoryNamespace> readHistoryNamespace() async {
@@ -1054,6 +1181,7 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
             await _createGovernanceObservations();
             // After the schema 19 trigger it replaces.
             await _createHideUndo();
+            await _createHistoryActions();
             await _createSearchIndex();
             await into(
               localSyncStates,
@@ -1271,10 +1399,15 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
             // since crypto ABI 29, so they go. After every step that
             // creates or extends these tables.
             if (from < 45) await _rebuildForPostQuantumKeys();
-            // L1 (schema 46): the removed-device mark on reactions. A nullable
-            // column, so existing reactions stay unmarked. Idempotent: a
-            // store from before schema 5 got it with the table above.
-            if (from < 46) await _addReactionSenderRemovedColumn();
+            // L1 and C7 (schema 46): the removed-device and former-member
+            // marks on reactions, nullable columns, so existing reactions
+            // stay unmarked; and the actions remembered between two pages of
+            // earlier posts, a new table. Idempotent: a store from before
+            // schema 7 got the columns with the table above.
+            if (from < 46) {
+              await _addReactionMarkColumns();
+              await _createHistoryActions();
+            }
             // Drift writes the version again after this returns, outside the
             // transaction; writing it here too closes that gap.
             await customStatement('PRAGMA user_version = $to');
@@ -1345,20 +1478,29 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
     );
   }
 
-  /// Adds `local_message_reactions.sender_removed` unless it is there.
-  Future<void> _addReactionSenderRemovedColumn() async {
-    final columns = await customSelect(
-      "SELECT name FROM pragma_table_info('local_message_reactions')",
-    ).get();
-    if (columns.any((row) => row.read<String>('name') == 'sender_removed')) {
-      return;
-    }
+  /// Adds `local_message_reactions.sender_removed` and `c7_former` unless
+  /// they are there.
+  Future<void> _addReactionMarkColumns() async {
+    final columns = <String>{
+      for (final row in await customSelect(
+        "SELECT name FROM pragma_table_info('local_message_reactions')",
+      ).get())
+        row.read<String>('name'),
+    };
     // A failure here is an upgrade error, never a rejected key.
     _upgradeStarted = true;
-    await customStatement(
-      'ALTER TABLE local_message_reactions ADD COLUMN sender_removed INTEGER '
-      'CHECK (sender_removed IN (0, 1))',
-    );
+    if (!columns.contains('sender_removed')) {
+      await customStatement(
+        'ALTER TABLE local_message_reactions ADD COLUMN sender_removed '
+        'INTEGER CHECK (sender_removed IN (0, 1))',
+      );
+    }
+    if (!columns.contains('c7_former')) {
+      await customStatement(
+        'ALTER TABLE local_message_reactions ADD COLUMN c7_former '
+        'INTEGER CHECK (c7_former IN (1, 2))',
+      );
+    }
   }
 
   Future<void> writeSessionJson(
@@ -1395,6 +1537,7 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
     await delete(localMlsOutboxEntries).go();
     await delete(localPeerVerifications).go();
     await _clearHistoryNamespace();
+    await _clearHistoryActions();
     await _clearFrankReveals();
     await _clearSealedTokens();
     await _clearDeviceLists();
@@ -2884,6 +3027,7 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
         await delete(localMlsOutboxEntries).go();
         await delete(localPeerVerifications).go();
         await _clearHistoryNamespace();
+        await _clearHistoryActions();
         await _clearFrankReveals();
         await _clearDeviceLists();
         await _clearCommunityInfo();
@@ -2974,16 +3118,100 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
   Future<void> applyMessageEffects(List<MessageEffect> effects) =>
       transaction(() => _applyMessageEffects(effects));
 
-  /// C7: a newcomer's imported history and its C7 state, in one
-  /// transaction (no MLS state or cursor moves).
+  /// C7: a page of a channel's earlier posts and its C7 state, in one
+  /// transaction (no MLS state or cursor moves). See `history_actions.dart`.
   Future<void> importC7History(
     List<MessageEffect> effects, {
     Map<String, String?> c7Settings = const <String, String?>{},
   }) =>
       transaction(() async {
-        await _applyMessageEffects(effects);
+        // First: they say whether pages are left after this one.
         await _writeC7SettingsInTransaction(c7Settings);
+        final scopeOf = _historyScopes();
+        final keys = historyPlanKeys(effects).toList(growable: false);
+        final known = <HistoryAction>[];
+        final present = <String>{};
+        for (var i = 0; i < keys.length; i += 500) {
+          final some = keys.sublist(i, min(i + 500, keys.length));
+          final marks = List<String>.filled(some.length, '?').join(',');
+          final variables = some.map(Variable.withString).toList();
+          for (final row in await customSelect(
+            'SELECT * FROM local_history_actions WHERE target_key IN ($marks)',
+            variables: variables,
+          ).get()) {
+            known.add(_historyActionOf(row));
+          }
+          for (final row in await customSelect(
+            'SELECT "key" FROM local_messages WHERE "key" IN ($marks)',
+            variables: variables,
+          ).get()) {
+            present.add(row.read<String>('key'));
+          }
+        }
+        final first = await customSelect(
+          'SELECT MIN(place) AS place FROM local_history_actions',
+        ).getSingle();
+        final plan = planHistoryPage(
+          effects,
+          known: known,
+          present: present,
+          firstOrder: (first.readNullable<int>('place') ?? 0) - effects.length,
+        );
+        await _applyMessageEffects(plan.apply, history: true);
+        final unclaimed = <HistoryAction>[];
+        for (final action in plan.actions) {
+          if (await scopeOf(action.conversationId, action.channelId) !=
+              HistoryScope.closed) {
+            await _putHistoryAction(action);
+          } else {
+            unclaimed.add(action);
+          }
+        }
+        // A channel whose last page this was: nothing is remembered longer.
+        for (final row in await customSelect(
+          'SELECT DISTINCT conversation_id, channel_id '
+          'FROM local_history_actions',
+        ).get()) {
+          final conversationId = row.read<String>('conversation_id');
+          final channelId = row.readNullable<String>('channel_id');
+          if (await scopeOf(conversationId, channelId) != HistoryScope.closed) {
+            continue;
+          }
+          const scope = 'conversation_id = ? AND channel_id IS ?';
+          for (final left in await customSelect(
+            'SELECT * FROM local_history_actions WHERE $scope '
+            'AND payload_json IS NOT NULL AND live = 0 '
+            "AND kind IN ('edit', 'delete')",
+            variables: [Variable(conversationId), Variable(channelId)],
+          ).get()) {
+            unclaimed.add(_historyActionOf(left));
+          }
+          await customStatement(
+            'DELETE FROM local_history_actions WHERE $scope',
+            <Object?>[conversationId, channelId],
+          );
+        }
+        final sessionJson = await readSessionJson();
+        final accountId = sessionJson == null
+            ? null
+            : (jsonDecode(sessionJson) as Map)['account_id'] as String?;
+        if (accountId == null ||
+            !unclaimed.any((a) => a.effect != null && a.mayOutliveImport)) {
+          return;
+        }
+        final namespace = await readHistoryNamespace();
+        keepUnclaimedActions(namespace, unclaimed, accountId);
+        await writeHistoryNamespace(namespace);
       });
+
+  /// What is remembered between two pages of earlier posts.
+  @visibleForTesting
+  Future<List<HistoryAction>> historyActionsForTesting() async => [
+        for (final row in await customSelect(
+          'SELECT * FROM local_history_actions',
+        ).get())
+          _historyActionOf(row),
+      ];
 
   /// C3 conversion ([LocalStore.moveChannelRows]).
   Future<int> moveChannelRows({
@@ -3007,9 +3235,15 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
         ),
       );
 
-  Future<void> _applyMessageEffects(List<MessageEffect> effects) async {
+  /// Applies [effects] in order. [history]: they are a planned page of
+  /// earlier posts ([importC7History]), which never undoes what is newer.
+  Future<void> _applyMessageEffects(
+    List<MessageEffect> effects, {
+    bool history = false,
+  }) async {
+    final scopeOf = _historyScopes();
     HistoryNamespace? historyNamespace;
-    Future<HistoryNamespace> history() async =>
+    Future<HistoryNamespace> journal() async =>
         historyNamespace ??= await readHistoryNamespace();
     final sessionJson = await readSessionJson();
     final accountId = sessionJson == null
@@ -3019,6 +3253,7 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
     final hideKept = await _anyHideKept();
     for (final effect in effects) {
       if (hideKept) await _finishHideNamedBy(effect);
+      if (!history) await _rememberLiveAction(effect, scopeOf);
       switch (effect) {
         case InsertMessageEffect():
           final expiresAt = effect.expiresAt;
@@ -3045,7 +3280,7 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
           var message = historyMessageFromInsert(effect);
           if (collisions.any((m) => m.state == LocalMessageState.restored) ||
               deferred != null) {
-            final ns = await history();
+            final ns = await journal();
             final merged = reconcileDirectHistory(
               ns,
               collisions,
@@ -3082,10 +3317,12 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
           )..where((t) => t.key.equals(effect.targetKey)))
               .getSingleOrNull();
           if (target == null) {
-            if (accountId != null && effect.conversationId != null)
-              deferHistoryEffect(await history(), effect, accountId);
+            if (!history && accountId != null && effect.conversationId != null)
+              deferHistoryEffect(await journal(), effect, accountId);
             continue;
           }
+          // An edit this device knows of already, and one made since, stay.
+          if (history && (target.editedAt ?? 0) > effect.at) continue;
           final changed = await (update(localMessages)
                 ..where(
                   (table) =>
@@ -3115,17 +3352,18 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
               senderRemoved: effect.senderRemoved
                   ? const Value(true)
                   : const Value.absent(),
+              c7Former: formerMarkAfterEdit(target, effect),
             ),
           );
           if (changed > 0 && target.state == LocalMessageState.restored)
-            markLiveHistoryEffect(await history(), effect, effect.targetKey);
+            markLiveHistoryEffect(await journal(), effect, effect.targetKey);
         case DeleteMessageEffect():
           final existing = await (select(localMessages)
                 ..where((table) => table.key.equals(effect.targetKey)))
               .getSingleOrNull();
           if (existing == null) {
-            if (accountId != null && effect.conversationId != null)
-              deferHistoryEffect(await history(), effect, accountId);
+            if (!history && accountId != null && effect.conversationId != null)
+              deferHistoryEffect(await journal(), effect, accountId);
             continue;
           }
           final deleted = await (update(localMessages)
@@ -3171,7 +3409,7 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
           );
           if (deleted > 0) {
             if (existing.state == LocalMessageState.restored)
-              markLiveHistoryEffect(await history(), effect, effect.targetKey);
+              markLiveHistoryEffect(await journal(), effect, effect.targetKey);
             await _removeMessageExtras(effect.targetKey);
             await (delete(
               localMessageReactions,
@@ -3200,6 +3438,16 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
                       target.kind != LocalMessageKind.attachment))) {
             continue;
           }
+          if (history) {
+            final stored = await (select(localMessageReactions)
+                  ..where(
+                    (table) =>
+                        table.targetKey.equals(effect.targetKey) &
+                        table.reactorAccountId.equals(effect.reactorAccountId),
+                  ))
+                .getSingleOrNull();
+            if (stored != null && stored.updatedAt > effect.at) continue;
+          }
           if (effect.reaction.isEmpty) {
             await (delete(localMessageReactions)
                   ..where(
@@ -3217,6 +3465,7 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
                 updatedAt: effect.at,
                 // Written either way: a replaced reaction's mark goes too.
                 senderRemoved: Value(effect.senderRemoved ? true : null),
+                c7Former: Value(effect.c7Former),
               ),
             );
           }
@@ -3331,6 +3580,33 @@ class EncryptedLocalDatabase extends _$EncryptedLocalDatabase {
     }
     if (historyNamespace != null)
       await writeHistoryNamespace(historyNamespace!);
+  }
+
+  /// Remembers a live action on a post that an older page may still bring,
+  /// or bring an older action on: the page must not undo it. An edit or
+  /// delete without its post waits in the deferred-effects journal.
+  Future<void> _rememberLiveAction(
+    MessageEffect effect,
+    Future<HistoryScope> Function(String, String?) scopeOf,
+  ) async {
+    if (effect is InsertMessageEffect || effect is DeleteMessageEffect) return;
+    final action = HistoryAction.of(effect, order: 0, live: true);
+    if (action == null) return;
+    final scope = await scopeOf(action.conversationId, action.channelId);
+    if (scope == HistoryScope.closed) return;
+    final held = await readMessage(action.targetKey) != null;
+    if (held && scope == HistoryScope.paging) return;
+    final last = await customSelect(
+      'SELECT MAX(place) AS place FROM local_history_actions',
+    ).getSingle();
+    final placed = HistoryAction.of(
+      effect,
+      order: max(0, (last.readNullable<int>('place') ?? 0) + 1),
+      live: true,
+    )!;
+    await _putHistoryAction(
+      held || effect is EditMessageEffect ? placed.applied() : placed,
+    );
   }
 
   /// Keeps the newest [pinLimitPerChat] pins of one chat or channel.

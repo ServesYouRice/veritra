@@ -1478,6 +1478,11 @@ Stage 1. Every later change is listed here for the G25 reviewer.
   - **Every page of a moved channel's earlier posts** is imported, one a pass
     (`C7Move.progress` in `c7.moves`, written with each page). See "App, as
     built" of the C3 conversion entry.
+  - **An old failed message no longer holds an admin's leave.** The app
+    asked whether anything of the group was left in its outbox; it now asks
+    for the notice alone.
+  - **Actions of a later page** of earlier posts are no longer lost or
+    undone by an older one: see the same entry.
   - **Reactions carry the removed-device mark**
     (`local_message_reactions.sender_removed`), judged at entry as a
     message's is. See the L1 removed-sender entry.
@@ -2096,14 +2101,32 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     The place is the page's 8 oldest message ids: if the server no longer
     holds the oldest (deleted or expired), the next is used, and with none
     left the stream is read again from its newest post; rows are
-    insert-or-ignore, so nothing is stored twice. An edit or delete waits in
-    the deferred-effects journal for a post of an older page. Bounds: 200
-    pages a move, and none once 2,048 edits and deletes wait (half the
-    journal, which live messages share): the rest is then left out, never
-    shown without its delete. Residuals: a reaction, vote or pin whose post
-    is in an older page is not taken, as with "Load earlier posts"; slots
-    past the 4 pages leave the oldest posts unopened (a gap); a move
-    imported before this change is not taken up again.
+    insert-or-ignore, so nothing is stored twice. Bound: 200 pages a move.
+    Residuals: slots past the 4 pages leave the oldest posts unopened (a
+    gap); a move imported before this change is not taken up again.
+  - **Actions of a later page (2027-01-01; local schema 46).** Pages come
+    newest first, so an action is read before its post and before what it
+    replaced. While a channel has pages left (a move with a wrap not yet
+    imported, or a "Load earlier posts" cursor), the edits, deletes,
+    reactions, votes, poll closes and pins read are remembered in
+    `local_history_actions`, in the transaction of their page, so a restart
+    keeps them (`mobile/lib/storage/history_actions.dart`). One on the same
+    subject that is as new or newer wins: an older page changes nothing, nor
+    does a page read again. What was waiting applies when its post comes,
+    after the actions of that page; votes are all kept until then, so one
+    cast after the close does not hide the one before it. Live actions are
+    remembered too and win over every page. An applied action keeps no
+    content, only that it was there. An edit or a reaction also never
+    replaces a row with a later time, remembered or not. The rows go with
+    the last page. They are bounded by the pages themselves and take nothing
+    from the deferred-effects journal, which live messages share; at the end
+    the edits and deletes whose post never came move there (a copy of the
+    post may come from another own device), deletes first, to at most half of
+    its 4,096 entries and 4 MiB, and the rest is dropped without an error.
+    Residuals: a live reaction, vote or pin is not remembered before the
+    first page of a newcomer's import, and a withdrawal made after a move
+    but before its record arrives is not either, so an old one may show
+    until the next change.
   - **Review fixes (2026-11-12; no migration, ABI or local schema
     change).** Server:
     - The move POST is idempotent for its request. It takes an optional
@@ -2220,7 +2243,11 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     account's signed list would drop honest posts of accounts that were
     deleted, or whose list the server withholds, and closing it needs the
     departed keys attested by members inside the group, a new wire format
-    with its own review.
+    with its own review. Reactions and edits from such a device carry the
+    mark as its posts do (`local_message_reactions.c7_former`, schema 46,
+    shown as "<emoji> from a former member"; an edit marks the message it
+    changes). A poll vote, a poll close and a pin have no place for one and
+    are taken unmarked.
   - **Rights are those of today's record, not of the time of the post.**
     Restricted posts, moderator deletes and pins in imported history are
     judged by the record this device holds now. A post by an admin who has

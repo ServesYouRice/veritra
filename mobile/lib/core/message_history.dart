@@ -10,6 +10,7 @@ typedef ReactionGroup = ({
   int count,
   bool mine,
   bool removed,
+  bool former,
 });
 
 /// Decrypted history for one conversation, read from the encrypted local
@@ -136,6 +137,7 @@ class ConversationHistory {
 
   /// Reactions on [key], grouped by emoji with a count, oldest first.
   /// `removed`: one of them came from a device its account had removed.
+  /// `former`: one came with imported history from a device that had left.
   List<ReactionGroup> reactionsFor(
     String key, {
     String? ownAccountId,
@@ -149,6 +151,7 @@ class ConversationHistory {
         count: (previous?.count ?? 0) + 1,
         mine: (previous?.mine ?? false) || mine,
         removed: (previous?.removed ?? false) || item.senderRemoved == true,
+        former: (previous?.former ?? false) || item.c7Former != null,
       );
     }
     return groups.values.toList(growable: false);

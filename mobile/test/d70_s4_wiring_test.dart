@@ -635,6 +635,21 @@ void main() {
       return (api, harness, crypto);
     }
 
+    test('a message that failed for good long ago does not hold the leave',
+        () async {
+      final (api, harness, _) = await start();
+      await harness.store.enqueueEnvelope(_outgoing('conv_1', 'old_failed'));
+      await harness.store.recordOutboxFailure(
+        'old_failed',
+        failureClass: 'terminal:403:forbidden',
+        terminal: true,
+        nextAttemptAt: null,
+      );
+      expect(await harness.state.leaveConversation('conv_1'), isTrue);
+      expect(api.leaveNotices, <String?>['memberLeave_1']);
+      harness.dispose();
+    });
+
     test('an undisturbed leave names its proof and goes once', () async {
       final (api, harness, crypto) = await start();
       expect(await harness.state.leaveConversation('conv_1'), isTrue);

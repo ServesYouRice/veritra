@@ -21,11 +21,13 @@ import '../sync/sync_recovery.dart';
 import 'backup_exclusion.dart';
 import 'encrypted_database.dart';
 import 'message_search.dart';
+import 'history_actions.dart';
 import 'history_snapshot.dart';
 import 'notice_outbox.dart';
 import 'invite_anchor.dart';
 import 'governance_observation.dart';
 export 'governance_observation.dart';
+export 'history_actions.dart' show c7ImportSetting;
 export 'invite_anchor.dart';
 
 export 'notice_outbox.dart';
@@ -380,11 +382,6 @@ String c7GroupSetting(String conversationId) => 'c7.group.$conversationId';
 /// (`mobile/lib/crypto/c7_channel_book.dart`).
 String c7ChannelSetting(String conversationId, String channelId) =>
     'c7.chan.$conversationId|$channelId';
-
-/// The sealed setting that holds a newcomer's C7 import state in one group:
-/// paging cursors, the former-member keys and the posts verified with them
-/// (`mobile/lib/crypto/c7_import.dart`).
-String c7ImportSetting(String conversationId) => 'c7.import.$conversationId';
 
 /// Every C7 setting starts with this; the leak tests scan for it.
 const String c7SettingPrefix = 'c7.';
@@ -1314,7 +1311,7 @@ class MemoryLocalStore implements LocalStore {
       <String, AcceptedCommunityInfo>{};
   final Map<String, ReportKeyPin> _reportKeyPins = <String, ReportKeyPin>{};
   final Set<String> _filedReports = <String>{};
-  _MemoryMessageHistory _history = _MemoryMessageHistory();
+  late _MemoryMessageHistory _history = _MemoryMessageHistory(_historyScope);
   final Map<String, LocalConversationPref> _conversationPrefs = {};
   String? _syncLeaseKey;
   SyncRecovery? _syncRecovery;
@@ -1379,9 +1376,75 @@ class MemoryLocalStore implements LocalStore {
     List<MessageEffect> effects, {
     Map<String, String?> c7Settings = const <String, String?>{},
   }) async {
-    _applyHistoryEffects(effects);
+    final settings = <String, String?>{..._settings, ...c7Settings};
+    HistoryScope scopeOf(String conversationId, String? channelId) =>
+        _scopeIn(settings, conversationId, channelId);
+    final next = _history.copy();
+    final namespace = _historyNamespace.copy();
+    final plan = planHistoryPage(
+      effects,
+      known: next.actions.values,
+      present: next._messages.keys.toSet(),
+      firstOrder: next.actions.values.fold(0, (low, a) => min(low, a.order)) -
+          effects.length,
+    );
+    next.apply(
+      plan.apply,
+      namespace: namespace,
+      accountId: _session?.accountId,
+      history: true,
+    );
+    final unclaimed = <HistoryAction>[];
+    for (final action in plan.actions) {
+      if (scopeOf(action.conversationId, action.channelId) !=
+          HistoryScope.closed) {
+        next.actions[action.identity] = action;
+      } else {
+        unclaimed.add(action);
+      }
+    }
+    // A channel whose last page this was: nothing is remembered longer.
+    next.actions.removeWhere((_, action) {
+      final closed = scopeOf(action.conversationId, action.channelId) ==
+          HistoryScope.closed;
+      if (closed && !action.live) unclaimed.add(action);
+      return closed;
+    });
+    if (_session?.accountId case final accountId?) {
+      keepUnclaimedActions(namespace, unclaimed, accountId);
+    }
+    _history = next;
+    _historyNamespace = namespace;
+    for (final effect in effects.whereType<ProfileKeyEffect>()) {
+      _storeProfileKey(effect);
+    }
     _applyC7Settings(c7Settings);
   }
+
+  /// Applies [effects] as a live message does.
+  @visibleForTesting
+  void applyLiveEffectsForTesting(List<MessageEffect> effects) =>
+      _applyHistoryEffects(effects);
+
+  /// What is remembered between two pages of earlier posts.
+  @visibleForTesting
+  List<HistoryAction> historyActionsForTesting() =>
+      _history.actions.values.toList(growable: false);
+
+  static HistoryScope _scopeIn(
+    Map<String, String?> settings,
+    String conversationId,
+    String? channelId,
+  ) =>
+      historyScopeOf(
+        conversationId,
+        channelId,
+        moves: settings[c7MovesSetting],
+        import: settings[c7ImportSetting(conversationId)],
+      );
+
+  HistoryScope _historyScope(String conversationId, String? channelId) =>
+      _scopeIn(_settings, conversationId, channelId);
 
   @override
   Future<int> moveChannelRows({
@@ -3547,6 +3610,12 @@ final class _HideKept {
 }
 
 class _MemoryMessageHistory {
+  _MemoryMessageHistory(this.scopeOf);
+
+  final HistoryScope Function(String conversationId, String? channelId) scopeOf;
+
+  /// The actions of earlier posts while pages are left, by identity.
+  final Map<String, HistoryAction> actions = {};
   final Map<String, LocalPin> pins = {};
   final Map<String, LocalPendingPin> pendingPins = {};
   final Map<String, int> starred = {};
@@ -3586,17 +3655,19 @@ class _MemoryMessageHistory {
     starred.clear();
     pendingPins.clear();
     hideKept.clear();
+    actions.clear();
     _messages.clear();
     _reactions.clear();
   }
 
   _MemoryMessageHistory copy() {
-    final next = _MemoryMessageHistory()
+    final next = _MemoryMessageHistory(scopeOf)
       ..replace(allMessages(), allReactions());
     next.pins.addAll(pins);
     next.pendingPins.addAll(pendingPins);
     next.starred.addAll(starred);
     next.hideKept.addAll(hideKept);
+    next.actions.addAll(actions);
     return next;
   }
 
@@ -3604,8 +3675,10 @@ class _MemoryMessageHistory {
     List<MessageEffect> effects, {
     required HistoryNamespace namespace,
     String? accountId,
+    bool history = false,
   }) {
     for (final effect in effects) {
+      if (!history) _rememberLiveAction(effect);
       // U16: a change to a message whose hide can be undone makes it final,
       // as in the encrypted database.
       if (hideKept.isNotEmpty) {
@@ -3648,9 +3721,11 @@ class _MemoryMessageHistory {
         case EditMessageEffect():
           final target = _messages[effect.targetKey];
           if (target == null) {
-            deferHistoryEffect(namespace, effect, accountId);
+            if (!history) deferHistoryEffect(namespace, effect, accountId);
             continue;
           }
+          // An edit this device knows of already, and one made since, stay.
+          if (history && (target.editedAt ?? 0) > effect.at) continue;
           if (target.senderAccountId != effect.editorAccountId ||
               target.hiddenAt != null ||
               target.channelId != effect.channelId ||
@@ -3668,12 +3743,13 @@ class _MemoryMessageHistory {
             formatJson: Value(effect.formatJson),
             senderRemoved:
                 effect.senderRemoved ? const Value(true) : const Value.absent(),
+            c7Former: formerMarkAfterEdit(target, effect),
           );
           markLiveHistoryEffect(namespace, effect, effect.targetKey);
         case DeleteMessageEffect():
           final target = _messages[effect.targetKey];
           if (target == null) {
-            deferHistoryEffect(namespace, effect, accountId);
+            if (!history) deferHistoryEffect(namespace, effect, accountId);
             continue;
           }
           if (!effect.allows(target.senderAccountId) ||
@@ -3725,6 +3801,7 @@ class _MemoryMessageHistory {
                       reactionTarget.kind != LocalMessageKind.attachment))) {
             continue;
           }
+          if (history && (_reactions[id]?.updatedAt ?? 0) > effect.at) continue;
           if (effect.reaction.isEmpty) {
             _reactions.remove(id);
           } else {
@@ -3734,6 +3811,7 @@ class _MemoryMessageHistory {
               reaction: effect.reaction,
               updatedAt: effect.at,
               senderRemoved: effect.senderRemoved ? true : null,
+              c7Former: effect.c7Former,
             );
           }
         case PollVoteEffect():
@@ -3823,6 +3901,25 @@ class _MemoryMessageHistory {
           trimPins(effect.conversationId, effect.channelId);
       }
     }
+  }
+
+  /// As the encrypted database's: a page of earlier posts must not undo it.
+  void _rememberLiveAction(MessageEffect effect) {
+    if (effect is InsertMessageEffect || effect is DeleteMessageEffect) return;
+    final action = HistoryAction.of(
+      effect,
+      order: actions.values.fold(0, (high, a) => max(high, a.order)) + 1,
+      live: true,
+    );
+    if (action == null) return;
+    final scope = scopeOf(action.conversationId, action.channelId);
+    final held = _messages.containsKey(action.targetKey);
+    if (scope == HistoryScope.closed ||
+        (held && scope == HistoryScope.paging)) {
+      return;
+    }
+    actions[action.identity] =
+        held || effect is EditMessageEffect ? action.applied() : action;
   }
 
   /// Keeps the newest [pinLimitPerChat] pins of one chat or channel.

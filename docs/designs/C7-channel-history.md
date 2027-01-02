@@ -1454,8 +1454,9 @@ and may be proposed again. Built on `feat/c7-full`, one commit per step:
   - **Two passes.** The authors' own deletes are applied as a set first (a
     deleted post is never inserted, nor any action on it), then the posts
     oldest first, then the other actions in order (a moderator's delete
-    is one of them); an edit whose target is outside the page takes the
-    existing deferred-effect path. Rows are `received` (no notice, and
+    is one of them); an action whose target is outside the page is
+    remembered until an older page brings it (docs/crypto.md, "Actions of
+    a later page"). Rows are `received` (no notice, and
     unread counts come from the server), keyed by message key with
     insert-or-ignore, so a re-run after a crash or a later page adds no
     duplicate. Each post's row records its generation (`c7_gen`, decision
@@ -1631,7 +1632,8 @@ and may be proposed again. Built on `feat/c7-full`, one commit per step:
   record and the moved fetch), `c3_community_info_service_test.dart` (the
   explicit rehome), the server tests named in docs/crypto.md. Since
   2027-01-01 every page of the old stream is imported, one a pass, with the
-  place kept in the move (docs/crypto.md, "Pages"). Residuals: a channel moved back and forth between the same two
+  place kept in the move (docs/crypto.md, "Pages" and "Actions of a later
+  page"). Residuals: a channel moved back and forth between the same two
   conversations is noted per direction, the mover's note replacing the
   older one; open-to-private makes a conversation with the mover alone
   and members are added afterwards (owner question below). ABI 25 stays

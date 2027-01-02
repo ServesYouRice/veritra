@@ -500,7 +500,8 @@ void _removedSenderTests() {
             reaction: reaction,
             at: 4,
             conversationId: 'conv',
-            senderRemoved: removed),
+            senderRemoved: removed,
+            c7Former: account == 'dave' ? C7FormerMark.unnamed : null),
     ]);
     await state.refreshHistory('conv');
     await tester.pumpWidget(
@@ -518,9 +519,11 @@ void _removedSenderTests() {
         isNot(contains('Sent from a device')));
     // A reaction from a removed device is marked under the message it is on.
     final reacted = englishL10n.chatReactionFromRemovedDevice('👍');
-    expect(find.text(reacted), findsOneWidget);
-    expect(
-        tester.getSemantics(find.text('plain words')).label, contains(reacted));
+    // So is one that came with history from a former member's device.
+    final former = englishL10n.chatReactionFromFormerMember('🎉');
+    expect(find.text('$reacted\n$former'), findsOneWidget);
+    expect(tester.getSemantics(find.text('plain words')).label,
+        allOf(contains(reacted), contains(former)));
     await tester.pumpWidget(const SizedBox());
     state.dispose();
   });

@@ -2406,6 +2406,11 @@ class AppLocalizationsSr extends AppLocalizations {
   }
 
   @override
+  String chatReactionFromFormerMember(String reaction) {
+    return '$reaction од бившег члана';
+  }
+
+  @override
   String chatDevicesNotJoined(String name) {
     return 'Неки уређаји корисника $name се још нису придружили.';
   }
@@ -8431,6 +8436,11 @@ class AppLocalizationsSrLatn extends AppLocalizationsSr {
   @override
   String chatReactionFromRemovedDevice(String reaction) {
     return '$reaction poslato sa uklonjenog uređaja';
+  }
+
+  @override
+  String chatReactionFromFormerMember(String reaction) {
+    return '$reaction od bivšeg člana';
   }
 
   @override

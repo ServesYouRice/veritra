@@ -3963,6 +3963,12 @@ abstract class AppLocalizations {
   /// **'{reaction} sent from a removed device'**
   String chatReactionFromRemovedDevice(String reaction);
 
+  /// No description provided for @chatReactionFromFormerMember.
+  ///
+  /// In en, this message translates to:
+  /// **'{reaction} from a former member'**
+  String chatReactionFromFormerMember(String reaction);
+
   /// No description provided for @chatDevicesNotJoined.
   ///
   /// In en, this message translates to:

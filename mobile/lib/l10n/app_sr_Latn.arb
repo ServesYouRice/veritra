@@ -645,6 +645,7 @@
   "chatSentFromRemovedDevice": "Poslato sa uređaja koji je uklonjen sa naloga korisnika {name}",
   "chatSentFromOwnRemovedDevice": "Poslato sa uređaja koji ste uklonili",
   "chatReactionFromRemovedDevice": "{reaction} poslato sa uklonjenog uređaja",
+  "chatReactionFromFormerMember": "{reaction} od bivšeg člana",
   "chatDevicesNotJoined": "Neki uređaji korisnika {name} se još nisu pridružili.",
   "chatHoldNotSetUp": "Ovo ćaskanje još nije spremno na ovom uređaju, pa ništa ne može da se pošalje.",
   "chatHoldFinishSetUp": "Završi podešavanje",
