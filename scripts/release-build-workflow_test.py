@@ -31,7 +31,15 @@ style these files use). The policy:
 - a run from another branch than main fails (the not-main job);
 - release-build.yml's jobs name ubuntu-26.04, not a moving label, and the
   image artifact is kept seven days;
-- every run: step with a pipe uses shell: bash (pipefail).
+- every run: step with a pipe uses shell: bash (pipefail);
+- the checks run: the two steps release-build.yml depends on are the ones in
+  CHECK_STEPS, word for word, and every line in CI_CHECKS stands as a line of
+  its own in its ci.yml job. Nothing around them can switch them off: no
+  condition, variable, default shell, other checkout or path filter that is
+  not named below, and no shell that goes on after a failure. The image that
+  is saved and uploaded is the one the check step just made.
+
+Whoever changes a check changes it here too, so a reviewer sees both.
 
 Each case below also breaks a copy of the files on purpose and requires the
 policy to catch it, so the checks are shown to fail, not only to pass.
@@ -57,6 +65,117 @@ RUNNER = "ubuntu-26.04"
 PINNED = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}")
 # A run: line in the upload job that would run code from the repository.
 REPOSITORY_CODE = re.compile(r"scripts/|\.github/|(^|[\s;&|(])\./|\b(sh|bash|python3?|go|cargo|make|node|npm|npx)\s")
+
+# The steps of release-build.yml that check, word for word without comments.
+CHECK_STEPS = {
+    "build": r"""
+      - name: Check, scan, build and smoke-test the image (no push)
+        id: release
+        shell: bash
+        env:
+          SMOKE_TMPDIR: /dev/shm
+        run: |
+          test "$(trivy --version | sed -n 's/^Version: //p')" = "0.77.0"
+          test "$(git rev-parse --verify 'HEAD^{commit}')" = "$GITHUB_SHA"
+          VERITRA_IMAGE_REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
+          export VERITRA_IMAGE_REPO
+          bash scripts/release-image.sh --no-push
+          echo "image=$VERITRA_IMAGE_REPO:$(git rev-parse --short=12 "$GITHUB_SHA")" >> "$GITHUB_OUTPUT"
+""",
+    "evidence": r"""
+      - name: Require complete CI evidence for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          GITHUB_SHA="$GITHUB_SHA" python3 scripts/check-ci-evidence.py > "$RUNNER_TEMP/ci-evidence.json"
+          echo "CI evidence found for $GITHUB_SHA"
+""",
+}
+# What each other job of ci.yml checks: whole lines of its steps.
+CI_CHECKS = {
+    "server": (
+        "run: go test -race -timeout 15m -coverprofile=coverage.out ./...",
+        'unformatted="$(gofmt -l .)"',
+        "run: go vet ./...",
+        "go vet -tags veritra_testhooks ./cmd/messenger-server ./internal/storage",
+        "python3 ../scripts/check-coverage.py",
+    ),
+    "crypto": (
+        "run: cargo test --release --locked",
+        "run: cargo fmt --check && cargo clippy --all-targets -- -D warnings",
+        "run: sh scripts/check-sdk.sh test && sh scripts/check-sdk.sh lint",
+    ),
+    "mobile": (
+        "sh scripts/verify-mobile-crypto.sh android",
+        "run: sh scripts/check-conflict-markers.sh",
+        "run: sh scripts/check-demo-boundary.sh",
+        "run: sh scripts/check-mobile-dependencies.sh",
+        "run: sh ../scripts/check-dart-licenses.sh",
+        "run: flutter test --coverage",
+        'VERITRA_REQUIRE_NATIVE_CRYPTO: "1"',
+        "python3 ../scripts/check-coverage.py",
+        "run: flutter analyze",
+        "run: sh scripts/test-api-contracts.sh",
+        "run: sh scripts/test-demo-e2e.sh",
+        "run: sh scripts/test-c7-e2e.sh",
+        "run: sh scripts/test-live-e2e.sh",
+        "run: sh scripts/test-android-rules.sh",
+        "run: dart format --set-exit-if-changed .",
+        "run: flutter build apk --release --flavor play",
+        "run: flutter build apk --release --flavor fdroid",
+    ),
+    "mobile-ios": (
+        "sh scripts/verify-mobile-crypto.sh ios",
+        "run: flutter build ios --simulator --debug",
+    ),
+    "desktop-linux": ("run: test -s mobile/build/linux/x64/release/bundle/lib/libprivate_messenger_crypto.so",),
+    "desktop-windows": (
+        "run: ./scripts/test-demo-e2e.ps1",
+        "run: flutter test test/message_search_test.dart",
+    ),
+    "desktop-macos": ("grep -q ' _pm_crypto_abi_version$' \"symbols-$arch.txt\"",),
+    "compose-smoke": (
+        "run: sh scripts/check-go-toolchain.sh",
+        "run: docker compose -f deploy/docker-compose.yml -f deploy/docker-compose.build.yml up --wait --wait-timeout 120",
+        "run: curl --fail --silent --show-error http://127.0.0.1:8080/healthz",
+        "test \"$(docker inspect --format '{{.HostConfig.ReadonlyRootfs}}' \"$container\")\" = \"true\"",
+    ),
+    "notify-image": ("file: sdk/notify/Dockerfile",),
+    "licenses": (
+        "run: ./scripts/license-check.sh",
+        "python3 scripts/check-ci-evidence_test.py",
+        "python3 scripts/release-image_test.py",
+        "python3 scripts/release-build-workflow_test.py",
+    ),
+    "vulnerabilities": (
+        "run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...",
+        "run: sh ../../scripts/audit-rust.sh",
+    ),
+}
+# The only conditions, variables and shells the steps may have.
+CONDITIONS = {
+    ("upload", "steps.existing.outputs.exists == 'false'"),
+    ("mobile", "${{ vars.VERITRA_FDROID_BUILD == 'true' }}"),
+    ("compose-smoke", "always()"),  # takes the deployment down
+}
+CI_VARIABLES = {
+    "VERITRA_CRYPTO_LIBRARY", "VERITRA_REQUIRE_NATIVE_CRYPTO", "VERITRA_IMAGE",
+    "PRIVATE_MESSENGER_PUBLIC_ORIGIN", "PRIVATE_MESSENGER_SETUP_TOKEN",
+}
+SHELLS = {"release-build.yml": {"bash"}, "ci.yml": {"bash", "pwsh"}}
+WORKFLOW_KEYS = {"name", "on", "permissions", "concurrency", "jobs"}
+JOB_KEYS = {"if", "needs", "runs-on", "timeout-minutes", "permissions", "continue-on-error", "concurrency", "env", "steps"}
+STEP_KEYS = {"name", "id", "if", "uses", "with", "env", "shell", "run", "working-directory"}
+# The image is made from these, so a change to them must start a build.
+IMAGE_PATHS = {"server/**", ".go-version", ".dockerignore", "deploy/**", "scripts/release-image.sh"}
+MAIN = "github.ref == 'refs/heads/main'"
+FULL = "github.event_name == 'workflow_dispatch' && inputs.full"
+# Shell that goes on after a failure, or ends a step early as a success.
+PASSED_OVER = re.compile(
+    r"(?m)\bset \+|\|\|\s*(?:true|:|echo|printf)(?!\w)|;\s*(?:true|:)\s*$|\b(?:exit|return) 0\b|\btrap\b|[^&]&\s*$"
+)
+OTHER_CODE = re.compile(r"\bgit (?:-\S+ )*(?:checkout|switch|reset|restore|stash|apply|am|pull|merge|revert|cherry-pick|rm)\b")
 
 
 def required_ci_jobs() -> tuple[str, ...]:
@@ -143,6 +262,16 @@ def steps(job_lines: list[str]) -> list[list[str]]:
         elif result and indent(line) > 6:
             result[-1].append(line)
     return result
+
+
+def step_lines(step: list[str]) -> list[str]:
+    """The lines of a step without indentation and without the list dash."""
+    return [line.strip().removeprefix("- ") for line in step]
+
+
+def step_keys(step: list[str]) -> list[str]:
+    lines = ["        " + step[0][8:], *step[1:]]
+    return [line.split(":", 1)[0].strip() for line in lines if indent(line) == 8]
 
 
 def uses(lines: list[str]) -> list[str]:
@@ -356,6 +485,107 @@ def violations(release: str, ci: str, action: str) -> list[str]:
             ]
             if any(re.search(r"(^|[^|])\|([^|]|$)", line) for line in body) and not any(re.match(r"^\s*shell: bash\s*$", line) for line in step):
                 found.append(f"release-build.yml: a step of job {name} pipes without shell: bash")
+    return found + switched_off(release, ci)
+
+
+def switched_off(release: str, ci: str) -> list[str]:
+    """The checks that do not run, or whose failure would not stop the image."""
+    found: list[str] = []
+    for label, text in (("release-build.yml", release), ("ci.yml", ci)):
+        lines = significant(text.splitlines())
+        top = [line.split(":", 1)[0] for line in lines if indent(line) == 0]
+        if not set(top) <= WORKFLOW_KEYS or len(top) != len(set(top)):
+            found.append(f"{label} sets something for every job: {sorted(set(top) - WORKFLOW_KEYS)}")
+        if re.search(r"GITHUB_ENV|BASH_ENV", "\n".join(lines)):
+            found.append(f"{label}: a step sets variables for the steps after it")
+        names = [line.strip() for line in children(lines, "jobs", 0)[1] if indent(line) == 2]  # type: ignore[index]
+        if any(not re.fullmatch(r"[a-z-]+:", name) for name in names) or len(names) != len(set(names)):
+            found.append(f"{label} has a job name this test does not read")
+        for name, job in jobs(text).items():
+            where = f"{label}: job {name}"
+            keys = [line.split(":", 1)[0].strip() for line in job if indent(line) == 4]
+            if not set(keys) <= JOB_KEYS or len(keys) != len(set(keys)):
+                found.append(f"{where} has a setting this test does not know")
+            variables = children(job, "env", 4)
+            if variables is not None and (label != "ci.yml" or not set(mapping_keys(variables[1])) <= CI_VARIABLES or variables[0]):
+                found.append(f"{where} sets variables for its checks")
+            for step in steps(job):
+                keys = step_keys(step)
+                block = "\n".join(run_blocks(step))
+                if not set(keys) <= STEP_KEYS or len(keys) != len(set(keys)):
+                    found.append(f"{where} has a step with a setting this test does not know")
+                condition = children(step, "if", 8)
+                if condition is not None and (name, condition[0]) not in CONDITIONS or step[0].startswith("      - if:"):
+                    found.append(f"{where} can skip a step")
+                shell = children(step, "shell", 8)
+                if shell is not None and shell[0] not in SHELLS[label]:
+                    found.append(f"{where} has a shell that hides a failure")
+                if PASSED_OVER.search(block):
+                    found.append(f"{where} passes over a failure")
+                if OTHER_CODE.search(block):
+                    found.append(f"{where} changes the code it checks")
+                body = block.split("\n")
+                for line, after in zip(body, body[1:] + [""]):
+                    if "::error::" in line and "exit 1" not in line and after.strip() != "exit 1":
+                        found.append(f"{where} reports an error and goes on")
+                if any(ref.startswith("actions/checkout@") for ref in uses(step)):
+                    given = children(step, "with", 8)
+                    allowed = {"persist-credentials", "fetch-depth"}
+                    if name in ("checked", "release-checked"):
+                        allowed.add("sparse-checkout")
+                    if given is not None and not set(mapping_keys(given[1])) <= allowed:
+                        found.append(f"{where} checks out something else than the commit")
+                environment = children(step, "env", 8)
+                if label == "ci.yml" and environment is not None and not set(mapping_keys(environment[1])) <= CI_VARIABLES:
+                    found.append(f"{where} sets variables for its checks")
+
+    # release-build.yml: the check steps, and the jobs that wait for them.
+    release_jobs = jobs(release)
+    wanted_if = {
+        "build": f"{MAIN} && !({FULL})", "upload": f"{MAIN} && !({FULL})",
+        "evidence": f"{MAIN} && {FULL}", "checked": f"{MAIN} && {FULL}",
+    }
+    if set(release_jobs) != {"not-main", *wanted_if}:
+        found.append("release-build.yml: a job is missing or unknown")
+    for name, wanted in wanted_if.items():
+        condition = children(release_jobs.get(name, []), "if", 4)
+        # always() or !failure() would run the job after a failed check.
+        if condition is None or condition[0] != wanted:
+            found.append(f"release-build.yml: job {name} runs in the wrong kind of run")
+    for name, before in (("upload", "build"), ("checked", "evidence")):
+        needs = children(release_jobs.get(name, []), "needs", 4)
+        if needs is None or inline_list(needs[0]) != [before]:
+            found.append(f"release-build.yml: job {name} does not wait for {before}")
+    for name, block in CHECK_STEPS.items():
+        wanted_step = block.strip("\n").split("\n")
+        job_steps = steps(release_jobs.get(name, []))
+        if job_steps.count(wanted_step) != 1:
+            found.append(f"release-build.yml: job {name} does not run its check as CHECK_STEPS holds it")
+        for index, step in enumerate(job_steps):
+            if "docker save " in "\n".join(step) and (
+                job_steps[index - 1] != wanted_step or "          IMAGE: ${{ steps.release.outputs.image }}" not in step
+            ):
+                found.append("release-build.yml saves another image than the one its check just made")
+    if "          SOURCE: ${{ steps.load.outputs.ref }}" not in release_jobs.get("upload", []):
+        found.append("release-build.yml uploads another image than the one it loaded")
+    push = children(children(significant(release.splitlines()), "on", 0)[1], "push", 2)  # type: ignore[index]
+    filters = mapping_keys(push[1]) if push is not None else []
+    paths = [line.strip()[2:].strip('"') for line in (children(push[1], "paths", 4) or ("", []))[1]] if push is not None else []
+    if filters != ["branches", "paths"] or not IMAGE_PATHS <= set(paths) or any(path.startswith("!") for path in paths):
+        found.append("release-build.yml: a change to the image can merge without a build")
+
+    # ci.yml: it runs on every push, and its jobs run what CI_CHECKS lists.
+    trigger = children(significant(ci.splitlines()), "on", 0)
+    if trigger is None or [line.strip() for line in trigger[1]] != ["push:", "pull_request:"]:
+        found.append("ci.yml does not run on every push")
+    ci_jobs = jobs(ci)
+    if set(ci_jobs) - {"release-checked"} != set(CI_CHECKS):
+        found.append("ci.yml: the jobs are not the ones in CI_CHECKS")
+    for name, wanted_lines in CI_CHECKS.items():
+        present = {line for step in steps(ci_jobs.get(name, [])) for line in step_lines(step)}
+        for wanted in wanted_lines:
+            if wanted not in present:
+                found.append(f"ci.yml: job {name} does not run: {wanted}")
     return found
 
 
@@ -677,6 +907,118 @@ def test_runner_and_retention() -> None:
     )
 
 
+def inserted(text: str, before: str, new: str) -> str:
+    return replaced(text, before, new + before)
+
+
+def in_job(text: str, name: str, old: str, new: str) -> str:
+    """One replacement inside one job, so the same words elsewhere stay."""
+    start = text.index(f"\n  {name}:\n") + 1
+    return text[:start] + replaced(text[start:], old, new)
+
+
+def without_comments(text: str) -> str:
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#")) + "\n"
+
+
+def ways_to_switch_off(command: str) -> tuple[str, ...]:
+    return (f"echo {command}", f"# {command}", f"{command} || true", f"{command}; true", f"{command} | tee check.log",
+            f"{command} &", f"if ! {command}; then echo failed; fi", f"set +e; {command}", f"exit 0; {command}")
+
+
+def test_the_release_checks_cannot_be_switched_off() -> None:
+    for name, raw in CHECK_STEPS.items():
+        block = raw.strip("\n") + "\n"
+        first, rest = block.split("\n", 1)
+        unchecked = f"job {name} does not run its check as CHECK_STEPS holds it"
+
+        def changed(new: str, expected: str = unchecked, label: str = "") -> None:
+            broken(label or new, lambda r, c, a: (replaced(without_comments(r), block, new), c, a), expected)
+
+        changed("", label=f"{name}: step removed")
+        changed(f"{first}\n        run: echo checked\n")
+        for setting in ("if: false", "if: success()", "continue-on-error: true", "shell: bash {0}",
+                        'env:\n          SKIP_CHECKS: "1"', "working-directory: docs"):
+            changed(f"{first}\n        {setting}\n{rest}")
+        for line in [line for line in rest.splitlines() if indent(line) == 10 and not re.match(r"\s*[A-Z_]+: ", line)]:
+            for new in ways_to_switch_off(line.strip()):
+                changed(block.replace(line, " " * 10 + new))
+        for setting, expected in (
+            ('env:\n      SKIP_CHECKS: "1"', "sets variables for its checks"),
+            ("defaults:\n      run:\n        shell: bash {0}", "a setting this test does not know"),
+            ("continue-on-error: true", "has continue-on-error"),
+        ):
+            broken(f"{name}: {setting}", lambda r, c, a: (in_job(r, name, "    steps:\n", f"    {setting}\n    steps:\n"), c, a), expected)
+    broken("a flag that skips the start of the image",
+           lambda r, c, a: (replaced(r, "bash scripts/release-image.sh --no-push\n", "bash scripts/release-image.sh --no-push --skip-smoke\n"), c, a),
+           "job build does not run its check as CHECK_STEPS holds it")
+
+
+def test_nothing_around_the_release_checks_switches_them_off() -> None:
+    cases = (
+        ("variables for every job", "\njobs:\n", '\nenv:\n  SKIP_CHECKS: "1"\n\njobs:\n', "sets something for every job"),
+        ("a default shell", "\njobs:\n", "\ndefaults:\n  run:\n    shell: bash {0}\n\njobs:\n", "sets something for every job"),
+        ("another commit", "          fetch-depth: 0\n", "          fetch-depth: 0\n          ref: v1\n", "something else than the commit"),
+        ("another commit by hand", "      - name: Install pinned Trivy\n",
+         "      - run: git checkout HEAD~1\n      - name: Install pinned Trivy\n", "changes the code it checks"),
+        ("variables from an earlier step", "      - name: Install pinned Trivy\n",
+         "      - run: echo SKIP_CHECKS=1 >> \"$GITHUB_ENV\"\n      - name: Install pinned Trivy\n", "sets variables for the steps after it"),
+        ("a skipped install", "      - name: Install pinned Trivy\n", "      - name: Install pinned Trivy\n        if: false\n", "can skip a step"),
+        ("another image saved", "IMAGE: ${{ steps.release.outputs.image }}", "IMAGE: alpine", "saves another image"),
+        ("another image built after the check", "      - name: Save the image\n",
+         "      - run: docker build -t other .\n      - name: Save the image\n", "saves another image"),
+        ("another image uploaded", "SOURCE: ${{ steps.load.outputs.ref }}", "SOURCE: alpine", "uploads another image"),
+        ("an excluded path", '      - "server/**"\n', '      - "server/**"\n      - "!server/internal/**"\n', "can merge without a build"),
+        ("a missing path", '      - "server/**"\n', "", "can merge without a build"),
+        ("the upload does not wait", "    needs: build\n", "", "job upload does not wait for build"),
+        ("the mark does not wait", "    needs: evidence\n", "", "job checked does not wait for evidence"),
+        ("a branch main does not hold", "ahead|identical) echo", "ahead|identical|diverged) echo", "does not require main"),
+        ("a wrong revision passes", "not $GITHUB_SHA\"\n            exit 1", "not $GITHUB_SHA\"\n            :", "reports an error and goes on"),
+        ("a shell without errexit", "        id: load\n        shell: bash\n", "        id: load\n        shell: bash {0}\n", "a shell that hides a failure"),
+    )
+    for label, old, new, expected in cases:
+        broken(label, lambda r, c, a: (replaced(r, old, new), c, a), expected)
+    for name, more in ((name, more) for name in ("build", "upload", "evidence", "checked") for more in ("always()", "!failure()", "false")):
+        guard = f"    if: {MAIN} && " + (FULL if name in ("evidence", "checked") else f"!({FULL})")
+        broken(f"{name} if {more}", lambda r, c, a: (in_job(r, name, guard, f"{guard} && {more}"), c, a), "in the wrong kind of run")
+
+
+def test_the_ci_checks_cannot_be_switched_off() -> None:
+    for name, commands in CI_CHECKS.items():
+        for command in commands:
+            missing = f"ci.yml: job {name} does not run: {command}"
+            if command.startswith("run: "):
+                ways = tuple(f"run: {new}" for new in ways_to_switch_off(command.removeprefix("run: ")))
+            elif re.match(r"[A-Za-z_]+: ", command):  # a variable or an input, not a command
+                ways = ("# off",)
+            else:
+                ways = ways_to_switch_off(command)
+            for new in ways:
+                broken(f"{name}: {new}", lambda r, c, a: (r, in_job(c, name, command, new), a), missing)
+        variable = '    env:\n      SKIP_CHECKS: "1"\n'
+        where = "    env:\n" if children(jobs(texts()[1])[name], "env", 4) is not None else "    steps:\n"
+        broken(f"{name}: a variable",
+               lambda r, c, a: (r, in_job(c, name, where, variable + ("" if "env" in where else where)), a), "sets variables for its checks")
+        for setting, expected in (
+            ("defaults:\n      run:\n        shell: bash {0}", "a setting this test does not know"),
+            ("if: false", f"job {name} has a job-level if:"),
+        ):
+            broken(f"{name}: {setting}", lambda r, c, a: (r, in_job(c, name, "    steps:\n", f"    {setting}\n    steps:\n"), a), expected)
+    run = "      - name: go vet\n"
+    for setting, expected in (
+        ("if: false", "can skip a step"), ("if: failure()", "can skip a step"), ("shell: bash {0}", "hides a failure"),
+        ("continue-on-error: true", "a setting this test does not know"), ('env:\n          GOFLAGS: "-run=None"', "sets variables"),
+    ):
+        broken(setting, lambda r, c, a: (r, replaced(c, run, f"{run}        {setting}\n"), a), expected)
+    broken("a path filter", lambda r, c, a: (r, replaced(c, "  push:\n", '  push:\n    paths:\n      - "docs/**"\n'), a), "does not run on every push")
+    broken("a failure passed over in a folded script",
+           lambda r, c, a: (r, in_job(c, "server", "          --go-profile coverage.out\n", "          --go-profile coverage.out || true\n"), a),
+           "passes over a failure")
+    broken("another commit", lambda r, c, a: (r, in_job(c, "crypto", "      - name: Install pinned Rust toolchain\n",
+                                                        "        with:\n          ref: v1\n      - name: Install pinned Rust toolchain\n"), a),
+           "something else than the commit")
+
+
 TESTS = (
     test_the_committed_files_pass,
     test_pull_request_trigger_is_refused,
@@ -697,6 +1039,9 @@ TESTS = (
     test_concurrency_and_pipefail,
     test_a_run_from_another_branch_fails,
     test_runner_and_retention,
+    test_the_release_checks_cannot_be_switched_off,
+    test_nothing_around_the_release_checks_switches_them_off,
+    test_the_ci_checks_cannot_be_switched_off,
 )
 
 
