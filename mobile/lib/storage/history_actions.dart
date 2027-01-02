@@ -32,12 +32,14 @@ enum HistoryScope {
   /// Nothing more comes: nothing is remembered.
   closed,
 
-  /// A newcomer's "Load earlier posts" has pages left.
+  /// A newcomer's "Load earlier posts" has pages left. They bring nothing
+  /// older about a post of this stream that is here, but may about one that
+  /// came with a finished move or as a copy ([HistoryAction.hasNoTime]).
   paging,
 
-  /// Pages are left and a channel moved here: the conversation takes posts
-  /// of two streams, or the same page twice, so an action on a post already
-  /// here is remembered too.
+  /// A move here has pages left: the conversation takes posts of two
+  /// streams, or the same page twice, so every action on a post already here
+  /// is remembered too.
   moved,
 }
 
@@ -59,8 +61,6 @@ HistoryScope historyScopeOf(
     }
   }
 
-  var moved = false;
-  var open = false;
   final known = decode(moves);
   for (final move in known is List ? known : const <Object?>[]) {
     if (move is! Map ||
@@ -68,19 +68,17 @@ HistoryScope historyScopeOf(
         (channelId != null && move['channel'] != channelId)) {
       continue;
     }
-    moved = true;
-    open = open || (move['wrap_key'] != null && move['imported'] != true);
+    if (move['wrap_key'] != null && move['imported'] != true) {
+      return HistoryScope.moved;
+    }
   }
   final state = decode(import);
   final cursors = state is Map ? state['cursors'] : null;
-  if (cursors is Map) {
-    open = open ||
-        (channelId == null
-            ? cursors.entries.any((e) => e.key != '' && e.value != null)
-            : cursors[channelId] != null);
-  }
-  if (!open) return HistoryScope.closed;
-  return moved ? HistoryScope.moved : HistoryScope.paging;
+  final open = cursors is Map &&
+      (channelId == null
+          ? cursors.entries.any((e) => e.key != '' && e.value != null)
+          : cursors[channelId] != null);
+  return open ? HistoryScope.paging : HistoryScope.closed;
 }
 
 /// What an action changes on its target.
@@ -126,8 +124,8 @@ class HistoryAction {
   /// later than every page.
   final String? stream;
 
-  /// What it does, while its post is still to come. Null once applied, and
-  /// once its text expired: no text is kept beside the message that holds it.
+  /// What it does, while its post is still to come. Null once applied: no
+  /// text is kept beside the message that holds it.
   final MessageEffect? effect;
 
   /// [effect] as an action, or null for one that names no stored target.
@@ -197,14 +195,33 @@ class HistoryAction {
   bool get mayOutliveImport =>
       effect is EditMessageEffect || effect is DeleteMessageEffect;
 
-  /// When what it holds must be gone, if ever.
+  /// Whether its post, once here, does not show when it was done: of a
+  /// reaction taken back, a vote, a close or a pin an older page could not
+  /// tell that it came later.
+  bool get hasNoTime => switch (effect) {
+        EditMessageEffect() || DeleteMessageEffect() => false,
+        ReactionEffect(:final reaction) => reaction.isEmpty,
+        _ => true,
+      };
+
+  /// When the text it holds must be gone, if ever.
   int? get expiresAt => switch (effect) {
-        EditMessageEffect(:final expiresAt) => expiresAt,
+        EditMessageEffect(:final body, :final expiresAt) =>
+          body.isEmpty ? null : expiresAt,
         _ => null,
       };
 
   /// This action without what it holds.
-  HistoryAction applied() => HistoryAction(
+  HistoryAction applied() => _with(null);
+
+  /// This edit without its text, which expired. That it replaced the text of
+  /// its post stays known ([textAfterEdit]).
+  HistoryAction withoutText() => _with(switch (effect) {
+        final EditMessageEffect e => e.withoutText(),
+        final other => other,
+      });
+
+  HistoryAction _with(MessageEffect? effect) => HistoryAction(
         kind: kind,
         conversationId: conversationId,
         channelId: channelId,
@@ -213,7 +230,7 @@ class HistoryAction {
         at: at,
         order: order,
         stream: stream,
-        effect: null,
+        effect: effect,
       );
 
   /// The order actions on one post are applied in.
@@ -355,39 +372,46 @@ class HistoryAction {
 /// How much may be remembered: a stream says how many actions there are, so
 /// neither it nor one account in it may decide how much this device stores.
 /// What does not fit is not remembered: then only the times of the post's own
-/// row guard it, and an action whose post is still to come is lost. A page's
-/// deletes always fit, or a deleted post would show.
+/// row guard it, and an action whose post is still to come is lost. Deletes
+/// have a larger room of their own, since a post shows without its delete:
+/// other actions take nothing of it, nor deletes of theirs.
 class HistoryRoom {
-  /// [used]: the actions and the characters they hold, per account.
-  HistoryRoom(Map<String, (int, int)> used) : _used = {...used} {
-    for (final (rows, text) in used.values) {
-      _rows += rows;
-      _text += text;
+  /// [used]: the actions and the characters they hold, per account, its
+  /// deletes (true) apart from the rest.
+  HistoryRoom(Map<(String, bool), (int, int)> used) : _used = {...used} {
+    for (final MapEntry(key: (_, deletes), value: (rows, text))
+        in used.entries) {
+      final (allRows, allText) = _all[deletes]!;
+      _all[deletes] = (allRows + rows, allText + text);
     }
   }
 
   static const rowLimit = 50000;
+  static const deleteLimit = 100000;
+
+  /// The characters of each of the two rooms.
   static const textLimit = 32 * 1024 * 1024;
 
-  /// One account takes at most this part of either limit.
+  /// One account takes at most this part of any limit.
   static const share = 4;
 
-  final Map<String, (int, int)> _used;
-  int _rows = 0, _text = 0;
+  final Map<(String, bool), (int, int)> _used;
+  final Map<bool, (int, int)> _all = {true: (0, 0), false: (0, 0)};
 
   bool take(HistoryAction action) {
+    final deletes = action.kind == HistoryActionKind.delete;
+    final limit = deletes ? deleteLimit : rowLimit;
     final size = action.encodeEffect()?.length ?? 0;
-    final (rows, text) = _used[action.actor] ?? (0, 0);
-    if (action.kind != HistoryActionKind.delete &&
-        (_rows >= rowLimit ||
-            _text + size > textLimit ||
-            rows >= rowLimit ~/ share ||
-            text + size > textLimit ~/ share)) {
+    final (rows, text) = _used[(action.actor, deletes)] ?? (0, 0);
+    final (allRows, allText) = _all[deletes]!;
+    if (allRows >= limit ||
+        allText + size > textLimit ||
+        rows >= limit ~/ share ||
+        text + size > textLimit ~/ share) {
       return false;
     }
-    _used[action.actor] = (rows + 1, text + size);
-    _rows++;
-    _text += size;
+    _used[(action.actor, deletes)] = (rows + 1, text + size);
+    _all[deletes] = (allRows + 1, allText + size);
     return true;
   }
 }
@@ -415,9 +439,14 @@ Set<String> historyPlanKeys(List<MessageEffect> effects) => <String>{
 /// [live]: an action that came live instead, which its caller applies.
 ///
 /// Of [historyPlanKeys], [known] are the remembered actions, [senders] the
-/// accounts that wrote the stored messages, and [deleted] the targets and
-/// accounts of the deletes that wait in the journal. [places] are the lowest
-/// and the highest [HistoryAction.order] in use, 0 with none.
+/// accounts that wrote the stored messages, [copies] those of them that came
+/// from another own device, and [deleted] the targets and accounts of the
+/// deletes that wait in the journal. [places] are the lowest and the highest
+/// [HistoryAction.order] in use, 0 with none.
+///
+/// What a copy says of itself is not proven, so a delete applied to one is
+/// kept for the post itself. With no [effects] the stored messages get what
+/// waited for them.
 ///
 /// Pages of one stream come newest first, so what is remembered of it wins,
 /// whatever the times say; within the page the later action does. Only
@@ -428,6 +457,7 @@ HistoryPlan planHistoryPage(
   List<MessageEffect> effects, {
   required Iterable<HistoryAction> known,
   required Map<String, String> senders,
+  required Set<String> copies,
   required Set<(String, String)> deleted,
   required ({int low, int high}) places,
   required HistoryRoom room,
@@ -436,6 +466,7 @@ HistoryPlan planHistoryPage(
 }) {
   final apply = <MessageEffect>[];
   final authors = <String, String>{...senders};
+  final copied = <String>{...copies};
   final found = <HistoryAction>[];
   // Above every place in use for a live action, below for a page.
   var order =
@@ -452,6 +483,7 @@ HistoryPlan planHistoryPage(
     }
     apply.add(effect);
     if (effect is InsertMessageEffect) {
+      if (copied.remove(effect.key)) authors.remove(effect.key);
       authors.putIfAbsent(effect.key, () => effect.senderAccountId);
     }
   }
@@ -483,7 +515,8 @@ HistoryPlan planHistoryPage(
         // anyone else counts for nothing anyway.
         rows.remove('${HistoryActionKind.edit}|${action.actor}');
         gone.add((action.targetKey, action.actor));
-        if (authors.containsKey(action.targetKey)) {
+        if (authors.containsKey(action.targetKey) &&
+            !copied.contains(action.targetKey)) {
           apply.add(action.effect!);
         } else if (!live && newer) {
           rows[action.subject] = action;
@@ -516,8 +549,11 @@ HistoryPlan planHistoryPage(
               ? effect.castBeforeClose()
               : effect,
         );
-        if (action.kind == HistoryActionKind.delete) continue;
-        row = action.applied();
+        if (action.kind != HistoryActionKind.delete) {
+          row = action.applied();
+        } else if (!copied.contains(target)) {
+          continue;
+        }
       }
       kept.add(row.order);
       if (!before.contains(row.order) || !identical(row, action)) put.add(row);
@@ -563,6 +599,14 @@ bool _settlePoll(Map<String, HistoryAction> rows, String? author) {
   }
   return author != null && closes.isNotEmpty;
 }
+
+/// The text an edit leaves on its post: none once the expiry its author
+/// signed has passed, as a message that comes expired is not stored. The post
+/// then shows that it was edited, never the text the edit replaced.
+String? textAfterEdit(String body, int? expiresAt) => expiresAt != null &&
+        (body.isEmpty || expiresAt <= DateTime.now().millisecondsSinceEpoch)
+    ? null
+    : body;
 
 /// The former-member mark of [target] once an edit with the mark [former] is
 /// applied: an edit from a device no longer in the group marks the text it

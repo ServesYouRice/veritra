@@ -2111,7 +2111,11 @@ Stage 1. Every later change is listed here for the G25 reviewer.
     imported, or a "Load earlier posts" cursor), the winning edit, delete,
     reaction, close and pin of each account on each post is remembered in
     `local_history_actions`, in the transaction of its page, so a restart
-    keeps it (`mobile/lib/storage/history_actions.dart`).
+    keeps it (`mobile/lib/storage/history_actions.dart`). Of a live action
+    on a post that is here, every one is remembered while a move has pages
+    left. With only a cursor left the own stream may still hold actions on
+    posts that the move or a copy brought, so what such a post does not show
+    the time of is remembered: a reaction taken back, a vote, a close, a pin.
     - *Which wins.* Of one stream the remembered one, whatever the times
       say, because the server's clock may step back: an older page changes
       nothing, nor does a page read again. Inside a page the later in the
@@ -2123,17 +2127,28 @@ Stage 1. Every later change is listed here for the G25 reviewer.
       poll's author is not known, one is kept for each stretch between two
       closes. Each reach of a moderator's delete is kept, so one without
       effect does not hide an older one that has it.
+    - *Copies.* A post from a restored backup or a linked device gets what
+      waits for it in the transaction of its import, and with each page,
+      also where the page holds the post and its delete. A copy does not
+      prove whose post it is, so a delete applied to one stays for the post
+      itself.
     - *What is kept.* What waits applies when its post comes. An applied
       action keeps no content, only that it was there. The text of an edit
       goes when the same account's delete is read or comes live, and when the
       expiry its author signed has passed (`expires_at`; also in the
-      deferred-effects journal, a new column there). Leaving or being removed
-      from a group drops its rows in the same transaction, with the moves
-      into it still to import; the rows of a channel that moves on go too,
-      since the move reads its pages from the first.
-    - *Bounds.* 50,000 rows and 32 Mi characters, a quarter of each for one
-      account. What does not fit is not remembered; deletes from a page
-      always are.
+      deferred-effects journal, a new column there). That there was an edit
+      stays known, and its post then shows as edited without a text, never
+      the text the edit replaced. An edit that comes expired, live or on a
+      page, leaves the same; one applied in time stays as long as its post.
+      Leaving or being removed from a group drops its rows in the same
+      transaction, with the moves into it still to import; the rows of a
+      channel that moves on go too, since the move reads its pages from the
+      first.
+    - *Bounds.* 50,000 rows and 32 Mi characters, and for deletes apart from
+      that 100,000 rows and 32 Mi characters, a quarter of each for one
+      account. What does not fit is not remembered, the oldest page's first:
+      a post whose delete did not fit shows. Triggers keep what each account
+      takes in `local_history_action_use`, so a live message counts no rows.
     - *After the last page* the rows go. The edits and deletes whose post
       never came move to the deferred-effects journal, which live messages
       share (a copy of the post may come from another own device), deletes

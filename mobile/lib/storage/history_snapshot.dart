@@ -226,6 +226,26 @@ class DeferredHistoryEffect {
   final bool senderRemoved;
   final int? c7Former, expiresAt;
 
+  /// When the text it holds must be gone, if ever.
+  int? get textExpiresAt => body?.isNotEmpty == true ? expiresAt : null;
+
+  /// This edit without its text, which expired. That it replaced the text of
+  /// its post stays known ([textAfterEdit]).
+  DeferredHistoryEffect withoutText() => DeferredHistoryEffect(
+        accountId: accountId,
+        conversationId: conversationId,
+        channelId: channelId,
+        targetKey: targetKey,
+        actorAccountId: actorAccountId,
+        deleted: deleted,
+        at: at,
+        order: order,
+        body: '',
+        senderRemoved: senderRemoved,
+        c7Former: c7Former,
+        expiresAt: expiresAt,
+      );
+
   /// Its size in the journal ([DeferredJournal.bytes]).
   late final int encodedBytes = utf8.encode(jsonEncode(toJson())).length;
   String get key => jsonEncode([
@@ -527,9 +547,10 @@ LocalMessage applyDeferredHistory(
         result.deletedAt == null &&
         result.hiddenAt == null &&
         result.senderHidden != true) {
+      final text = textAfterEdit(e.body!, e.expiresAt);
       result = result.copyWith(
-        body: Value(e.body),
-        formatJson: Value(e.formatJson),
+        body: Value(text),
+        formatJson: Value(text == null ? null : e.formatJson),
         editedAt: Value(e.at),
         senderRemoved:
             e.senderRemoved ? const Value(true) : const Value.absent(),

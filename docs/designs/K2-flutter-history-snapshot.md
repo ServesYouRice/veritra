@@ -84,6 +84,8 @@ oldest edit, or with none left its oldest deletion. Matching actor/scope
 effects apply atomically before imported rows/extras/FTS. A copied identity
 cannot discard mismatched live intents; only an authenticated direct target can
 establish that mismatch. Deletion intents remain terminal across later imports.
+An edit whose signed expiry passed while it waited loses its text but stays,
+so its post comes edited and without the text it replaced.
 The journal is backup-only state, never an exported command or MLS replay.
 Restored own bubbles display copied-history provenance and do not receive live
 delivery/read ticks.

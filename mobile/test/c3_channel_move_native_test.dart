@@ -13,7 +13,14 @@ import 'package:private_messenger/crypto/mls_commit_bundle.dart';
 import 'package:private_messenger/crypto/native_crypto_bindings.dart';
 import 'package:private_messenger/crypto/native_crypto_service.dart';
 import 'package:private_messenger/storage/encrypted_database.dart'
-    show C7FormerMark, DeleteMessageEffect, LocalMessage, MessageEffect;
+    show
+        C7FormerMark,
+        DeleteMessageEffect,
+        InsertMessageEffect,
+        LocalMessage,
+        LocalMessageKind,
+        LocalMessageState,
+        MessageEffect;
 import 'package:private_messenger/storage/history_snapshot.dart'
     show DeferredJournal;
 import 'package:private_messenger/storage/local_store.dart';
@@ -962,6 +969,51 @@ void main() {
       },
     );
     expect(await m.carol.service.c7MovedImportsDue(), isEmpty);
+  }, skip: skip);
+
+  test(
+      'a copy of a post is deleted by the page that holds the post and its '
+      'delete', () async {
+    final rows = <C7HistoryRow>[];
+    late final String target;
+    final m = await movedToOpen(
+      more: (alice, bob, secret) async {
+        target = '${bob.deviceId}:${secret.idempotencyKey}';
+        final delete = await bob.service.encryptPayload(
+          _private,
+          AppPayloadType.delete,
+          <String, Object?>{'message_id': target},
+        );
+        await bob.store.removePendingEnvelope(delete.idempotencyKey);
+        rows.addAll(<C7HistoryRow>[
+          _served(delete, bob, 'p2'),
+          _served(secret, bob, 'p1'),
+        ]);
+      },
+    );
+    m.carol.store.applyLiveEffectsForTesting(<MessageEffect>[
+      InsertMessageEffect(
+        key: target,
+        conversationId: _shared,
+        channelId: _channel,
+        senderAccountId: m.bob.accountId,
+        senderDeviceId: m.bob.deviceId,
+        kind: LocalMessageKind.text,
+        body: 'restored from a backup',
+        createdAt: 1,
+        state: LocalMessageState.restored,
+      ),
+    ]);
+    await m.carol.service.c7ImportMoved(
+      (await m.carol.service.c7MovedImportsDue()).single,
+      channel: C7HistoryPage(rows, complete: true),
+      groupLevel: const C7HistoryPage(<C7HistoryRow>[], complete: true),
+      keys: m.keys,
+    );
+    final post = (await m.carol.store.loadMessages(_shared))
+        .singleWhere((row) => row.key == target);
+    expect(post.body, isNull);
+    expect(post.deletedAt, isNotNull);
   }, skip: skip);
 
   test('a stream that never ends stops at the page limit', () async {

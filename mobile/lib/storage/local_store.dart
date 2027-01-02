@@ -1393,6 +1393,8 @@ class MemoryLocalStore implements LocalStore {
     for (final effect in effects.whereType<ProfileKeyEffect>()) {
       _storeProfileKey(effect);
     }
+    // A post that came between two pages gets what waited for it.
+    next.applyWaiting(namespace, _session?.accountId);
     // They say whether pages are left after this one.
     _writeSettings(c7Settings);
     final waiting = next.forgetClosed();
@@ -3230,6 +3232,7 @@ class MemoryLocalStore implements LocalStore {
       _conversationPrefs[p.conversationId] = p;
     }
     _historyNamespace = merge.namespace;
+    _history.applyWaiting(_historyNamespace, _session?.accountId);
   }
 
   @override
@@ -3392,9 +3395,12 @@ class MemoryLocalStore implements LocalStore {
     }
     final nowMs = at.millisecondsSinceEpoch;
     touched.addAll(_history.purgeExpired(nowMs));
-    _historyNamespace.deferred.removeWhere(
-      (_, e) => (e.expiresAt ?? nowMs + 1) <= nowMs,
-    );
+    final deferred = _historyNamespace.deferred;
+    for (final MapEntry(:key, value: effect) in deferred.entries.toList()) {
+      if ((effect.textExpiresAt ?? nowMs + 1) <= nowMs) {
+        deferred[key] = effect.withoutText();
+      }
+    }
     return touched;
   }
 
@@ -3409,7 +3415,7 @@ class MemoryLocalStore implements LocalStore {
       }
     }
     final fromHistory = _history.nextExpiry([
-      for (final e in _historyNamespace.deferred.values) e.expiresAt,
+      for (final e in _historyNamespace.deferred.values) e.textExpiresAt,
     ]);
     if (fromHistory != null && (next == null || fromHistory.isBefore(next))) {
       next = fromHistory;
@@ -3727,10 +3733,11 @@ class _MemoryMessageHistory {
               target.deletedAt != null) {
             continue;
           }
+          final text = textAfterEdit(effect.body, effect.expiresAt);
           _messages[effect.targetKey] = target.copyWith(
-            body: Value(effect.body),
+            body: Value(text),
             editedAt: Value(effect.at),
-            formatJson: Value(effect.formatJson),
+            formatJson: Value(text == null ? null : effect.formatJson),
             senderRemoved:
                 effect.senderRemoved ? const Value(true) : const Value.absent(),
             c7Former: formerMarkAfterEdit(target, effect.c7Former),
@@ -3901,27 +3908,47 @@ class _MemoryMessageHistory {
     final scope = scopeOf(action.conversationId, action.channelId);
     if (scope == HistoryScope.closed ||
         (scope == HistoryScope.paging &&
+            !action.hasNoTime &&
             _messages.containsKey(action.targetKey))) {
       return;
     }
     plan([effect], namespace, live: true);
   }
 
-  /// Plans [effects], remembers what the plan says and returns what it
-  /// applies.
+  /// As the encrypted database's: every message gets what waited for it.
+  void applyWaiting(HistoryNamespace namespace, String? accountId) {
+    final stored = <String>{
+      for (final a in actions)
+        if (_messages[a.targetKey] case final message?
+            when a.effect != null &&
+                (a.kind != HistoryActionKind.delete ||
+                    message.deletedAt == null))
+          a.targetKey,
+    };
+    apply(
+      plan(const <MessageEffect>[], namespace, stored: stored),
+      namespace: namespace,
+      accountId: accountId,
+      history: true,
+    );
+  }
+
+  /// Plans [effects] and what waited for [stored] messages, remembers what
+  /// the plan says and returns what it applies.
   List<MessageEffect> plan(
     List<MessageEffect> effects,
     HistoryNamespace namespace, {
+    Set<String> stored = const <String>{},
     String? movedFrom,
     bool live = false,
   }) {
-    final keys = historyPlanKeys(effects);
-    final used = <String, (int, int)>{};
+    final keys = {...stored, ...historyPlanKeys(effects)};
+    final used = <(String, bool), (int, int)>{};
     var low = 0, high = 0;
     for (final action in actions) {
-      final (rows, size) = used[action.actor] ?? (0, 0);
-      used[action.actor] =
-          (rows + 1, size + (action.encodeEffect()?.length ?? 0));
+      final account = (action.actor, action.kind == HistoryActionKind.delete);
+      final (rows, size) = used[account] ?? (0, 0);
+      used[account] = (rows + 1, size + (action.encodeEffect()?.length ?? 0));
       low = min(low, action.order);
       high = max(high, action.order);
     }
@@ -3931,6 +3958,10 @@ class _MemoryMessageHistory {
       senders: <String, String>{
         for (final key in keys)
           if (_messages[key] case final message?) key: message.senderAccountId,
+      },
+      copies: <String>{
+        for (final key in keys)
+          if (_messages[key]?.state == LocalMessageState.restored) key,
       },
       deleted: <(String, String)>{
         for (final e in namespace.deferred.values)
@@ -3949,13 +3980,18 @@ class _MemoryMessageHistory {
   }
 
   /// As the encrypted database's: nothing is remembered of a channel with no
-  /// page left to come. Returns what still waited for its post.
+  /// page left to come. Returns what still waited for its post, but for the
+  /// deletes that a copy of it got.
   List<HistoryAction> forgetClosed() {
     final waiting = <HistoryAction>[];
     actions.removeWhere((a) {
       final closed =
           scopeOf(a.conversationId, a.channelId) == HistoryScope.closed;
-      if (closed && a.effect != null) waiting.add(a);
+      if (closed &&
+          a.effect != null &&
+          _messages[a.targetKey]?.deletedAt == null) {
+        waiting.add(a);
+      }
       return closed;
     });
     return waiting;
@@ -4030,7 +4066,7 @@ class _MemoryMessageHistory {
     hideKept.removeWhere((key, _) => removed.contains(key));
     for (final (i, action) in actions.indexed) {
       if ((action.expiresAt ?? nowMs + 1) <= nowMs) {
-        actions[i] = action.applied();
+        actions[i] = action.withoutText();
       }
     }
     return touched;

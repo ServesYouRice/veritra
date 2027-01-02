@@ -10021,7 +10021,11 @@ extension _C7Engine on NativeCryptoService {
         if (!deleted.contains(post.key)) post.row,
       for (final action in actions)
         for (final effect in action)
-          if (!deleted.contains(targetOf(effect))) effect,
+          // The delete itself goes on: a copy of the post may be here, or
+          // come later from another own device.
+          if (effect is DeleteMessageEffect ||
+              !deleted.contains(targetOf(effect)))
+            effect,
     ];
     return (ordered, posts.where((post) => !deleted.contains(post.key)).length);
   }

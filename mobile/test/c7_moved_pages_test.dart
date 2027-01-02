@@ -279,19 +279,163 @@ void main() {
         // An older edit of it does not come back either.
         await store.page([_edit('older', 1000)]);
         expect(
-          {for (final a in await store.remembered()) a.targetKey: a.effect}
-              .map((key, effect) => MapEntry(key, effect != null)),
-          {'dev_x:p': false, 'dev_x:q': true},
+          {
+            for (final a in await store.remembered())
+              a.targetKey: (a.effect! as EditMessageEffect).body,
+          },
+          {'dev_x:p': '', 'dev_x:q': 'SECRET'},
         );
         // In the journal too, from a page and live.
         await store.page(const [], left: _nothing);
         await store.live([_edit('SECRET', 2000, 'r', soon + 60000)]);
-        expect((await store.journal()).deferred, hasLength(2));
+        expect((await store.journal()).deferred, hasLength(3));
         final last = later.add(const Duration(minutes: 1));
         expect(await store.nextExpiry(), last);
         await store.purge(last);
         expect(await store.waitingText(), isEmpty);
         expect(await store.nextExpiry(), isNull);
+      });
+
+      test(
+          'an edit that expired before its post came leaves the post edited, '
+          'never the text it replaced', () async {
+        const past = 5000;
+        final soon = DateTime.now().millisecondsSinceEpoch + 60000;
+        final later = DateTime.fromMillisecondsSinceEpoch(soon, isUtc: true);
+        Future<void> expectHidden(String id) async {
+          final row = await store.post(id);
+          expect((row.body, row.formatJson, row.editedAt, row.deletedAt),
+              (null, null, 2000, null));
+        }
+
+        // Its text went while it waited between two pages.
+        await store.page([_edit('v2', 2000, 'p', soon)]);
+        await store.purge(later);
+        await store.restart();
+        await store.page([_post(), _edit('v0', 1500)]);
+        await expectHidden('p');
+        // The same stream on one page, and live.
+        await store.page([_post('q'), _edit('v2', 2000, 'q', past)]);
+        await expectHidden('q');
+        await store.live([_post('r'), _edit('v2', 2000, 'r', past)]);
+        await expectHidden('r');
+        // While it waited in the journal, from a page and live; then the
+        // post comes, or a copy of it.
+        await store.page([_edit('v2', 2000, 's', soon)], left: _nothing);
+        await store.live([
+          _edit('v2', 2000, 't', soon),
+          _edit('v2', 2000, 'u', soon + 60000),
+        ]);
+        await store.purge(later);
+        await store.restart();
+        expect(
+          await store.nextExpiry(),
+          later.add(const Duration(minutes: 1)),
+        );
+        await store.live([_post('s')]);
+        await expectHidden('s');
+        await store.restore([_post('t'), _post('u')]);
+        await expectHidden('t');
+        expect((await store.post('u')).body, 'v2');
+        // One applied in time stays, as it does live.
+        await store.page([_post('w'), _edit('v2', 2000, 'w', soon)]);
+        await store.purge(later);
+        expect((await store.post('w')).body, 'v2');
+      });
+
+      test(
+          'a restored or linked copy gets what the pages before it said of '
+          'its posts', () async {
+        for (final left in [_moving, _paging]) {
+          final id = left == _moving ? 'm' : 'l';
+          await store.page([
+            _delete(5000, id),
+            _edit('v2', 2000, '${id}e'),
+            _react('', 2000, to: '${id}e'),
+          ], left: left);
+          await store.restart();
+          await store.restore(
+            [_post(id), _post('${id}e')],
+            reactions: [_react('A', 1500, to: '${id}e')],
+          );
+          Future<void> expectCurrent() async {
+            final row = await store.post(id);
+            expect((row.body, row.deletedAt), (null, 5000));
+            expect((await store.post('${id}e')).body, 'v2');
+            expect(await store.reactions(), isEmpty);
+          }
+
+          await expectCurrent();
+          // The text is not kept twice; then the posts themselves come.
+          expect(await store.waitingText(), isNot(contains('v2')));
+          await store.page([
+            _post(id),
+            _post('${id}e'),
+            _edit('v1b', 1800, '${id}e'),
+            _react('A', 1500, to: '${id}e'),
+          ], left: left);
+          await expectCurrent();
+          await store.page(const [], left: _nothing);
+          await expectCurrent();
+        }
+      });
+
+      test('a copy that came first gets a later page\'s delete', () async {
+        await store.restore([_post(), _post('q')]);
+        await store.page([_delete(5000)], left: _paging);
+        expect((await store.post()).body, isNull);
+        // At the end nothing of it is left to wait, but for a copy that says
+        // it is another conversation's: the post itself may still come.
+        await store.restore([_post('o', 'conv_old')]);
+        await store.page([_delete(5000, 'o')], left: _paging);
+        await store.page(const [], left: _nothing);
+        expect(
+          (await store.journal()).deferred.values.map((e) => e.targetKey),
+          ['dev_x:o'],
+        );
+        await store.live([_post('o')]);
+        expect((await store.post('o')).body, isNull);
+        expect((await store.post('q')).body, 'v1');
+      });
+
+      test(
+          'after a move only what a post does not show is remembered of live '
+          'actions, and an unread page changes nothing', () async {
+        await store.page([_post(), _post('q'), _poll()], left: _paging);
+        await store.live([
+          for (var i = 0; i < 20; i++) _post('n$i'),
+          for (var i = 0; i < 20; i++) _react('N', 9000, to: 'n$i'),
+          for (var i = 0; i < 20; i++) _edit('new', 9000, 'n$i'),
+          _edit('live', 9000),
+          _react('L', 9000),
+          _react('L', 8000, to: 'q'),
+          _react('', 9000, to: 'q'),
+          _vote([1], 9000),
+        ]);
+        expect(
+          {for (final a in await store.remembered()) (a.kind, a.targetKey)},
+          {
+            (HistoryActionKind.reaction, 'dev_x:q'),
+            (HistoryActionKind.vote, 'dev_x:poll'),
+          },
+        );
+        // The channel's own stream acts on posts that the move brought.
+        await store.restart();
+        await store.page([
+          _edit('v2', 2000),
+          _react('A', 2000),
+          _react('A', 2000, to: 'q'),
+          _vote([0], 2000),
+        ], left: _paging);
+        expect((await store.post()).body, 'live');
+        expect((await store.reactionRows()).map((r) => r.reaction).toSet(),
+            {'N', 'L'});
+        expect(
+          parsePollBody((await store.post('poll')).body)!.votes,
+          {
+            'acct_y': [1],
+          },
+        );
       });
 
       test('leaving the group forgets what its pages said', () async {
@@ -437,7 +581,8 @@ void main() {
     expect(scope([move(done: true)], null), HistoryScope.closed);
     expect(scope(null, {'': null, 'chan': 'm1'}), HistoryScope.paging);
     expect(scope(null, {'chan': null}, channel: 'chan'), HistoryScope.closed);
-    expect(scope([move(done: true)], {'chan': 'm1'}), HistoryScope.moved);
+    expect(scope([move()], {'chan': 'm1'}), HistoryScope.moved);
+    expect(scope([move(done: true)], {'chan': 'm1'}), HistoryScope.paging);
     expect(
       historyScopeOf('conv', null, moves: '{', import: '[]'),
       HistoryScope.closed,
@@ -560,7 +705,14 @@ void main() {
   });
 
   test('what is remembered is bounded, per account and in all', () {
-    HistoryRoom room(Map<String, (int, int)> used) => HistoryRoom(used);
+    HistoryRoom room(
+      Map<String, (int, int)> used, {
+      Map<String, (int, int)> deletes = const {},
+    }) =>
+        HistoryRoom({
+          for (final e in used.entries) (e.key, false): e.value,
+          for (final e in deletes.entries) (e.key, true): e.value,
+        });
     HistoryAction action(MessageEffect effect) =>
         HistoryAction.of(effect, order: -1, stream: '')!;
     final edit = action(_edit('x', 1)), delete = action(_delete(1));
@@ -570,16 +722,93 @@ void main() {
     expect(room({'acct_x': (1, text ~/ 4)}).take(edit), isFalse);
     expect(room({'acct_z': (rows ~/ 4, text ~/ 4)}).take(edit), isTrue);
     expect(room({'acct_z': (rows, 0)}).take(edit), isFalse);
-    // Left out, a delete would show the post.
+    // Left out, a delete would show the post: nothing else takes its room,
+    // and it takes none of the others'.
     expect(room({'acct_x': (rows, text)}).take(delete), isTrue);
+    const deletes = HistoryRoom.deleteLimit;
+    bool taken(HistoryAction action, (int, int) evil, [(int, int)? own]) =>
+        room(const {}, deletes: {
+          'acct_evil': evil,
+          if (own != null) 'acct_x': own,
+        }).take(action);
+    expect(taken(edit, (deletes, text)), isTrue);
+    expect(taken(delete, (deletes ~/ 4, 0)), isTrue);
+    expect(taken(delete, (deletes, 0)), isFalse);
+    expect(taken(delete, (0, text)), isFalse);
+    expect(taken(delete, (0, 0), (deletes ~/ 4, 0)), isFalse);
+    // Taken one by one too.
+    final one = room(const {});
+    for (var i = 0; i < deletes ~/ 4; i++) {
+      expect(one.take(delete), isTrue);
+    }
+    expect(one.take(delete), isFalse);
+    expect(one.take(edit), isTrue);
+  });
+
+  test(
+      'the room taken is kept as actions come and go, and a live action '
+      'reads no more rows for it', () async {
+    final store = await _Store.open(memory: false);
+    addTearDown(store.close);
+    final database = store._database!;
+    Future<void> expectCounted() async {
+      Future<List<Map<String, Object?>>> read(String query) async =>
+          (await database.customSelect('$query ORDER BY actor, deletes').get())
+              .map((row) => row.data)
+              .toList();
+      expect(
+        await read('SELECT * FROM local_history_action_use'),
+        await read(
+          "SELECT actor, kind = 'delete' AS deletes, COUNT(*) AS n, "
+          'SUM(IFNULL(LENGTH(payload_json), 0)) AS size '
+          'FROM local_history_actions GROUP BY actor, deletes',
+        ),
+      );
+    }
+
+    final soon = DateTime.now().millisecondsSinceEpoch + 60000;
+    await store.page([
+      _edit('SECRET', 2000, 'p', soon),
+      _edit('v2', 2000, 'q'),
+      _delete(3000, 'r'),
+      _react('A', 2000),
+      _vote([1], 2000),
+    ]);
+    await expectCounted();
+    await store.page([_post('q'), _delete(1000, 'r')]);
+    await store.purge(DateTime.fromMillisecondsSinceEpoch(soon));
+    await store.live([_react('B', 9000), _delete(9000)]);
+    await expectCounted();
+    expect(await store.remembered(), isNotEmpty);
+
+    await database.customStatement(
+      'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n '
+      'WHERE i < 50000) INSERT INTO local_history_actions '
+      "SELECT 1000 + i, '$_conversation', '$_channel', 'dev_x:f' || i, "
+      "'reaction', 'acct_' || (i % 9), 1, '', NULL, NULL FROM n",
+    );
+    await expectCounted();
+    final clock = Stopwatch()..start();
+    for (var i = 0; i < 100; i++) {
+      await store.live([_react(i.isEven ? 'A' : '', 9000 + i)]);
+    }
+    // Counting the rows each time took over seven seconds.
+    expect(clock.elapsed, lessThan(const Duration(seconds: 3)));
+    await store.wipe();
+    await expectCounted();
+    expect(await store.remembered(), isEmpty);
   });
 }
 
 const _conversation = 'conv_shared', _channel = 'chan_x';
 
-InsertMessageEffect _post([String id = 'p']) => InsertMessageEffect(
+InsertMessageEffect _post([
+  String id = 'p',
+  String conversation = _conversation,
+]) =>
+    InsertMessageEffect(
       key: 'dev_x:$id',
-      conversationId: _conversation,
+      conversationId: conversation,
       channelId: _channel,
       senderAccountId: 'acct_x',
       senderDeviceId: 'dev_x',
@@ -698,11 +927,12 @@ class _Store {
   final File _file;
   EncryptedLocalDatabase? _database;
 
+  static const _account = 'acct_c', _device = 'dev_c';
   static const _session = Session(
     baseUrl: 'https://localhost',
     token: 't',
-    accountId: 'acct_c',
-    deviceId: 'dev_c',
+    accountId: _account,
+    deviceId: _device,
   );
 
   static Future<_Store> open({required bool memory}) async {
@@ -754,6 +984,61 @@ class _Store {
           c7Settings: settings,
           movedFrom: from,
         );
+  }
+
+  int _copies = 0;
+
+  /// Imports a copy of [posts] and [reactions], as a restored backup or a
+  /// linked device's history does.
+  Future<void> restore(
+    List<InsertMessageEffect> posts, {
+    List<ReactionEffect> reactions = const [],
+  }) async {
+    final counter = ++_copies;
+    final snapshot = HistorySnapshot(
+      accountId: _account,
+      sourceDeviceId: 'source',
+      counter: counter,
+      createdAt: 2,
+      conversations: [
+        for (final id in {for (final post in posts) post.conversationId})
+          HistoryConversation(
+            id,
+            'community_shared',
+            communityId: 'comm',
+            historicalChannelIds: const [_channel],
+          ),
+      ],
+      messages: [for (final post in posts) historyMessageFromInsert(post)],
+      reactions: [
+        for (final r in reactions)
+          LocalMessageReaction(
+            targetKey: r.targetKey,
+            reactorAccountId: r.reactorAccountId,
+            reaction: r.reaction,
+            updatedAt: r.at,
+          ),
+      ],
+      pins: const [],
+      starred: const {},
+      preferences: const [],
+    );
+    final context = HistoryImportContext(
+      origin: _session.baseUrl,
+      accountId: _account,
+      sourceDeviceId: 'source',
+      recipientDeviceId: _device,
+      transferId: 'transfer_$counter',
+      snapshotCounter: counter,
+      snapshotCreatedAt: 2,
+      digest: 'a' * 64,
+    );
+    await _memory?.importHistorySnapshot(snapshot.encode(), context);
+    await _database?.importHistorySnapshot(
+      HistorySnapshot.decode(snapshot.encode()),
+      context,
+      (_) => _session,
+    );
   }
 
   int _counter = 0;

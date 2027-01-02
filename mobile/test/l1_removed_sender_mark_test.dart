@@ -210,6 +210,7 @@ void main() {
       );
     }
     await database.customStatement('DROP TABLE local_history_actions');
+    await database.customStatement('DROP TABLE local_history_action_use');
     await database.customStatement('PRAGMA user_version = 45');
     await database.close();
 
@@ -240,17 +241,23 @@ void main() {
       throwsA(anything),
     );
     expect(await database.historyActionsForTesting(), isEmpty);
+    expect(
+      await database
+          .customSelect('SELECT * FROM local_history_action_use')
+          .get(),
+      isEmpty,
+    );
     // The waiting edit is kept, and the next one's expiry is known.
     expect(await database.nextExpiry(), isNull);
     await database.applyMessageEffects([waits('c', expires: 5)]);
     expect(await database.nextExpiry(), 5);
     await database.purgeExpired();
     expect(
-      [
+      {
         for (final e in (await database.readHistoryNamespace()).deferred.values)
-          e.targetKey,
-      ],
-      ['dev:b'],
+          e.targetKey: e.body,
+      },
+      {'dev:b': 'waits', 'dev:c': ''},
     );
     expect(
       (await database.customSelect('PRAGMA user_version').getSingle())
